@@ -1,0 +1,208 @@
+"use client";
+
+import { Plus, Trash2 } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+import { Facts, money, Panel, post, put, useAction } from "@/components/erp/kit";
+import { options, useLookups } from "@/components/erp/lookups";
+import { PageContainer, PageHead } from "@/components/layout/page";
+import { Button } from "@/components/ui/button";
+import { SearchSelectField, TextAreaField, TextField } from "@/components/ui/form-field";
+import { FieldGrid, LoadingState } from "@/components/ui/section";
+import { useSaveShortcut } from "@/hooks/use-save-shortcut";
+import { toDateInput, todayIso } from "@/lib/validation";
+
+export const COST_FIELDS = [
+  ["purchaseCost", "Purchase"],
+  ["printingCost", "Printing"],
+  ["brandingCost", "Branding"],
+  ["packagingCost", "Packaging"],
+  ["freightCost", "Freight"],
+  ["customsCost", "Customs"],
+  ["vatCost", "VAT (non-recoverable)"],
+  ["otherCost", "Other"],
+] as const;
+type CostKey = (typeof COST_FIELDS)[number][0];
+
+export type ItemDraft = {
+  id?: string;
+  productId: string;
+  description: string;
+  specifications: string;
+  qty: string;
+  brandingNotes: string;
+  hasOffers?: boolean;
+} & Record<CostKey, string>;
+
+export interface InquiryDraft {
+  customerId: string;
+  date: string;
+  contactPerson: string;
+  ownerId: string;
+  dueDate: string;
+  requiredBy: string;
+  occasion: string;
+  budget: string;
+  notes: string;
+  items: ItemDraft[];
+}
+
+const blankItem = (): ItemDraft => ({ productId: "", description: "", specifications: "", qty: "1", brandingNotes: "", ...(Object.fromEntries(COST_FIELDS.map(([k]) => [k, "0"])) as Record<CostKey, string>) });
+
+export const unitCost = (item: Record<CostKey, string | number>) => COST_FIELDS.reduce((t, [k]) => t + (Number(item[k]) || 0), 0);
+
+/** Loaded inquiry → editable draft. */
+export function draftOf(inq: Record<string, unknown> & { items: Record<string, unknown>[] }): InquiryDraft {
+  const s = (v: unknown) => (v === null || v === undefined ? "" : String(v));
+  return {
+    customerId: s(inq.customerId),
+    date: toDateInput(inq.date as string),
+    contactPerson: s(inq.contactPerson),
+    ownerId: s(inq.ownerId),
+    dueDate: toDateInput(inq.dueDate as string),
+    requiredBy: toDateInput(inq.requiredBy as string),
+    occasion: s(inq.occasion),
+    budget: s(inq.budget),
+    notes: s(inq.notes),
+    items: inq.items.map((i) => ({
+      id: i.id as string,
+      productId: s(i.productId),
+      description: s(i.description),
+      specifications: s(i.specifications),
+      qty: s(i.qty),
+      brandingNotes: s(i.brandingNotes),
+      hasOffers: Array.isArray(i.offers) && (i.offers as { isSelected: boolean }[]).some((o) => o.isSelected),
+      ...(Object.fromEntries(COST_FIELDS.map(([k]) => [k, s(i[k])])) as Record<CostKey, string>),
+    })),
+  };
+}
+
+/** New inquiry or edit of an open one: header, requested items and the per-unit cost sheet. */
+export function InquiryForm({ id, initial, title, onDone }: { id?: string; initial?: InquiryDraft; title: string; onDone?: (saved: boolean) => void }) {
+  const lookups = useLookups();
+  const router = useRouter();
+  const { pending, act } = useAction();
+  const [form, setForm] = useState<InquiryDraft>(initial ?? { customerId: "", date: todayIso(), contactPerson: "", ownerId: "", dueDate: "", requiredBy: "", occasion: "", budget: "", notes: "", items: [blankItem()] });
+  const set = (patch: Partial<InquiryDraft>) => setForm((f) => ({ ...f, ...patch }));
+  const setItem = (index: number, patch: Partial<ItemDraft>) => setForm((f) => ({ ...f, items: f.items.map((it, i) => (i === index ? { ...it, ...patch } : it)) }));
+
+  async function save() {
+    const body = { ...form, budget: form.budget || null, items: form.items.map(({ hasOffers: _h, ...i }) => i) };
+    const saved = await act("save", () => (id ? put<{ id: string }>(`/api/gifts/inquiries/${id}`, body) : post<{ id: string }>("/api/gifts/inquiries", body)), id ? "Inquiry saved" : "Inquiry created");
+    if (saved) {
+      if (onDone) onDone(true);
+      else router.push(`/gifts/inquiries/${saved.id}`);
+    }
+  }
+  useSaveShortcut(() => void save());
+
+  if (!lookups) return <LoadingState />;
+  const total = form.items.reduce((t, i) => t + (Number(i.qty) || 0) * unitCost(i), 0);
+
+  return (
+    <PageContainer>
+      <PageHead
+        title={title}
+        actions={
+          <>
+            <Button onClick={() => (onDone ? onDone(false) : router.back())}>Cancel</Button>
+            <Button variant="primary" loading={pending === "save"} onClick={() => void save()}>
+              Save
+            </Button>
+          </>
+        }
+      />
+      <form
+        className="flex flex-col gap-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save();
+        }}
+      >
+        <Panel title="Inquiry">
+          <FieldGrid className="lg:grid-cols-3">
+            <SearchSelectField
+              label="Customer"
+              required
+              value={form.customerId}
+              options={[{ value: "", label: "Choose a customer" }, ...options(lookups.customers)]}
+              onChange={(e) => {
+                const c = lookups.customers.find((x) => x.id === e.target.value);
+                set({ customerId: e.target.value, contactPerson: form.contactPerson || c?.contactPerson || "" });
+              }}
+            />
+            <TextField label="Contact person" value={form.contactPerson} onChange={(e) => set({ contactPerson: e.target.value })} />
+            <SearchSelectField label="Owner" hint="Sales person responsible (you, if empty)" value={form.ownerId} options={[{ value: "", label: "Me" }, ...options(lookups.users)]} onChange={(e) => set({ ownerId: e.target.value })} />
+            <TextField label="Inquiry date" type="date" required value={form.date} onChange={(e) => set({ date: e.target.value })} />
+            <TextField label="Quotation due" type="date" value={form.dueDate} onChange={(e) => set({ dueDate: e.target.value })} />
+            <TextField label="Required delivery" type="date" value={form.requiredBy} onChange={(e) => set({ requiredBy: e.target.value })} />
+            <TextField label="Occasion / campaign" value={form.occasion} onChange={(e) => set({ occasion: e.target.value })} placeholder="e.g. Annual conference 2027" />
+            <TextField label="Customer budget (BDT)" inputMode="decimal" value={form.budget} onChange={(e) => set({ budget: e.target.value })} />
+            <TextAreaField label="Notes" value={form.notes} onChange={(e) => set({ notes: e.target.value })} rows={1} />
+          </FieldGrid>
+        </Panel>
+
+        {form.items.map((item, index) => (
+          <Panel
+            key={item.id ?? `new-${index}`}
+            title={`Item ${index + 1}`}
+            actions={
+              form.items.length > 1 && (
+                <Button variant="ghost" size="sm" aria-label={`Remove item ${index + 1}`} onClick={() => set({ items: form.items.filter((_, i) => i !== index) })}>
+                  <Trash2 aria-hidden="true" className="size-3.5" />
+                  Remove
+                </Button>
+              )
+            }
+          >
+            <div className="flex flex-col gap-4">
+              <FieldGrid className="lg:grid-cols-3">
+                <SearchSelectField
+                  label="Catalogue product"
+                  hint="Optional: leave empty for a new gift (created when the order is confirmed)"
+                  value={item.productId}
+                  options={[{ value: "", label: "New / not in catalogue" }, ...options(lookups.products)]}
+                  onChange={(e) => {
+                    const p = lookups.products.find((x) => x.id === e.target.value);
+                    setItem(index, { productId: e.target.value, description: item.description || p?.name || "" });
+                  }}
+                />
+                <TextField label="Description" required value={item.description} onChange={(e) => setItem(index, { description: e.target.value })} />
+                <TextField label="Quantity" required inputMode="decimal" value={item.qty} onChange={(e) => setItem(index, { qty: e.target.value })} />
+                <TextAreaField label="Specifications" hint="Material, size, colour, packing" value={item.specifications} onChange={(e) => setItem(index, { specifications: e.target.value })} rows={2} />
+                <TextAreaField label="Branding" hint="Logo, print method, positions" value={item.brandingNotes} onChange={(e) => setItem(index, { brandingNotes: e.target.value })} rows={2} />
+              </FieldGrid>
+              <div>
+                <h3 className="mb-2 text-xs font-medium text-ink-muted">Cost sheet, per unit (BDT)</h3>
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-8">
+                  {COST_FIELDS.map(([key, label]) => (
+                    <TextField
+                      key={key}
+                      label={label}
+                      inputMode="decimal"
+                      value={item[key]}
+                      disabled={key === "purchaseCost" && item.hasOffers}
+                      hint={key === "purchaseCost" && item.hasOffers ? "From selected offers" : undefined}
+                      onChange={(e) => setItem(index, { [key]: e.target.value } as Partial<ItemDraft>)}
+                    />
+                  ))}
+                </div>
+                <Facts className="mt-3" items={[["Unit cost", money(unitCost(item))], ["Line cost", money(unitCost(item) * (Number(item.qty) || 0))]]} />
+              </div>
+            </div>
+          </Panel>
+        ))}
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <Button onClick={() => set({ items: [...form.items, blankItem()] })}>
+            <Plus aria-hidden="true" className="size-3.5" />
+            Add item
+          </Button>
+          <p className="text-sm text-ink-muted">
+            Estimated cost <span className="font-semibold text-ink tabular-nums">{money(total)}</span>
+          </p>
+        </div>
+      </form>
+    </PageContainer>
+  );
+}

@@ -1,0 +1,468 @@
+"use client";
+
+import { AlertTriangle, Archive, Ban, Boxes, FileText, PackageCheck, Plus, RotateCcw, ShoppingBag, Truck } from "lucide-react";
+import Link from "next/link";
+import { useParams, useRouter } from "next/navigation";
+import { useState } from "react";
+import { ReasonDialog } from "@/components/erp/reason-dialog";
+import { Activities, Attachments } from "@/components/erp/record-extras";
+import { date, Facts, LineTable, Loaded, money, Panel, pct, post, Profit, qty, Stat, Status, Td, useAction, useApi } from "@/components/erp/kit";
+import { DeliveryDialog, ExpenseDialog, InvoiceDialog, PurchaseDialog, ReserveDialog, type OrderLine } from "@/components/gifts/order-dialogs";
+import { PageContainer, PageHead } from "@/components/layout/page";
+import { Button } from "@/components/ui/button";
+import { Tabs } from "@/components/ui/tabs";
+import { useSession } from "@/lib/auth/session";
+import { cn } from "@/lib/cn";
+import { formatDateTime } from "@/lib/format";
+
+interface ProfitLine {
+  orderItemId: string;
+  description: string;
+  estRevenue: number;
+  estCost: number;
+  estProfit: number;
+  revenue: number;
+  goodsCost: number;
+  directCost: number;
+  cogs: number;
+  grossProfit: number;
+  grossMarginPct: number;
+  otherCost: number;
+  contribution: number;
+}
+interface Order {
+  id: string;
+  no: string;
+  date: string;
+  status: string;
+  statusReason: string | null;
+  customerPoNo: string | null;
+  deliveryDate: string | null;
+  deliveryAddress: string | null;
+  paymentTerms: string | null;
+  vatPct: number;
+  notes: string | null;
+  customer: { id: string; code: string; name: string; creditDays: number; phone: string | null };
+  inquiry: { id: string; no: string } | null;
+  quotation: { id: string; no: string; revision: number } | null;
+  items: OrderLine[];
+  purchaseOrders?: { id: string; no: string; date: string; status: string; supplier: { name: string }; total: number }[];
+  expenses?: { id: string; no: string; date: string; type: string; description: string | null; amount: number; paidFrom: string; supplier: { name: string } | null; orderItem: { description: string } | null; allocationBasis: string }[];
+  deliveries: { id: string; no: string; date: string; warehouse: { name: string }; qty: number; receivedBy: string | null }[];
+  invoices: { id: string; no: string; date: string; dueDate: string | null; status: string; discount: number; total: number; paid: number; credited: number; outstanding: number }[];
+  creditNotes: { id: string; no: string; date: string; total: number; reason: string; invoice: { no: string } }[];
+  totals: { subtotal: number; discount: number; net: number; vat: number; total: number };
+  billing: { invoicedTotal: number; received: number; credited: number; outstanding: number };
+  profit?: { items: ProfitLine[]; order: ProfitLine & { estMarginPct: number; sampleCost: number; variance: number } };
+  closeChecks?: string[];
+  approvals: { id: string; action: string; decision: string; reason: string | null; userName: string; at: string }[];
+}
+
+const OPEN = ["CONFIRMED", "IN_PROCUREMENT", "PARTIALLY_DELIVERED", "DELIVERED"];
+type Tab = "lines" | "purchasing" | "deliveries" | "billing" | "profit" | "notes";
+type DialogName = null | "purchase" | "reserve" | "deliver" | "invoice" | "expense" | "close" | "cancel" | "reopen";
+
+export default function OrderPage() {
+  const { id } = useParams<{ id: string }>();
+  const state = useApi<Order>(`/api/gifts/orders/${id}`);
+  return <Loaded state={state}>{(o) => <OrderView order={o} reload={state.reload} />}</Loaded>;
+}
+
+function OrderView({ order: o, reload }: { order: Order; reload: () => void }) {
+  const { can } = useSession();
+  const router = useRouter();
+  const { pending, act } = useAction();
+  const [tab, setTab] = useState<Tab>("lines");
+  const [dialog, setDialog] = useState<DialogName>(null);
+  const open = OPEN.includes(o.status);
+  const seesProfit = can("profit:view") && !!o.profit;
+  const done = (saved?: boolean | string) => {
+    setDialog(null);
+    if (saved) reload();
+  };
+  const status = (s: "CLOSED" | "CANCELLED" | "REOPEN", reason?: string) => act("status", () => post(`/api/gifts/orders/${o.id}/status`, { status: s, reason: reason || null }), s === "REOPEN" ? "Order reopened" : `Order ${s.toLowerCase()}`).then(reload);
+
+  const tabs: { id: Tab; label: string; badge?: number }[] = [
+    { id: "lines", label: "Lines" },
+    ...(o.purchaseOrders ? [{ id: "purchasing" as const, label: "Purchasing", badge: o.purchaseOrders.length }] : []),
+    { id: "deliveries", label: "Deliveries", badge: o.deliveries.length },
+    { id: "billing", label: "Billing", badge: o.invoices.length },
+    ...(seesProfit ? [{ id: "profit" as const, label: "Costs and profit" }] : []),
+    { id: "notes", label: "Notes and files" },
+  ];
+
+  return (
+    <PageContainer>
+      <PageHead
+        title={o.no}
+        indicator={<Status status={o.status} />}
+        subtitle={`${o.customer.name}${o.customerPoNo ? ` · Customer PO ${o.customerPoNo}` : ""}`}
+        actions={
+          open ? (
+            <>
+              {can("purchase:create") && (
+                <Button onClick={() => setDialog("purchase")}>
+                  <ShoppingBag aria-hidden="true" className="size-3.5" />
+                  Purchase
+                </Button>
+              )}
+              {can("inventory:edit") && (
+                <Button onClick={() => setDialog("reserve")}>
+                  <Boxes aria-hidden="true" className="size-3.5" />
+                  Reserve stock
+                </Button>
+              )}
+              {can("inventory:create") && (
+                <Button onClick={() => setDialog("deliver")}>
+                  <Truck aria-hidden="true" className="size-3.5" />
+                  Deliver
+                </Button>
+              )}
+              {can("finance:create") && (
+                <Button variant="primary" onClick={() => setDialog("invoice")}>
+                  <FileText aria-hidden="true" className="size-3.5" />
+                  Invoice
+                </Button>
+              )}
+              {can("gifts:approve") && (
+                <>
+                  <Button onClick={() => setDialog("close")}>
+                    <Archive aria-hidden="true" className="size-3.5" />
+                    Close
+                  </Button>
+                  <Button variant="ghost" onClick={() => setDialog("cancel")}>
+                    <Ban aria-hidden="true" className="size-3.5" />
+                    Cancel order
+                  </Button>
+                </>
+              )}
+            </>
+          ) : (
+            o.status === "CLOSED" &&
+            can("gifts:approve") && (
+              <Button loading={pending === "status"} onClick={() => setDialog("reopen")}>
+                <RotateCcw aria-hidden="true" className="size-3.5" />
+                Reopen
+              </Button>
+            )
+          )
+        }
+      />
+
+      <div className="flex flex-col gap-4">
+        {o.statusReason && !open && <p className="rounded border border-line bg-control px-3 py-2 text-[13px] text-ink-muted">{humanStatus(o.status)}: {o.statusReason}</p>}
+
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <Stat label="Order value" value={money(o.totals.total)} hint={o.totals.vat ? `incl. VAT ${money(o.totals.vat)}` : undefined} />
+          <Stat label="Invoiced" value={money(o.billing.invoicedTotal)} hint={`${pct(o.totals.total ? (o.billing.invoicedTotal / o.totals.total) * 100 : 0)} of order`} />
+          <Stat label="Receivable" value={money(o.billing.outstanding)} tone={o.billing.outstanding > 0 ? "warn" : undefined} hint={`Received ${money(o.billing.received)}`} />
+          {seesProfit ? (
+            <Stat label="Gross profit (actual)" value={money(o.profit!.order.grossProfit)} tone={o.profit!.order.grossProfit < 0 ? "bad" : "good"} hint={`Estimate ${money(o.profit!.order.estProfit)} · ${pct(o.profit!.order.estMarginPct)}`} />
+          ) : (
+            <Stat label="Delivery by" value={o.deliveryDate ? date(o.deliveryDate) : "—"} />
+          )}
+        </div>
+
+        {open && (o.closeChecks?.length ?? 0) > 0 && (
+          <details className="rounded border border-warning/30 bg-warning/10 px-3 py-2 text-[13px] text-warning">
+            <summary className="flex cursor-pointer items-center gap-2 font-medium">
+              <AlertTriangle aria-hidden="true" className="size-4" />
+              {o.closeChecks!.length} open point{o.closeChecks!.length === 1 ? "" : "s"} before this order can close
+            </summary>
+            <ul className="mt-2 list-disc pl-6">
+              {o.closeChecks!.map((c) => (
+                <li key={c}>{c}</li>
+              ))}
+            </ul>
+          </details>
+        )}
+
+        <Panel>
+          <Facts
+            items={[
+              ["Customer", <Link key="c" href={`/masters/customers/${o.customer.id}`} className="text-accent-strong hover:underline">{o.customer.name}</Link>],
+              ["Order date", date(o.date)],
+              ["Delivery by", o.deliveryDate ? date(o.deliveryDate) : null],
+              ["Payment terms", o.paymentTerms],
+              ["Quotation", o.quotation && <Link key="q" href={`/gifts/quotations/${o.quotation.id}`} className="text-accent-strong hover:underline">{o.quotation.no} rev {o.quotation.revision}</Link>],
+              ["Inquiry", o.inquiry && <Link key="i" href={`/gifts/inquiries/${o.inquiry.id}`} className="text-accent-strong hover:underline">{o.inquiry.no}</Link>],
+              ["Deliver to", o.deliveryAddress],
+              ["Notes", o.notes],
+            ]}
+          />
+        </Panel>
+
+        <Tabs tabs={tabs} value={tab} onChange={setTab} label="Order sections">
+          {tab === "lines" && <LinesTab order={o} />}
+          {tab === "purchasing" && <PurchasingTab order={o} onExpense={can("purchase:create") && open ? () => setDialog("expense") : undefined} />}
+          {tab === "deliveries" && <DeliveriesTab order={o} />}
+          {tab === "billing" && <BillingTab order={o} />}
+          {tab === "profit" && seesProfit && <ProfitTab order={o} onExpense={can("purchase:create") && open ? () => setDialog("expense") : undefined} />}
+          {tab === "notes" && (
+            <div className="grid gap-4 lg:grid-cols-2">
+              <Activities entityType="GIFT_ORDER" entityId={o.id} />
+              <Attachments entityType="GIFT_ORDER" entityId={o.id} />
+              {o.approvals.length > 0 && (
+                <Panel title="Decisions" className="lg:col-span-2">
+                  <ol className="flex flex-col gap-1.5 text-[13px]">
+                    {o.approvals.map((a) => (
+                      <li key={a.id}>
+                        <span className="font-medium">{a.userName}</span> {a.decision.toLowerCase()} {a.action.toLowerCase().replace(/_/g, " ")} · <span className="text-ink-faint">{formatDateTime(a.at)}</span>
+                        {a.reason && <span className="block text-ink-muted">“{a.reason}”</span>}
+                      </li>
+                    ))}
+                  </ol>
+                </Panel>
+              )}
+            </div>
+          )}
+        </Tabs>
+      </div>
+
+      {dialog === "purchase" && <PurchaseDialog orderId={o.id} lines={o.items} onClose={done} />}
+      {dialog === "reserve" && <ReserveDialog orderId={o.id} lines={o.items} onClose={done} />}
+      {dialog === "expense" && <ExpenseDialog orderId={o.id} lines={o.items} onClose={done} />}
+      {dialog === "deliver" && <DeliveryDialog orderId={o.id} lines={o.items} address={o.deliveryAddress} onClose={(id) => { done(id); if (id) router.push(`/gifts/deliveries/${id}`); }} />}
+      {dialog === "invoice" && <InvoiceDialog orderId={o.id} lines={o.items} creditDays={o.customer.creditDays} vatPct={o.vatPct} orderDiscount={o.totals.discount} discountGiven={o.invoices.filter((i) => i.status !== "CANCELLED").reduce((t, i) => t + i.discount, 0)} onClose={(id) => { done(id); if (id) router.push(`/gifts/invoices/${id}`); }} />}
+      {dialog === "close" && (
+        <ReasonDialog
+          title="Close order"
+          label={(o.closeChecks?.length ?? 0) > 0 ? "Open points remain. Why close now?" : "Closing note"}
+          optional={(o.closeChecks?.length ?? 0) === 0}
+          confirm="Close order"
+          tone="primary"
+          onClose={(reason) => { setDialog(null); if (reason !== undefined) void status("CLOSED", reason); }}
+        />
+      )}
+      {dialog === "cancel" && <ReasonDialog title="Cancel order" label="Why is the order cancelled?" confirm="Cancel order" onClose={(reason) => { setDialog(null); if (reason) void status("CANCELLED", reason); }} />}
+      {dialog === "reopen" && <ReasonDialog title="Reopen order" label="Why reopen?" confirm="Reopen" tone="primary" onClose={(reason) => { setDialog(null); if (reason) void status("REOPEN", reason); }} />}
+    </PageContainer>
+  );
+}
+
+const humanStatus = (s: string) => s.charAt(0) + s.slice(1).toLowerCase();
+
+/** Blueprint §05: every quantity of each line, kept apart. */
+function LinesTab({ order: o }: { order: Order }) {
+  return (
+    <Panel flush>
+      <LineTable head={["#", "Item", "Price", "Ordered", "Purchased", "Received", "Reserved", "Delivered", "Invoiced", "Returned", "Amount"]}>
+        {o.items.map((l) => (
+          <tr key={l.id}>
+            <Td className="text-ink-faint">{l.lineNo}</Td>
+            <Td className="min-w-40">{l.description}</Td>
+            <Td num>{money(l.unitPrice)}</Td>
+            <Td num className="font-semibold">{qty(l.orderedQty)}</Td>
+            <QtyCell v={l.purchasedQty} of={l.orderedQty} />
+            <QtyCell v={l.receivedQty} of={l.purchasedQty || l.orderedQty} />
+            <Td num>{qty(l.reservedQty)}</Td>
+            <QtyCell v={l.deliveredQty} of={l.orderedQty} />
+            <QtyCell v={l.invoicedQty} of={l.orderedQty} />
+            <Td num className={cn(l.returnedQty > 0 && "text-danger")}>{qty(l.returnedQty)}</Td>
+            <Td num>{money(l.unitPrice * l.orderedQty)}</Td>
+          </tr>
+        ))}
+      </LineTable>
+    </Panel>
+  );
+}
+
+function QtyCell({ v, of }: { v: number; of: number }) {
+  return <Td num className={cn(v >= of && of > 0 ? "text-success" : v > 0 ? "text-warning" : "text-ink-faint")}>{qty(v)}</Td>;
+}
+
+function PurchasingTab({ order: o, onExpense }: { order: Order; onExpense?: () => void }) {
+  return (
+    <div className="flex flex-col gap-4">
+      <Panel title="Purchase orders" flush>
+        {(o.purchaseOrders ?? []).length === 0 ? (
+          <p className="p-4 text-[13px] text-ink-faint">No purchase orders yet. Use Purchase to buy what stock cannot cover.</p>
+        ) : (
+          <LineTable head={["PO", "Date", "Supplier", "Value", "Status"]}>
+            {o.purchaseOrders!.map((p) => (
+              <tr key={p.id}>
+                <Td>
+                  <Link href={`/purchase/orders/${p.id}`} className="font-mono text-xs font-semibold text-accent-strong hover:underline">
+                    {p.no}
+                  </Link>
+                </Td>
+                <Td>{date(p.date)}</Td>
+                <Td>{p.supplier.name}</Td>
+                <Td num>{money(p.total)}</Td>
+                <Td>
+                  <Status status={p.status} />
+                </Td>
+              </tr>
+            ))}
+          </LineTable>
+        )}
+      </Panel>
+      <ExpensesPanel order={o} onExpense={onExpense} />
+    </div>
+  );
+}
+
+function ExpensesPanel({ order: o, onExpense }: { order: Order; onExpense?: () => void }) {
+  return (
+    <Panel
+      title="Order costs"
+      flush
+      actions={
+        onExpense && (
+          <Button size="sm" onClick={onExpense}>
+            <Plus aria-hidden="true" className="size-3.5" />
+            Add cost
+          </Button>
+        )
+      }
+    >
+      {(o.expenses ?? []).length === 0 ? (
+        <p className="p-4 text-[13px] text-ink-faint">No printing, freight or other costs recorded.</p>
+      ) : (
+        <LineTable head={["No.", "Date", "Type", "For", "Supplier / paid from", "Amount"]}>
+          {o.expenses!.map((e) => (
+            <tr key={e.id}>
+              <Td className="font-mono text-xs">{e.no}</Td>
+              <Td>{date(e.date)}</Td>
+              <Td>
+                {humanStatus(e.type)}
+                {e.description && <span className="block text-xs text-ink-faint">{e.description}</span>}
+              </Td>
+              <Td className="text-ink-muted">{e.orderItem?.description ?? `Shared by ${e.allocationBasis.toLowerCase()}`}</Td>
+              <Td className="text-ink-muted">{e.supplier?.name ?? humanStatus(e.paidFrom)}</Td>
+              <Td num>{money(e.amount)}</Td>
+            </tr>
+          ))}
+        </LineTable>
+      )}
+    </Panel>
+  );
+}
+
+function DeliveriesTab({ order: o }: { order: Order }) {
+  return (
+    <Panel flush>
+      {o.deliveries.length === 0 ? (
+        <p className="p-4 text-[13px] text-ink-faint">Nothing delivered yet.</p>
+      ) : (
+        <LineTable head={["Challan", "Date", "From", "Quantity", "Received by"]}>
+          {o.deliveries.map((d) => (
+            <tr key={d.id}>
+              <Td>
+                <Link href={`/gifts/deliveries/${d.id}`} className="inline-flex items-center gap-1 font-mono text-xs font-semibold text-accent-strong hover:underline">
+                  <PackageCheck aria-hidden="true" className="size-3.5" />
+                  {d.no}
+                </Link>
+              </Td>
+              <Td>{date(d.date)}</Td>
+              <Td>{d.warehouse.name}</Td>
+              <Td num>{qty(d.qty)}</Td>
+              <Td>{d.receivedBy ?? "—"}</Td>
+            </tr>
+          ))}
+        </LineTable>
+      )}
+    </Panel>
+  );
+}
+
+function BillingTab({ order: o }: { order: Order }) {
+  return (
+    <div className="flex flex-col gap-4">
+      <Panel title="Invoices" flush>
+        {o.invoices.length === 0 ? (
+          <p className="p-4 text-[13px] text-ink-faint">No invoices yet.</p>
+        ) : (
+          <LineTable head={["Invoice", "Date", "Due", "Total", "Received", "Credited", "Open", "Status"]}>
+            {o.invoices.map((i) => (
+              <tr key={i.id}>
+                <Td>
+                  <Link href={`/gifts/invoices/${i.id}`} className="font-mono text-xs font-semibold text-accent-strong hover:underline">
+                    {i.no}
+                  </Link>
+                </Td>
+                <Td>{date(i.date)}</Td>
+                <Td>{i.dueDate ? date(i.dueDate) : "—"}</Td>
+                <Td num>{money(i.total)}</Td>
+                <Td num>{money(i.paid)}</Td>
+                <Td num>{money(i.credited)}</Td>
+                <Td num className="font-semibold">{money(i.outstanding)}</Td>
+                <Td>
+                  <Status status={i.status} />
+                </Td>
+              </tr>
+            ))}
+          </LineTable>
+        )}
+      </Panel>
+      {o.creditNotes.length > 0 && (
+        <Panel title="Credit notes" flush>
+          <LineTable head={["Credit note", "Date", "Invoice", "Reason", "Amount"]}>
+            {o.creditNotes.map((c) => (
+              <tr key={c.id}>
+                <Td className="font-mono text-xs font-semibold">{c.no}</Td>
+                <Td>{date(c.date)}</Td>
+                <Td>{c.invoice.no}</Td>
+                <Td className="text-ink-muted">{c.reason}</Td>
+                <Td num>{money(c.total)}</Td>
+              </tr>
+            ))}
+          </LineTable>
+        </Panel>
+      )}
+    </div>
+  );
+}
+
+/** Blueprint §06: estimated vs actual gross profit and contribution (net profit needs overheads). */
+function ProfitTab({ order: o, onExpense }: { order: Order; onExpense?: () => void }) {
+  const p = o.profit!;
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <Stat label="Estimated gross profit" value={money(p.order.estProfit)} hint={`Quoted margin ${pct(p.order.estMarginPct)}`} />
+        <Stat label="Actual gross profit" value={money(p.order.grossProfit)} tone={p.order.grossProfit < 0 ? "bad" : "good"} hint={`Margin ${pct(p.order.grossMarginPct)} on recognised revenue`} />
+        <Stat label="Order contribution" value={money(p.order.contribution)} tone={p.order.contribution < 0 ? "bad" : undefined} hint={`After samples ${money(p.order.sampleCost)} and other costs`} />
+        <Stat label="Variance vs estimate" value={money(p.order.variance)} tone={p.order.variance < 0 ? "bad" : "good"} hint="Actual GP − estimated GP" />
+      </div>
+      <Panel title="By item" flush>
+        <LineTable
+          head={["Item", "Est. revenue", "Est. cost", "Est. GP", "Revenue", "Goods cost", "Direct costs", "Gross profit", "Margin", "Other costs", "Contribution"]}
+          foot={
+            <tr>
+              <Td>Total</Td>
+              <Td num>{money(p.order.estRevenue)}</Td>
+              <Td num>{money(p.order.estCost)}</Td>
+              <Td num>{money(p.order.estProfit)}</Td>
+              <Td num>{money(p.order.revenue)}</Td>
+              <Td num>{money(p.order.goodsCost)}</Td>
+              <Td num>{money(p.order.directCost)}</Td>
+              <Td num><Profit value={p.order.grossProfit} /></Td>
+              <Td num>{pct(p.order.grossMarginPct)}</Td>
+              <Td num>{money(p.order.otherCost)}</Td>
+              <Td num><Profit value={p.order.contribution} /></Td>
+            </tr>
+          }
+        >
+          {p.items.map((i) => (
+            <tr key={i.orderItemId}>
+              <Td className="min-w-40">{i.description}</Td>
+              <Td num>{money(i.estRevenue)}</Td>
+              <Td num>{money(i.estCost)}</Td>
+              <Td num>{money(i.estProfit)}</Td>
+              <Td num>{money(i.revenue)}</Td>
+              <Td num>{money(i.goodsCost)}</Td>
+              <Td num>{money(i.directCost)}</Td>
+              <Td num><Profit value={i.grossProfit} /></Td>
+              <Td num>{pct(i.grossMarginPct)}</Td>
+              <Td num>{money(i.otherCost)}</Td>
+              <Td num><Profit value={i.contribution} /></Td>
+            </tr>
+          ))}
+        </LineTable>
+      </Panel>
+      <p className="text-xs text-ink-faint">Revenue is what has been invoiced, less discounts and credit notes. Goods cost is what was delivered, at the average cost in stock. Net profit is not shown: it needs the overhead allocation.</p>
+      <ExpensesPanel order={o} onExpense={onExpense} />
+    </div>
+  );
+}

@@ -1,0 +1,211 @@
+"use client";
+
+import { Link2, Plus } from "lucide-react";
+import { useSearchParams } from "next/navigation";
+import { useEffect, useState } from "react";
+import { date, humanize, LineTable, ListPage, money, Num, post, Td, useAction } from "@/components/erp/kit";
+import { options, PAYMENT_METHODS, useLookups } from "@/components/erp/lookups";
+import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
+import { SearchSelectField, SelectField, TextAreaField, TextField } from "@/components/ui/form-field";
+import { FieldGrid } from "@/components/ui/section";
+import { apiRequest } from "@/lib/api/client";
+import { useSession } from "@/lib/auth/session";
+import { todayIso } from "@/lib/validation";
+
+interface Row {
+  id: string;
+  no: string;
+  date: string;
+  amount: number;
+  method: string;
+  reference: string | null;
+  applied: number;
+  unapplied: number;
+  customer: { id: string; name: string };
+  invoices: { id: string; no: string }[];
+}
+interface OpenItems {
+  invoices: { id: string; no: string; date: string; dueDate: string | null; total: number; outstanding: number }[];
+  advances: { id: string; no: string; date: string; unapplied: number }[];
+}
+
+function useOpenItems(customerId: string, version = 0) {
+  const [items, setItems] = useState<OpenItems | null>(null);
+  useEffect(() => {
+    if (!customerId) return;
+    let cancelled = false;
+    apiRequest<OpenItems>(`/api/finance/customers/${customerId}/open-items`).then((d) => !cancelled && setItems(d), () => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [customerId, version]);
+  return customerId ? items : null;
+}
+
+export default function ReceiptsPage() {
+  const { can } = useSession();
+  const params = useSearchParams();
+  const [dialog, setDialog] = useState<null | "receipt" | "apply">(params.get("customerId") ? "receipt" : null);
+  return (
+    <ListPage<Row>
+      title="Customer receipts"
+      subtitle="Money received, applied to one or more invoices. Anything not applied is held as a customer advance."
+      endpoint="/api/finance/receipts"
+      actions={(reload) =>
+        can("finance:create") && (
+          <>
+            <Button onClick={() => setDialog("apply")}>
+              <Link2 aria-hidden="true" className="size-3.5" />
+              Apply advance
+            </Button>
+            <Button variant="primary" onClick={() => setDialog("receipt")}>
+              <Plus aria-hidden="true" className="size-3.5" />
+              New receipt
+            </Button>
+            {dialog === "receipt" && <ReceiptDialog customerId={params.get("customerId") ?? ""} invoiceId={params.get("invoiceId") ?? ""} onClose={(saved) => { setDialog(null); if (saved) reload(); }} />}
+            {dialog === "apply" && <ApplyDialog onClose={(saved) => { setDialog(null); if (saved) reload(); }} />}
+          </>
+        )
+      }
+      rowLabel={(r) => r.no}
+      searchText={(r) => `${r.no} ${r.customer.name} ${r.reference ?? ""} ${r.invoices.map((i) => i.no).join(" ")}`}
+      columns={[
+        { id: "no", header: "Receipt", cell: (r) => <span className="font-mono text-xs font-semibold">{r.no}</span>, sortValue: (r) => r.no },
+        { id: "date", header: "Date", cell: (r) => date(r.date), sortValue: (r) => r.date },
+        { id: "customer", header: "Customer", cell: (r) => r.customer.name, sortValue: (r) => r.customer.name },
+        { id: "method", header: "Method", cell: (r) => `${humanize(r.method)}${r.reference ? ` · ${r.reference}` : ""}`, hideBelow: "md" },
+        { id: "invoices", header: "Applied to", cell: (r) => <span className="font-mono text-xs text-ink-muted">{r.invoices.map((i) => i.no).join(", ") || "—"}</span>, hideBelow: "lg" },
+        { id: "amount", header: "Amount", cell: (r) => <Num>{money(r.amount)}</Num>, sortValue: (r) => r.amount, className: "text-right" },
+        { id: "unapplied", header: "Advance", cell: (r) => <Num tone={r.unapplied > 0 ? undefined : "muted"}>{money(r.unapplied)}</Num>, sortValue: (r) => r.unapplied, className: "text-right" },
+      ]}
+      footer={(rows) => ({ amount: <Num>{money(rows.reduce((t, r) => t + r.amount, 0))}</Num>, unapplied: <Num>{money(rows.reduce((t, r) => t + r.unapplied, 0))}</Num> })}
+    />
+  );
+}
+
+function ReceiptDialog({ customerId: initialCustomer, invoiceId, onClose }: { customerId: string; invoiceId: string; onClose: (saved: boolean) => void }) {
+  const lookups = useLookups();
+  const { pending, act } = useAction();
+  const [f, setF] = useState({ customerId: initialCustomer, date: todayIso(), amount: "", method: "BANK", reference: "", notes: "" });
+  const open = useOpenItems(f.customerId);
+  const [alloc, setAlloc] = useState<Record<string, string>>({});
+  const amount = Number(f.amount) || 0;
+  const applied = Object.values(alloc).reduce((t, v) => t + (Number(v) || 0), 0);
+
+  /** Oldest invoices first (or the one we came from). */
+  function autoAllocate(total: number) {
+    if (!open) return;
+    let left = total;
+    const ordered = [...open.invoices].sort((a, b) => (a.id === invoiceId ? -1 : b.id === invoiceId ? 1 : 0));
+    const next: Record<string, string> = {};
+    for (const inv of ordered) {
+      const take = Math.min(left, inv.outstanding);
+      next[inv.id] = take > 0 ? String(Math.round(take * 100) / 100) : "";
+      left -= take;
+    }
+    setAlloc(next);
+  }
+
+  return (
+    <Dialog
+      open
+      size="xl"
+      title="Customer receipt"
+      onClose={() => onClose(false)}
+      onSubmit={async (e) => {
+        e.preventDefault();
+        const allocations = Object.entries(alloc).map(([id, v]) => ({ invoiceId: id, amount: Number(v) || 0 })).filter((a) => a.amount > 0);
+        if (await act("save", () => post("/api/finance/receipts", { ...f, allocations }), "Receipt recorded")) onClose(true);
+      }}
+      footer={
+        <>
+          <Button onClick={() => onClose(false)}>Cancel</Button>
+          <Button type="submit" variant="primary" loading={pending === "save"} disabled={!f.customerId || amount <= 0 || applied > amount + 0.009}>
+            Save receipt
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-4">
+        <FieldGrid className="lg:grid-cols-3">
+          <SearchSelectField label="Customer" required value={f.customerId} options={[{ value: "", label: "Choose a customer" }, ...options(lookups?.customers)]} onChange={(e) => { setF({ ...f, customerId: e.target.value }); setAlloc({}); }} />
+          <TextField label="Date" type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
+          <TextField label="Amount received (BDT)" required inputMode="decimal" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} onBlur={() => Object.keys(alloc).length === 0 && autoAllocate(amount)} />
+          <SelectField label="Received by" value={f.method} options={PAYMENT_METHODS} onChange={(e) => setF({ ...f, method: e.target.value })} />
+          <TextField label="Reference" value={f.reference} onChange={(e) => setF({ ...f, reference: e.target.value })} hint="Cheque, transfer or transaction no." />
+          <TextAreaField label="Notes" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} rows={1} />
+        </FieldGrid>
+        {f.customerId && (
+          <>
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-ink">Apply to invoices</h3>
+              <Button size="sm" onClick={() => autoAllocate(amount)} disabled={!open || amount <= 0}>
+                Apply oldest first
+              </Button>
+            </div>
+            {!open ? (
+              <p className="text-[13px] text-ink-faint">Loading open invoices…</p>
+            ) : open.invoices.length === 0 ? (
+              <p className="text-[13px] text-ink-faint">No open invoices. The whole amount is held as an advance.</p>
+            ) : (
+              <LineTable head={["Invoice", "Date", "Due", "Open", "Apply"]}>
+                {open.invoices.map((inv) => (
+                  <tr key={inv.id}>
+                    <Td className="font-mono text-xs">{inv.no}</Td>
+                    <Td>{date(inv.date)}</Td>
+                    <Td>{inv.dueDate ? date(inv.dueDate) : "—"}</Td>
+                    <Td num>{money(inv.outstanding)}</Td>
+                    <Td>
+                      <input aria-label={`Apply to ${inv.no}`} inputMode="decimal" className="h-8 w-28 rounded border border-line-strong bg-surface px-2 text-right text-[13px] tabular-nums" value={alloc[inv.id] ?? ""} onChange={(e) => setAlloc((a) => ({ ...a, [inv.id]: e.target.value }))} />
+                    </Td>
+                  </tr>
+                ))}
+              </LineTable>
+            )}
+            <p className={applied > amount + 0.009 ? "text-[13px] text-danger" : "text-[13px] text-ink-muted"}>
+              Applied {money(applied)} · held as advance {money(Math.max(0, amount - applied))}
+            </p>
+          </>
+        )}
+      </div>
+    </Dialog>
+  );
+}
+
+/** Apply a customer advance (unapplied receipt) to an invoice. */
+function ApplyDialog({ onClose }: { onClose: (saved: boolean) => void }) {
+  const lookups = useLookups();
+  const { pending, act } = useAction();
+  const [customerId, setCustomerId] = useState("");
+  const open = useOpenItems(customerId);
+  const [f, setF] = useState({ receiptId: "", invoiceId: "", amount: "", date: todayIso() });
+  return (
+    <Dialog
+      open
+      size="lg"
+      title="Apply customer advance"
+      onClose={() => onClose(false)}
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (await act("save", () => post("/api/finance/receipts/apply", f), "Advance applied")) onClose(true);
+      }}
+      footer={
+        <>
+          <Button onClick={() => onClose(false)}>Cancel</Button>
+          <Button type="submit" variant="primary" loading={pending === "save"} disabled={!f.receiptId || !f.invoiceId || !(Number(f.amount) > 0)}>
+            Apply
+          </Button>
+        </>
+      }
+    >
+      <FieldGrid>
+        <SearchSelectField label="Customer" required value={customerId} options={[{ value: "", label: "Choose a customer" }, ...options(lookups?.customers)]} onChange={(e) => { setCustomerId(e.target.value); setF({ ...f, receiptId: "", invoiceId: "" }); }} className="md:col-span-2" />
+        <SelectField label="Advance" value={f.receiptId} options={[{ value: "", label: open?.advances.length ? "Choose" : "No advances" }, ...(open?.advances ?? []).map((a) => ({ value: a.id, label: `${a.no} · ${money(a.unapplied)}` }))]} onChange={(e) => setF({ ...f, receiptId: e.target.value })} />
+        <SelectField label="Invoice" value={f.invoiceId} options={[{ value: "", label: open?.invoices.length ? "Choose" : "No open invoices" }, ...(open?.invoices ?? []).map((i) => ({ value: i.id, label: `${i.no} · open ${money(i.outstanding)}` }))]} onChange={(e) => setF({ ...f, invoiceId: e.target.value })} />
+        <TextField label="Amount" required inputMode="decimal" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} />
+        <TextField label="Date" type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
+      </FieldGrid>
+    </Dialog>
+  );
+}

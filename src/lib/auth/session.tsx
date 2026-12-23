@@ -1,0 +1,79 @@
+"use client";
+
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { workspacesFor } from "@/lib/navigation/registry";
+import type { Workspace } from "@/lib/navigation/types";
+import { can as roleCan, type Permission } from "@/lib/permissions";
+
+export interface SessionUser {
+  id: string;
+  name: string;
+  phone: string;
+  role: string;
+  initials: string;
+}
+
+interface SessionCtx {
+  user: SessionUser | null;
+  loading: boolean;
+  login: (phone: string, password: string) => Promise<void>;
+  logout: () => void;
+  /** What the signed-in user may do; the server enforces the same rules on every request. */
+  can: (permission: Permission) => boolean;
+  /** The menus filtered to what the user may open. */
+  workspaces: Workspace[];
+}
+
+const Ctx = createContext<SessionCtx | null>(null);
+const AUTH_TIMEOUT_MS = 20_000;
+
+export function SessionProvider({ children }: { children: ReactNode }) {
+  const [user, setUser] = useState<SessionUser | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    fetch("/api/auth/me", { cache: "no-store", signal: AbortSignal.timeout(AUTH_TIMEOUT_MS) })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => setUser(data ?? null))
+      .catch(() => setUser(null))
+      .finally(() => setLoading(false));
+  }, []);
+
+  async function login(phone: string, password: string) {
+    let res: Response;
+    try {
+      res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ phone, password }),
+        cache: "no-store",
+        signal: AbortSignal.timeout(AUTH_TIMEOUT_MS),
+      });
+    } catch (err) {
+      throw new Error(
+        err instanceof DOMException && err.name === "TimeoutError" ? "The server is taking too long to answer. Please try again." : "Could not reach the server. Check your connection and try again.",
+      );
+    }
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(data?.error ?? `Sign-in failed (${res.status}).`);
+    setUser(data as SessionUser);
+  }
+
+  /** Ends the session on the server, then a full reload drops every cached page of the user. */
+  async function logout() {
+    await fetch("/api/auth/logout", { method: "POST", cache: "no-store" }).catch(() => undefined);
+    setUser(null);
+    window.location.replace("/login");
+  }
+
+  const can = useCallback((permission: Permission) => !!user && roleCan(user.role, permission), [user]);
+  const workspaces = useMemo(() => workspacesFor(user?.role), [user]);
+
+  return <Ctx.Provider value={{ user, loading, login, logout, can, workspaces }}>{children}</Ctx.Provider>;
+}
+
+export function useSession() {
+  const ctx = useContext(Ctx);
+  if (!ctx) throw new Error("useSession must be used inside SessionProvider");
+  return ctx;
+}
