@@ -1,11 +1,12 @@
 import { z } from "zod";
 import { createPurchaseOrderTx } from "@/features/purchase/server";
 import { ACC, post } from "@/lib/accounting";
-import { badRequest, notFound } from "@/lib/api/errors";
+import { AppError, badRequest, notFound } from "@/lib/api/errors";
 import { recordApproval } from "@/lib/approvals";
 import type { Actor } from "@/lib/auth/actor";
 import { DOC, nextDocNo } from "@/lib/doc-no";
-import { invoiceDiscount, marginOf, num, round2, round4 } from "@/lib/money";
+import { discountLeft, invoiceDiscount, marginOf, num, round2, round4 } from "@/lib/money";
+import { can } from "@/lib/permissions";
 import { db, transaction, type Tx } from "@/lib/prisma/client";
 import { releaseOrderReservations, reserve, stockBalance, reservedQty, stockOut } from "@/lib/stock";
 import { dateField, optionalDate, optionalText, optionalUuid, positiveQty, requiredText, uuid } from "@/lib/validation";
@@ -555,17 +556,22 @@ export const invoiceSchema = z.object({
   dueDate: optionalDate,
   /** Left out: this invoice's share of the discount agreed on the order. */
   discount: z.coerce.number().min(0).optional(),
+  /** Why more than the agreed discount is given. */
+  discountReason: optionalText,
   notes: optionalText,
   items: z.array(z.object({ orderItemId: uuid, qty: z.coerce.number().min(0) })).min(1),
 });
 
 /**
  * Bills some quantity of some lines at the order price with the order's VAT. A line can never
- * be billed beyond its ordered quantity (no duplicate billing).
+ * be billed beyond its ordered quantity (no duplicate billing). A discount above what is left
+ * of the agreed one needs the finance approval right and a reason, like a credit note.
  * Dr Accounts receivable (customer), Cr Sales, Cr VAT payable.
  */
 export function createInvoice(orderId: string, input: z.infer<typeof invoiceSchema>, actor: Actor) {
   return transaction(async (tx) => {
+    // Two invoices at the same moment must not both bill the same quantity or discount.
+    await tx.$queryRaw`SELECT "id" FROM "GiftOrder" WHERE "id" = ${orderId} FOR UPDATE`;
     const order = await tx.giftOrder.findUnique({
       where: { id: orderId },
       include: { customer: { select: { creditDays: true } }, invoices: { where: { status: { not: "CANCELLED" } }, select: { discount: true } }, items: { include: { invoiceItems: { select: { qty: true, invoice: { select: { status: true } } } } } } },
@@ -589,10 +595,15 @@ export function createInvoice(orderId: string, input: z.infer<typeof invoiceSche
       const billed = i.invoiceItems.filter((x) => x.invoice.status !== "CANCELLED").reduce((t, x) => t + num(x.qty), 0);
       return billed + (billing.get(i.id) ?? 0) + 1e-9 >= num(i.qty);
     });
+    const alreadyGiven = order.invoices.reduce((t, i) => t + num(i.discount), 0);
     const discount =
       input.discount ??
-      invoiceDiscount({ orderDiscount: num(order.discount), orderSubtotal: orderTotals(order).subtotal, alreadyGiven: order.invoices.reduce((t, i) => t + num(i.discount), 0), amount: subtotal, completes });
+      invoiceDiscount({ orderDiscount: num(order.discount), orderSubtotal: orderTotals(order).subtotal, alreadyGiven, amount: subtotal, completes });
     if (discount > subtotal) throw badRequest("The discount is more than the invoice amount.");
+    const agreed = discountLeft(num(order.discount), alreadyGiven);
+    const extra = discount > agreed + 0.009;
+    if (extra && !can(actor.role, "finance:approve")) throw new AppError(403, "FORBIDDEN", `Only ${agreed.toFixed(2)} of the agreed discount is left. The owner or general manager must issue an invoice with a larger one.`);
+    if (extra && !input.discountReason) throw badRequest("Give the reason for the extra discount.");
     const net = round2(subtotal - discount);
     const vatPct = num(order.vatPct);
     const vatAmount = round2((net * vatPct) / 100);
@@ -602,6 +613,9 @@ export function createInvoice(orderId: string, input: z.infer<typeof invoiceSche
     const invoice = await tx.giftInvoice.create({
       data: { no, date: input.date, dueDate, orderId, customerId: order.customerId, subtotal, discount, vatPct, vatAmount, total, notes: input.notes, createdBy: actor.id, items: { create: items } },
     });
+    if (extra) {
+      await recordApproval(tx, actor, { entityType: "GIFT_INVOICE", entityId: invoice.id, action: `Extra discount ${round2(discount - agreed).toFixed(2)}`, decision: "APPROVED", reason: input.discountReason });
+    }
     await post(tx, {
       date: input.date,
       business: "CORPORATE_GIFTS",

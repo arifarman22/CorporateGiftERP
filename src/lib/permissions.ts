@@ -67,6 +67,10 @@ const MATRIX: Record<RoleName, Matrix> = {
   EXPORT_OFFICER: { masters: VIEW },
 };
 
+/** Management roles sign in with an authenticator code as well (blueprint §07). */
+const TWO_FACTOR_ROLES: readonly string[] = ["OWNER", "GENERAL_MANAGER", "BUSINESS_MANAGER"];
+export const needsTwoFactor = (role: string) => TWO_FACTOR_ROLES.includes(role);
+
 export function can(role: string, permission: Permission): boolean {
   if (permission === "authenticated") return true;
   const [feature, action] = permission.split(":") as [Feature, Action];

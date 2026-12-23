@@ -8,9 +8,9 @@ import { useSession } from "@/lib/auth/session";
 import { apiRequest } from "@/lib/api/client";
 import { cn } from "@/lib/cn";
 import { formatDateTime } from "@/lib/format";
+import { canAccessRecord, type EntityType } from "@/lib/record-access";
 import { date, del, Panel, post, useAction, useApi } from "./kit";
 
-type EntityType = "GIFT_INQUIRY" | "GIFT_QUOTATION" | "GIFT_SAMPLE" | "GIFT_ORDER" | "GIFT_DELIVERY" | "GIFT_INVOICE" | "PURCHASE_ORDER" | "GOODS_RECEIPT" | "CUSTOMER" | "SUPPLIER" | "PRODUCT";
 
 interface Activity {
   id: string;
@@ -108,7 +108,8 @@ export function Attachments({ entityType, entityId }: { entityType: EntityType; 
   const state = useApi<FileRow[]>(`/api/common/attachments?${q}`, { live: false });
   const input = useRef<HTMLInputElement>(null);
   const { pending, act } = useAction();
-  const { can } = useSession();
+  const { user } = useSession();
+  const may = (action: "files" | "remove") => !!user && canAccessRecord(user.role, entityType, action);
 
   async function upload(file: File) {
     const form = new FormData();
@@ -121,7 +122,7 @@ export function Attachments({ entityType, entityId }: { entityType: EntityType; 
   return (
     <Panel
       title="Attachments"
-      actions={
+      actions={may("files") && (
         <>
           <input ref={input} type="file" className="sr-only" aria-label="Choose a file to attach" accept=".pdf,.png,.jpg,.jpeg,.webp,.xlsx,.xls,.docx,.doc,.csv,.txt" onChange={(e) => e.target.files?.[0] && void upload(e.target.files[0])} />
           <Button size="sm" loading={pending === "upload"} onClick={() => input.current?.click()}>
@@ -129,7 +130,7 @@ export function Attachments({ entityType, entityId }: { entityType: EntityType; 
             Attach file
           </Button>
         </>
-      }
+      )}
     >
       {(state.data ?? []).length === 0 ? (
         <p className="text-[13px] text-ink-faint">{state.loading ? "Loading…" : "No files. Up to 8 MB each: PDF, images, Excel, Word."}</p>
@@ -142,7 +143,7 @@ export function Attachments({ entityType, entityId }: { entityType: EntityType; 
                 {f.fileName}
               </a>
               <span className="text-xs whitespace-nowrap text-ink-faint">{(f.size / 1024).toFixed(0)} KB</span>
-              {can("gifts:delete") && (
+              {may("remove") && (
                 <Button variant="ghost" size="icon" aria-label={`Remove ${f.fileName}`} loading={pending === f.id} onClick={() => void act(f.id, () => del(`/api/common/attachments/${f.id}`), "File removed").then(() => state.reload())}>
                   <Trash2 className="size-3.5" />
                 </Button>

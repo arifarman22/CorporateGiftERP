@@ -9,9 +9,9 @@ function target(url: URL) {
 }
 
 /** GET ?entityType=&entityId= lists files; POST multipart "file" attaches one. */
-export const GET = apiHandler("authenticated", async (request) => {
+export const GET = apiHandler("authenticated", async (request, _c, actor) => {
   const { entityType, entityId } = target(new URL(request.url));
-  return ok(await listAttachments(entityType, entityId));
+  return ok(await listAttachments(entityType, entityId, actor));
 });
 export const POST = apiHandler("authenticated", async (request, _c, actor) => {
   const { entityType, entityId } = target(new URL(request.url));

@@ -54,12 +54,17 @@ export function lowMarginCount(items: readonly { qty: unknown; unitPrice: unknow
   }).length;
 }
 
+/** Agreed order discount not yet given on an invoice. Anything above it needs approval. */
+export function discountLeft(orderDiscount: number, alreadyGiven: number): number {
+  return Math.max(0, round2(orderDiscount - alreadyGiven));
+}
+
 /**
  * The part of an order's agreed discount that belongs on an invoice: by value on partial
  * invoices, and whatever is left on the invoice that completes the billing.
  */
 export function invoiceDiscount(input: { orderDiscount: number; orderSubtotal: number; alreadyGiven: number; amount: number; completes: boolean }): number {
-  const left = Math.max(0, round2(input.orderDiscount - input.alreadyGiven));
+  const left = discountLeft(input.orderDiscount, input.alreadyGiven);
   const share = input.orderSubtotal > 0 ? round2((input.orderDiscount * input.amount) / input.orderSubtotal) : 0;
   return Math.min(input.completes ? left : Math.min(left, share), round2(input.amount));
 }

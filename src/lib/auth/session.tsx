@@ -13,10 +13,18 @@ export interface SessionUser {
   initials: string;
 }
 
+/** The password was right; an authenticator code is needed next ("setup": with a new QR code). */
+export interface LoginStep {
+  step: "code" | "setup";
+  secret?: string;
+  qr?: string;
+}
+
 interface SessionCtx {
   user: SessionUser | null;
   loading: boolean;
-  login: (phone: string, password: string) => Promise<void>;
+  /** Signs in, or answers the step still needed. */
+  login: (phone: string, password: string, code?: string) => Promise<LoginStep | null>;
   logout: () => void;
   /** What the signed-in user may do; the server enforces the same rules on every request. */
   can: (permission: Permission) => boolean;
@@ -39,13 +47,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       .finally(() => setLoading(false));
   }, []);
 
-  async function login(phone: string, password: string) {
+  async function login(phone: string, password: string, code?: string): Promise<LoginStep | null> {
     let res: Response;
     try {
       res = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ phone, password }),
+        body: JSON.stringify({ phone, password, code }),
         cache: "no-store",
         signal: AbortSignal.timeout(AUTH_TIMEOUT_MS),
       });
@@ -55,8 +63,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       );
     }
     const data = await res.json().catch(() => null);
+    if (data?.step) return data as LoginStep;
     if (!res.ok) throw new Error(data?.error ?? `Sign-in failed (${res.status}).`);
     setUser(data as SessionUser);
+    return null;
   }
 
   /** Ends the session on the server, then a full reload drops every cached page of the user. */

@@ -38,6 +38,7 @@ interface Invoice {
   paid: number;
   credited: number;
   outstanding: number;
+  approvals: { id: string; action: string; reason: string | null; userName: string }[];
 }
 
 export default function InvoicePage() {
@@ -103,6 +104,7 @@ function InvoiceView({ inv, reload }: { inv: Invoice; reload: () => void }) {
                   ["Due date", inv.dueDate ? date(inv.dueDate) : null],
                   ["Order", <Link key="o" href={`/gifts/orders/${inv.order.id}`} className="text-accent-strong hover:underline">{inv.order.no}</Link>],
                   ["Customer PO", inv.order.customerPoNo],
+                  ["Approvals", inv.approvals.length ? inv.approvals.map((a) => `${a.action} by ${a.userName}${a.reason ? `: ${a.reason}` : ""}`).join(" · ") : null],
                   ["Notes", inv.notes],
                 ]}
               />

@@ -2,13 +2,13 @@
 
 import { Plus } from "lucide-react";
 import { useState } from "react";
-import { ListPage, post, put, Status, useAction } from "@/components/erp/kit";
+import { del, ListPage, post, put, Status, useAction } from "@/components/erp/kit";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { CheckboxField, SelectField, TextField } from "@/components/ui/form-field";
 import { useSession } from "@/lib/auth/session";
 import { formatDateTime } from "@/lib/format";
-import { ROLE_LABELS, ROLES, type RoleName } from "@/lib/permissions";
+import { needsTwoFactor, ROLE_LABELS, ROLES, type RoleName } from "@/lib/permissions";
 
 interface User {
   id: string;
@@ -18,6 +18,7 @@ interface User {
   role: RoleName;
   isActive: boolean;
   lastLoginAt: string | null;
+  totpEnabledAt: string | null;
 }
 
 export default function UsersPage() {
@@ -46,12 +47,13 @@ export default function UsersPage() {
         { id: "phone", header: "Phone (login)", cell: (r) => <span className="font-mono text-xs">{r.phone}</span>, hideBelow: "sm" },
         { id: "role", header: "Role", cell: (r) => ROLE_LABELS[r.role] ?? r.role, sortValue: (r) => r.role },
         { id: "last", header: "Last sign-in", cell: (r) => (r.lastLoginAt ? formatDateTime(r.lastLoginAt) : "Never"), sortValue: (r) => r.lastLoginAt ?? "", hideBelow: "md" },
+        { id: "2fa", header: "Two-factor", cell: (r) => (needsTwoFactor(r.role) ? (r.totpEnabledAt ? "On" : "Set up at next sign-in") : "—"), hideBelow: "lg" },
         { id: "status", header: "Status", cell: (r) => <Status status={r.isActive ? "APPROVED" : "CLOSED"} label={r.isActive ? "Active" : "Inactive"} /> },
         {
           id: "edit",
           header: "",
           cell: (r) =>
-            can("admin:edit") && (
+            can("admin:edit") && (me?.role === "OWNER" || r.role !== "OWNER") && (
               <Button size="sm" onClick={(e) => { e.stopPropagation(); setEditing(r); }}>
                 Edit
               </Button>
@@ -63,6 +65,7 @@ export default function UsersPage() {
 }
 
 function UserDialog({ user, self, onClose }: { user: User | null; self: boolean; onClose: (saved: boolean) => void }) {
+  const { user: me } = useSession();
   const { pending, act } = useAction();
   const [f, setF] = useState({ name: user?.name ?? "", phone: user?.phone ?? "", email: user?.email ?? "", role: user?.role ?? "SALES_OFFICER", isActive: user?.isActive ?? true, password: "" });
   return (
@@ -88,8 +91,16 @@ function UserDialog({ user, self, onClose }: { user: User | null; self: boolean;
         <TextField label="Name" required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
         <TextField label="Mobile number" required type="tel" autoComplete="off" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} hint="Used to sign in" />
         <TextField label="Email" type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} />
-        <SelectField label="Role" disabled={self} value={f.role} options={ROLES.map((r) => ({ value: r, label: ROLE_LABELS[r] }))} onChange={(e) => setF({ ...f, role: e.target.value as RoleName })} />
+        <SelectField label="Role" disabled={self} value={f.role} options={ROLES.filter((r) => r !== "OWNER" || me?.role === "OWNER").map((r) => ({ value: r, label: ROLE_LABELS[r] }))} onChange={(e) => setF({ ...f, role: e.target.value as RoleName })} />
         <TextField label={user ? "New password" : "Password"} required={!user} type="password" autoComplete="new-password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} hint={user ? "Leave empty to keep the current password" : "At least 8 characters"} />
+        {user?.totpEnabledAt && !self && (
+          <div className="flex items-center justify-between gap-3 text-[13px] text-ink-muted">
+            Lost phone? A reset signs the user out and shows a new QR code at the next sign-in.
+            <Button loading={pending === "2fa"} onClick={() => void act("2fa", async () => { await del(`/api/admin/users/${user.id}/two-factor`); return true; }, "Two-factor login reset").then((done) => done && onClose(true))}>
+              Reset two-factor
+            </Button>
+          </div>
+        )}
         <CheckboxField label="Active" disabled={self} checked={f.isActive} onChange={(e) => setF({ ...f, isActive: e.target.checked })} />
       </div>
     </Dialog>

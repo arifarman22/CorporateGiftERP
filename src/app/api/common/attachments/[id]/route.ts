@@ -3,8 +3,8 @@ import { apiHandler, noContent, parseId } from "@/lib/api/handler";
 
 type Ctx = { params: Promise<{ id: string }> };
 
-export const GET = apiHandler("authenticated", async (_r, { params }: Ctx) => {
-  const file = await getAttachment(parseId((await params).id, "Attachment"));
+export const GET = apiHandler("authenticated", async (_r, { params }: Ctx, actor) => {
+  const file = await getAttachment(parseId((await params).id, "Attachment"), actor);
   return new Response(Buffer.from(file.data), {
     headers: {
       "Content-Type": file.mimeType,
@@ -14,7 +14,7 @@ export const GET = apiHandler("authenticated", async (_r, { params }: Ctx) => {
     },
   });
 });
-export const DELETE = apiHandler("gifts:delete", async (_r, { params }: Ctx) => {
-  await deleteAttachment(parseId((await params).id, "Attachment"));
+export const DELETE = apiHandler("authenticated", async (_r, { params }: Ctx, actor) => {
+  await deleteAttachment(parseId((await params).id, "Attachment"), actor);
   return noContent();
 });

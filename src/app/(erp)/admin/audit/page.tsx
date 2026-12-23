@@ -8,10 +8,13 @@ import { formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/cn";
 
 interface Audit {
-  audit: { id: string; at: string; userName: string; method: string; path: string; status: number; summary: string | null; payload: unknown }[];
+  audit: { id: string; at: string; userName: string; method: string; path: string; status: number; summary: string | null; payload: unknown; changes: { field: string; before: unknown; after: unknown }[] | null }[];
   approvals: { id: string; at: string; userName: string; entityType: string; entityId: string; action: string; decision: string; reason: string | null }[];
 }
 type Row = Audit["audit"][number];
+
+const shown = (v: unknown) => (v === null || v === undefined || v === "" ? "(empty)" : String(v));
+const changeText = (r: Row) => (r.changes ?? []).map((c) => `${c.field}: ${shown(c.before)} → ${shown(c.after)}`).join("\n");
 
 /** Who changed what and when, and every approval decision with its reason (blueprint §07). */
 export default function AuditPage() {
@@ -28,6 +31,7 @@ export default function AuditPage() {
           { header: "Action", value: (r) => `${r.method} ${r.path}` },
           { header: "Result", value: (r) => r.status },
           { header: "Summary", value: (r) => r.summary },
+          { header: "Changes", value: changeText },
           { header: "Data", value: (r) => (r.payload ? JSON.stringify(r.payload) : "") },
         ],
       })}
@@ -53,6 +57,12 @@ export default function AuditPage() {
                     <Td className={cn("font-mono text-xs", r.status >= 400 ? "text-danger" : "text-success")}>{r.status}</Td>
                     <Td className="max-w-96">
                       {r.summary && <span className="block">{r.summary}</span>}
+                      {r.changes?.length ? (
+                        <details>
+                          <summary className="cursor-pointer text-xs text-accent-strong">Before and after ({r.changes.length})</summary>
+                          <pre className="mt-1 max-h-48 overflow-auto rounded bg-control p-2 text-[11px] whitespace-pre-wrap">{changeText(r)}</pre>
+                        </details>
+                      ) : null}
                       {r.payload ? (
                         <details>
                           <summary className="cursor-pointer text-xs text-accent-strong">Data sent</summary>
