@@ -4,7 +4,7 @@ import { badRequest, notFound } from "@/lib/api/errors";
 import { recordApproval } from "@/lib/approvals";
 import type { Actor } from "@/lib/auth/actor";
 import { DOC, nextDocNo, nextMasterCode } from "@/lib/doc-no";
-import { marginOf, markupOf, num, priceForMargin, priceForMarkup, round2 } from "@/lib/money";
+import { lowMarginCount, marginOf, markupOf, num, priceForMargin, priceForMarkup, round2 } from "@/lib/money";
 import { db, transaction, type Tx } from "@/lib/prisma/client";
 import { amount, dateField, optionalDate, optionalText, uuid } from "@/lib/validation";
 import { unitCostOf } from "./inquiries";
@@ -51,7 +51,7 @@ export async function getQuotation(id: string) {
     db().approvalEvent.findMany({ where: { entityType: "GIFT_QUOTATION", entityId: id }, orderBy: { at: "asc" } }),
     getGiftsSettings(),
   ]);
-  const lowMarginLines = q.items.filter((i) => num(i.marginPct) < settings.minMarginPct).length;
+  const lowMarginLines = lowMarginCount(q.items, q.discount, settings.minMarginPct);
   return { ...q, totals: quotationTotals(q), revisions, approvals, minMarginPct: settings.minMarginPct, lowMarginLines };
 }
 
@@ -122,28 +122,30 @@ export async function updateQuotation(id: string, input: z.infer<typeof quotatio
       if (!item) throw badRequest("A quotation line was not found; reload and try again.");
       await tx.giftQuotationItem.update({ where: { id: line.id }, data: { ...priced(num(item.unitCost), line.unitPrice), description: line.description } });
     }
+    const saved = await tx.giftQuotationItem.findMany({ where: { quotationId: id }, select: { qty: true, unitPrice: true } });
+    if (input.discount > round2(saved.reduce((t, i) => t + num(i.qty) * num(i.unitPrice), 0))) throw badRequest("The discount is more than the quotation amount.");
     const { items: _items, ...header } = input;
     return tx.giftQuotation.update({ where: { id }, data: header });
   });
 }
 
-/** Draft → Approved, or → Pending approval when a line is under the minimum margin. */
+/** Draft → Approved, or → Pending approval when a line is under the minimum margin after the discount. */
 export async function submitQuotation(id: string, actor: Actor) {
   const { minMarginPct } = await getGiftsSettings();
   return transaction(async (tx) => {
     const q = await tx.giftQuotation.findUnique({ where: { id }, include: { items: true } });
     if (!q) throw notFound("Quotation");
     if (q.status !== "DRAFT") throw badRequest("Only a draft can be submitted.");
-    const low = q.items.filter((i) => num(i.marginPct) < minMarginPct);
-    const status = low.length ? "PENDING_APPROVAL" : "APPROVED";
+    const low = lowMarginCount(q.items, q.discount, minMarginPct);
+    const status = low ? "PENDING_APPROVAL" : "APPROVED";
     await recordApproval(tx, actor, {
       entityType: "GIFT_QUOTATION",
       entityId: id,
       action: "Low margin",
-      decision: low.length ? "REQUESTED" : "DONE",
-      reason: low.length ? `${low.length} line(s) below the ${minMarginPct}% minimum margin` : "Margins within policy",
+      decision: low ? "REQUESTED" : "DONE",
+      reason: low ? `${low} line(s) below the ${minMarginPct}% minimum margin after discount` : "Margins within policy",
     });
-    return tx.giftQuotation.update({ where: { id }, data: { status, approvedBy: low.length ? null : "Policy" } });
+    return tx.giftQuotation.update({ where: { id }, data: { status, approvedBy: low ? null : "Policy" } });
   });
 }
 

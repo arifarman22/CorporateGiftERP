@@ -49,7 +49,7 @@ interface Order {
   purchaseOrders?: { id: string; no: string; date: string; status: string; supplier: { name: string }; total: number }[];
   expenses?: { id: string; no: string; date: string; type: string; description: string | null; amount: number; paidFrom: string; supplier: { name: string } | null; orderItem: { description: string } | null; allocationBasis: string }[];
   deliveries: { id: string; no: string; date: string; warehouse: { name: string }; qty: number; receivedBy: string | null }[];
-  invoices: { id: string; no: string; date: string; dueDate: string | null; status: string; total: number; paid: number; credited: number; outstanding: number }[];
+  invoices: { id: string; no: string; date: string; dueDate: string | null; status: string; discount: number; total: number; paid: number; credited: number; outstanding: number }[];
   creditNotes: { id: string; no: string; date: string; total: number; reason: string; invoice: { no: string } }[];
   totals: { subtotal: number; discount: number; net: number; vat: number; total: number };
   billing: { invoicedTotal: number; received: number; credited: number; outstanding: number };
@@ -223,7 +223,7 @@ function OrderView({ order: o, reload }: { order: Order; reload: () => void }) {
       {dialog === "reserve" && <ReserveDialog orderId={o.id} lines={o.items} onClose={done} />}
       {dialog === "expense" && <ExpenseDialog orderId={o.id} lines={o.items} onClose={done} />}
       {dialog === "deliver" && <DeliveryDialog orderId={o.id} lines={o.items} address={o.deliveryAddress} onClose={(id) => { done(id); if (id) router.push(`/gifts/deliveries/${id}`); }} />}
-      {dialog === "invoice" && <InvoiceDialog orderId={o.id} lines={o.items} creditDays={o.customer.creditDays} vatPct={o.vatPct} onClose={(id) => { done(id); if (id) router.push(`/gifts/invoices/${id}`); }} />}
+      {dialog === "invoice" && <InvoiceDialog orderId={o.id} lines={o.items} creditDays={o.customer.creditDays} vatPct={o.vatPct} orderDiscount={o.totals.discount} discountGiven={o.invoices.filter((i) => i.status !== "CANCELLED").reduce((t, i) => t + i.discount, 0)} onClose={(id) => { done(id); if (id) router.push(`/gifts/invoices/${id}`); }} />}
       {dialog === "close" && (
         <ReasonDialog
           title="Close order"
@@ -461,7 +461,7 @@ function ProfitTab({ order: o, onExpense }: { order: Order; onExpense?: () => vo
           ))}
         </LineTable>
       </Panel>
-      <p className="text-xs text-ink-faint">Revenue is what has been invoiced, less discounts and credit notes. Goods cost is what was delivered, at the cost of the goods received for the order. Net profit is not shown: it needs the overhead allocation.</p>
+      <p className="text-xs text-ink-faint">Revenue is what has been invoiced, less discounts and credit notes. Goods cost is what was delivered, at the average cost in stock. Net profit is not shown: it needs the overhead allocation.</p>
       <ExpensesPanel order={o} onExpense={onExpense} />
     </div>
   );

@@ -265,8 +265,8 @@ model Warehouse {
 
 // ─── Inventory ───────────────────────────────────────────────────────────────
 
-/// The stock ledger: + in, − out, valued at unitCost (BDT, weighted average unless the
-/// goods were bought for a specific order line). Balance = SUM over the moves.
+/// The stock ledger: + in, − out, valued at unitCost (BDT; goods leave at the
+/// warehouse's weighted average). Balance = SUM over the moves.
 model StockMove {
   id          String    @id @default(uuid())
   date        DateTime  @db.Date

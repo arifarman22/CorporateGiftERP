@@ -16,6 +16,7 @@ import * as inq from "@/features/gifts/server/inquiries";
 import * as qt from "@/features/gifts/server/quotations";
 import * as ord from "@/features/gifts/server/orders";
 import * as pur from "@/features/purchase/server";
+import * as stk from "@/features/inventory/server";
 import * as fin from "@/features/finance/server";
 import { forOrderViewer } from "@/lib/redact";
 
@@ -133,6 +134,43 @@ async function main() {
   ok(`advance 4,000 applied + credit note 800 → invoice open ${invoice.outstanding.toFixed(2)}`);
   open = await fin.customerOpenItems(customer.id);
   void open;
+
+  // ── Discounts and stock valuation
+  const mug = await prisma.product.create({ data: { sku: "CHECK-MUG", name: "Mug" } });
+  const inquiry2 = await inq.createInquiry(inq.inquirySchema.parse({ customerId: customer.id, date: today, items: [{ productId: mug.id, description: "Mug", qty: 100, purchaseCost: 100 }] }), actor);
+  const draft2 = await qt.createQuotationFromInquiry(inquiry2.id, { pricingMethod: "MARGIN", pct: 50 }, actor);
+  const mugLine = (await qt.getQuotation(draft2.id)).items[0];
+  const withDiscount = (discount: number) => qt.updateQuotation(draft2.id, qt.quotationUpdateSchema.parse({ date: today, pricingMethod: "MARGIN", discount, items: [{ id: mugLine.id, unitPrice: 200, description: "Mug" }] }));
+  await rejects("discount above the quotation amount", () => withDiscount(20001), /discount/i);
+  await withDiscount(12000);
+  await qt.submitQuotation(draft2.id, sales);
+  assert.equal((await qt.getQuotation(draft2.id)).status, "PENDING_APPROVAL");
+  await qt.decideQuotation(draft2.id, { approve: false, reason: "Too much discount" }, actor);
+  ok("discount that takes the margin below the minimum needs approval");
+  await withDiscount(1000);
+  await qt.submitQuotation(draft2.id, sales);
+  assert.equal((await qt.getQuotation(draft2.id)).status, "APPROVED");
+  await qt.sendQuotation(draft2.id);
+  const order2 = await qt.acceptQuotation(draft2.id, qt.acceptSchema.parse({}), actor);
+  const line2 = (await ord.getOrder(order2.id)).items[0];
+
+  await stk.createAdjustment(stk.adjustmentSchema.parse({ kind: "ADJUST", date: today, productId: mug.id, warehouseId: wh.id, qty: 50, unitCost: 100, reason: "Opening stock" }), actor);
+  const po2 = await ord.createOrderPurchase(order2.id, ord.orderPoSchema.parse({ supplierId: supB.id, date: today, items: [{ orderItemId: line2.id, qty: 50, unitCost: 300 }] }), actor);
+  await pur.receiveGoods(po2.id, pur.receiveSchema.parse({ date: today, warehouseId: wh.id, items: [{ poItemId: (await pur.getPurchaseOrder(po2.id)).items[0].id, qty: 50 }] }), actor);
+  await ord.createDelivery(order2.id, ord.deliverySchema.parse({ date: today, warehouseId: wh.id, items: [{ orderItemId: line2.id, qty: 100 }] }), actor);
+  const mugMoves = await prisma.stockMove.findMany({ where: { productId: mug.id } });
+  assert.equal(mugMoves.reduce((t, m) => t + Number(m.qty) * Number(m.unitCost), 0), 0);
+  assert.equal((await ord.getOrder(order2.id)).profit.order.goodsCost, 20000); // 100 × average 200
+  ok("old and new stock delivered together at the average cost; no value left on zero stock");
+
+  const bill = (qty: number) => ord.createInvoice(order2.id, ord.invoiceSchema.parse({ date: today, items: [{ orderItemId: line2.id, qty }] }), actor);
+  const [part, voided] = [await bill(33), await bill(30)];
+  assert.equal(Number(part.discount), 330);
+  await fin.cancelInvoice(voided.id, "Wrong quantity", actor);
+  const rest = await bill(67);
+  assert.equal(Number(rest.discount), 670);
+  assert.equal(Number(part.total) + Number(rest.total), (await ord.getOrder(order2.id)).totals.total);
+  ok("agreed discount is shared over partial invoices, skipping cancelled ones; invoices add up to the order");
 
   // ── Ledger integrity
   const tb = await fin.trialBalance({ from: new Date("2000-01-01"), to: new Date(today) });

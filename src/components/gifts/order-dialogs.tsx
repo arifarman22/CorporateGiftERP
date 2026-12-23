@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { SearchSelectField, SelectField, TextAreaField, TextField } from "@/components/ui/form-field";
 import { FieldGrid } from "@/components/ui/section";
+import { invoiceDiscount } from "@/lib/money";
 import { todayIso } from "@/lib/validation";
 
 export interface OrderLine {
@@ -237,14 +238,23 @@ export function DeliveryDialog({ orderId, lines, address, onClose }: { orderId: 
 }
 
 /** Invoice delivered quantities; never more than ordered (no duplicate billing). */
-export function InvoiceDialog({ orderId, lines, creditDays, vatPct, onClose }: { orderId: string; lines: OrderLine[]; creditDays: number; vatPct: number; onClose: (id?: string) => void }) {
+export function InvoiceDialog({ orderId, lines, creditDays, vatPct, orderDiscount, discountGiven, onClose }: { orderId: string; lines: OrderLine[]; creditDays: number; vatPct: number; orderDiscount: number; discountGiven: number; onClose: (id?: string) => void }) {
   const { pending, act } = useAction();
   const due = (d: string) => new Date(new Date(`${d}T00:00:00Z`).getTime() + creditDays * 86_400_000).toISOString().slice(0, 10);
-  const [f, setF] = useState(() => ({ date: todayIso(), dueDate: due(todayIso()), discount: "0", notes: "" }));
+  const [f, setF] = useState(() => ({ date: todayIso(), dueDate: due(todayIso()), discount: null as string | null, notes: "" }));
   const [rows, setRows] = useState<Record<string, string>>({});
   const value = (l: OrderLine) => rows[l.id] ?? String(Math.max(0, l.deliveredQty - l.invoicedQty));
   const subtotal = lines.reduce((t, l) => t + (Number(value(l)) || 0) * l.unitPrice, 0);
-  const net = subtotal - (Number(f.discount) || 0);
+  // The agreed discount follows the billed amount until someone types another one.
+  const agreed = invoiceDiscount({
+    orderDiscount,
+    orderSubtotal: lines.reduce((t, l) => t + l.orderedQty * l.unitPrice, 0),
+    alreadyGiven: discountGiven,
+    amount: subtotal,
+    completes: lines.every((l) => l.invoicedQty + (Number(value(l)) || 0) + 1e-9 >= l.orderedQty),
+  });
+  const discount = f.discount ?? String(agreed);
+  const net = subtotal - (Number(discount) || 0);
   return (
     <Dialog
       open
@@ -255,7 +265,7 @@ export function InvoiceDialog({ orderId, lines, creditDays, vatPct, onClose }: {
       onSubmit={async (e) => {
         e.preventDefault();
         const items = lines.map((l) => ({ orderItemId: l.id, qty: Number(value(l)) || 0 })).filter((i) => i.qty > 0);
-        const inv = await act("save", () => post<{ id: string }>(`/api/gifts/orders/${orderId}/invoices`, { ...f, dueDate: f.dueDate || null, items }), "Invoice created");
+        const inv = await act("save", () => post<{ id: string }>(`/api/gifts/orders/${orderId}/invoices`, { ...f, discount: f.discount ?? undefined, dueDate: f.dueDate || null, items }), "Invoice created");
         if (inv) onClose(inv.id);
       }}
       footer={
@@ -271,7 +281,7 @@ export function InvoiceDialog({ orderId, lines, creditDays, vatPct, onClose }: {
         <FieldGrid className="lg:grid-cols-4">
           <TextField label="Invoice date" type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value, dueDate: due(e.target.value) })} />
           <TextField label="Due date" type="date" value={f.dueDate} onChange={(e) => setF({ ...f, dueDate: e.target.value })} hint={`${creditDays} days credit`} />
-          <TextField label="Discount (BDT)" inputMode="decimal" value={f.discount} onChange={(e) => setF({ ...f, discount: e.target.value })} />
+          <TextField label="Discount (BDT)" inputMode="decimal" value={discount} hint={orderDiscount > 0 ? `${money(orderDiscount)} agreed on the order` : undefined} onChange={(e) => setF({ ...f, discount: e.target.value })} />
           <TextField label="Notes" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} />
         </FieldGrid>
         <LineTable head={["Item", "Ordered", "Delivered", "Invoiced", "Price", "Bill now"]}>

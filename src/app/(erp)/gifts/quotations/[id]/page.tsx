@@ -16,7 +16,7 @@ import { FieldGrid } from "@/components/ui/section";
 import { useSession } from "@/lib/auth/session";
 import { cn } from "@/lib/cn";
 import { formatDateTime } from "@/lib/format";
-import { marginOf, markupOf, priceForMargin, priceForMarkup } from "@/lib/money";
+import { lowMarginCount, marginOf, markupOf, priceForMargin, priceForMarkup } from "@/lib/money";
 import { toDateInput, todayIso } from "@/lib/validation";
 
 interface Item {
@@ -85,7 +85,7 @@ function QuotationView({ q, reload }: { q: Quotation; reload: () => void }) {
   const net = subtotal - discount;
   const vat = (net * (draft ? Number(edit.vatPct) || 0 : q.vatPct)) / 100;
   const margin = marginOf(net, q.totals.cost);
-  const low = q.items.some((i) => marginOf(priceOf(i), i.unitCost) < q.minMarginPct);
+  const low = lowMarginCount(q.items.map((i) => ({ qty: i.qty, unitCost: i.unitCost, unitPrice: priceOf(i) })), discount, q.minMarginPct) > 0;
 
   async function save(then?: () => Promise<unknown>) {
     const body = {
@@ -192,7 +192,7 @@ function QuotationView({ q, reload }: { q: Quotation; reload: () => void }) {
             {low && (
               <p className="flex items-center gap-2 rounded border border-warning/30 bg-warning/10 px-3 py-2 text-[13px] text-warning">
                 <AlertTriangle aria-hidden="true" className="size-4 shrink-0" />
-                Some prices are below the {q.minMarginPct}% minimum margin. The quotation needs owner or GM approval.
+                Some prices are below the {q.minMarginPct}% minimum margin{discount > 0 && " after the discount"}. The quotation needs owner or GM approval.
               </p>
             )}
             {!draft && q.status !== "ACCEPTED" && q.status !== "SUPERSEDED" && (

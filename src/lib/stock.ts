@@ -46,11 +46,11 @@ export async function stockIn(tx: Tx, input: MoveInput & { qty: number; unitCost
 }
 
 /**
- * Takes goods out of stock. `unitCost` defaults to the warehouse's weighted-average cost; a
- * caller that knows the specific cost (goods bought for this order line) passes it.
+ * Takes goods out of stock at the warehouse's weighted-average cost: one valuation method for
+ * every issue (blueprint §05), so stock value and quantity run out together (to within rounding).
  * Never below zero, and never into stock reserved for other order lines.
  */
-export async function stockOut(tx: Tx, input: MoveInput & { qty: number; unitCost?: number; label: string; forOrderItemId?: string }) {
+export async function stockOut(tx: Tx, input: MoveInput & { qty: number; label: string; forOrderItemId?: string }) {
   if (input.qty <= 0) return 0;
   await lockStock(tx, input.productId, input.warehouseId);
   const balance = await stockBalance(tx, input.productId, input.warehouseId);
@@ -61,7 +61,7 @@ export async function stockOut(tx: Tx, input: MoveInput & { qty: number; unitCos
       `Not enough stock of "${input.label}": ${balance.qty} on hand${heldForOthers ? `, ${round4(heldForOthers)} reserved for other orders` : ""}, ${input.qty} needed.`,
     );
   }
-  const unitCost = round4(input.unitCost ?? balance.avgCost);
+  const unitCost = balance.avgCost;
   const { label: _label, forOrderItemId: _for, ...move } = input;
   await tx.stockMove.create({ data: { ...move, qty: -input.qty, unitCost } });
   return unitCost;

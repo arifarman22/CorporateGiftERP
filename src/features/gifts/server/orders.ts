@@ -5,7 +5,7 @@ import { badRequest, notFound } from "@/lib/api/errors";
 import { recordApproval } from "@/lib/approvals";
 import type { Actor } from "@/lib/auth/actor";
 import { DOC, nextDocNo } from "@/lib/doc-no";
-import { marginOf, num, round2, round4 } from "@/lib/money";
+import { invoiceDiscount, marginOf, num, round2, round4 } from "@/lib/money";
 import { db, transaction, type Tx } from "@/lib/prisma/client";
 import { releaseOrderReservations, reserve, stockBalance, reservedQty, stockOut } from "@/lib/stock";
 import { dateField, optionalDate, optionalText, optionalUuid, positiveQty, requiredText, uuid } from "@/lib/validation";
@@ -465,8 +465,7 @@ export const deliverySchema = z.object({
 
 /**
  * Partial or full delivery. Uses the line's own reservation first, then free stock. Goods
- * leave at the landed cost of what was bought for this line (specific cost) or the warehouse
- * average. Dr Cost of goods sold, Cr Inventory.
+ * leave at the warehouse's weighted-average cost, as every stock issue does. Dr Cost of goods sold, Cr Inventory.
  */
 export function createDelivery(orderId: string, input: z.infer<typeof deliverySchema>, actor: Actor) {
   return transaction(async (tx) => {
@@ -476,7 +475,6 @@ export function createDelivery(orderId: string, input: z.infer<typeof deliverySc
         items: {
           include: {
             deliveryItems: { select: { qty: true } },
-            poItems: { select: { receiptItems: { select: { qty: true, unitCost: true } } } },
             reservations: { where: { warehouseId: input.warehouseId }, select: { qty: true } },
           },
         },
@@ -495,15 +493,11 @@ export function createDelivery(orderId: string, input: z.infer<typeof deliverySc
       if (!item) throw badRequest("A line does not belong to this order.");
       const open = num(item.qty) - item.deliveryItems.reduce((t, d) => t + num(d.qty), 0);
       if (line.qty > open + 1e-9) throw badRequest(`"${item.description}": only ${round4(open)} left to deliver.`);
-      const received = item.poItems.flatMap((p) => p.receiptItems);
-      const receivedQty = received.reduce((t, r) => t + num(r.qty), 0);
-      const specificCost = receivedQty > 0 ? round4(received.reduce((t, r) => t + num(r.qty) * num(r.unitCost), 0) / receivedQty) : undefined;
       const unitCost = await stockOut(tx, {
         date: input.date,
         productId: item.productId,
         warehouseId: input.warehouseId,
         qty: line.qty,
-        unitCost: specificCost,
         business: "CORPORATE_GIFTS",
         sourceType: "GIFT_DELIVERY",
         sourceId: delivery.id,
@@ -559,7 +553,8 @@ export function listDeliveries() {
 export const invoiceSchema = z.object({
   date: dateField,
   dueDate: optionalDate,
-  discount: z.coerce.number().min(0).default(0),
+  /** Left out: this invoice's share of the discount agreed on the order. */
+  discount: z.coerce.number().min(0).optional(),
   notes: optionalText,
   items: z.array(z.object({ orderItemId: uuid, qty: z.coerce.number().min(0) })).min(1),
 });
@@ -573,7 +568,7 @@ export function createInvoice(orderId: string, input: z.infer<typeof invoiceSche
   return transaction(async (tx) => {
     const order = await tx.giftOrder.findUnique({
       where: { id: orderId },
-      include: { customer: { select: { creditDays: true } }, items: { include: { invoiceItems: { select: { qty: true, invoice: { select: { status: true } } } } } } },
+      include: { customer: { select: { creditDays: true } }, invoices: { where: { status: { not: "CANCELLED" } }, select: { discount: true } }, items: { include: { invoiceItems: { select: { qty: true, invoice: { select: { status: true } } } } } } },
     });
     if (!order) throw notFound("Order");
     if (order.status === "CANCELLED") throw badRequest("This order is cancelled.");
@@ -588,15 +583,24 @@ export function createInvoice(orderId: string, input: z.infer<typeof invoiceSche
       return { orderItemId: item.id, description: item.description, qty: line.qty, unitPrice: item.unitPrice, amount: round2(line.qty * num(item.unitPrice)) };
     });
     const subtotal = round2(items.reduce((t, i) => t + i.amount, 0));
-    if (input.discount > subtotal) throw badRequest("The discount is more than the invoice amount.");
-    const net = round2(subtotal - input.discount);
+    const billing = new Map<string, number>();
+    for (const l of lines) billing.set(l.orderItemId, (billing.get(l.orderItemId) ?? 0) + l.qty);
+    const completes = order.items.every((i) => {
+      const billed = i.invoiceItems.filter((x) => x.invoice.status !== "CANCELLED").reduce((t, x) => t + num(x.qty), 0);
+      return billed + (billing.get(i.id) ?? 0) + 1e-9 >= num(i.qty);
+    });
+    const discount =
+      input.discount ??
+      invoiceDiscount({ orderDiscount: num(order.discount), orderSubtotal: orderTotals(order).subtotal, alreadyGiven: order.invoices.reduce((t, i) => t + num(i.discount), 0), amount: subtotal, completes });
+    if (discount > subtotal) throw badRequest("The discount is more than the invoice amount.");
+    const net = round2(subtotal - discount);
     const vatPct = num(order.vatPct);
     const vatAmount = round2((net * vatPct) / 100);
     const total = round2(net + vatAmount);
     const dueDate = input.dueDate ?? new Date(input.date.getTime() + order.customer.creditDays * 86_400_000);
     const no = await nextDocNo(tx, DOC.INVOICE, input.date);
     const invoice = await tx.giftInvoice.create({
-      data: { no, date: input.date, dueDate, orderId, customerId: order.customerId, subtotal, discount: input.discount, vatPct, vatAmount, total, notes: input.notes, createdBy: actor.id, items: { create: items } },
+      data: { no, date: input.date, dueDate, orderId, customerId: order.customerId, subtotal, discount, vatPct, vatAmount, total, notes: input.notes, createdBy: actor.id, items: { create: items } },
     });
     await post(tx, {
       date: input.date,
