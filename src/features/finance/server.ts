@@ -5,6 +5,7 @@ import { ACC, cashAccountFor, post, reverse } from "@/lib/accounting";
 import { badRequest, notFound } from "@/lib/api/errors";
 import { recordApproval } from "@/lib/approvals";
 import type { Actor } from "@/lib/auth/actor";
+import { BUSINESSES } from "@/lib/business";
 import { DOC, nextDocNo } from "@/lib/doc-no";
 import { num, round2, round4 } from "@/lib/money";
 import { db, transaction, type Tx } from "@/lib/prisma/client";
@@ -162,8 +163,9 @@ export function applyAdvance(input: z.infer<typeof applyAdvanceSchema>, actor: A
   });
 }
 
-export async function listReceipts() {
+export async function listReceipts(business?: Business) {
   const rows = await db().customerReceipt.findMany({
+    where: { business },
     orderBy: { createdAt: "desc" },
     include: { customer: { select: { id: true, name: true } }, allocations: { select: { amount: true, invoice: { select: { id: true, no: true } } } } },
   });
@@ -303,10 +305,10 @@ export const accountSchema = z.object({
   isActive: z.boolean().default(true),
 });
 
-export async function listAccounts() {
+export async function listAccounts(business?: Business) {
   const [accounts, sums] = await Promise.all([
     db().account.findMany({ orderBy: { code: "asc" } }),
-    db().journalLine.groupBy({ by: ["accountId"], _sum: { debit: true, credit: true } }),
+    db().journalLine.groupBy({ by: ["accountId"], where: { business }, _sum: { debit: true, credit: true } }),
   ]);
   const bal = new Map(sums.map((s) => [s.accountId, round2(num(s._sum.debit) - num(s._sum.credit))]));
   return accounts.map((a) => ({ ...a, balance: bal.get(a.id) ?? 0 }));
@@ -325,9 +327,9 @@ export async function updateAccount(id: string, input: z.infer<typeof accountSch
   return db().account.update({ where: { id }, data: input });
 }
 
-export async function listJournals(filter: { from?: Date; to?: Date }) {
+export async function listJournals(filter: { from?: Date; to?: Date; business?: Business }) {
   const rows = await db().journalEntry.findMany({
-    where: { date: { gte: filter.from, lte: filter.to } },
+    where: { business: filter.business, date: { gte: filter.from, lte: filter.to } },
     orderBy: [{ date: "desc" }, { no: "desc" }],
     take: 1000,
     include: { lines: { select: { debit: true } } },
@@ -394,8 +396,6 @@ export async function trialBalance({ from, to, business }: Period) {
     .filter((r) => r.opening || r.debit || r.credit);
 }
 
-const BUSINESSES: Business[] = ["CORPORATE_GIFTS", "INDENTING", "TRANSPORT", "CNF", "ONLINE", "EXPORT", "TENDER"];
-
 /** Profit and loss with one column per business (profit centre) and a consolidated total. */
 export async function profitAndLoss({ from, to }: Period) {
   const sums = await db().journalLine.groupBy({
@@ -412,7 +412,7 @@ export async function profitAndLoss({ from, to }: Period) {
     }
     return { id: a.id, code: a.code, name: a.name, type: a.type, byBusiness: by, total: round2(Object.values(by).reduce((t, v) => t + v, 0)) };
   });
-  const used = BUSINESSES.filter((b) => rows.some((r) => r.byBusiness[b]));
+  const used = BUSINESSES.map((b) => b.id).filter((b) => rows.some((r) => r.byBusiness[b]));
   const totalFor = (type: "INCOME" | "EXPENSE", b?: string) => round2(rows.filter((r) => r.type === type).reduce((t, r) => t + (b ? (r.byBusiness[b] ?? 0) : r.total), 0));
   const columns = (used.length ? used : (["CORPORATE_GIFTS"] as Business[])) as string[];
   return {
@@ -431,8 +431,8 @@ export async function profitAndLoss({ from, to }: Period) {
 }
 
 /** Balance sheet as of a date; this year's result is shown inside equity. */
-export async function balanceSheet(asOf: Date) {
-  const sums = await db().journalLine.groupBy({ by: ["accountId"], where: { entry: { date: { lte: asOf } } }, _sum: { debit: true, credit: true } });
+export async function balanceSheet(asOf: Date, business?: Business) {
+  const sums = await db().journalLine.groupBy({ by: ["accountId"], where: { business, entry: { date: { lte: asOf } } }, _sum: { debit: true, credit: true } });
   const accounts = await db().account.findMany({ where: { isGroup: false }, orderBy: { code: "asc" } });
   const bal = new Map(sums.map((s) => [s.accountId, num(s._sum.debit) - num(s._sum.credit)]));
   const section = (type: "ASSET" | "LIABILITY" | "EQUITY") =>
@@ -449,12 +449,12 @@ export async function balanceSheet(asOf: Date) {
 }
 
 /** Cash flow (direct method): money in and out of cash and bank accounts, by kind of document. */
-export async function cashFlow({ from, to }: Period) {
+export async function cashFlow({ from, to, business }: Period) {
   const cashAccounts = await db().account.findMany({ where: { code: { in: [ACC.CASH, ACC.BANK, ACC.MOBILE_BANKING] } }, select: { id: true } });
   const ids = cashAccounts.map((a) => a.id);
   const [opening, lines] = await Promise.all([
-    db().journalLine.aggregate({ where: { accountId: { in: ids }, entry: { date: { lt: from } } }, _sum: { debit: true, credit: true } }),
-    db().journalLine.findMany({ where: { accountId: { in: ids }, entry: { date: { gte: from, lte: to } } }, select: { debit: true, credit: true, entry: { select: { sourceType: true } } } }),
+    db().journalLine.aggregate({ where: { business, accountId: { in: ids }, entry: { date: { lt: from } } }, _sum: { debit: true, credit: true } }),
+    db().journalLine.findMany({ where: { business, accountId: { in: ids }, entry: { date: { gte: from, lte: to } } }, select: { debit: true, credit: true, entry: { select: { sourceType: true } } } }),
   ]);
   const LABELS: Record<string, string> = {
     CUSTOMER_RECEIPT: "Received from customers",
@@ -484,12 +484,13 @@ function bucketOf(daysOverdue: number) {
 }
 
 /** Customer receivable aging by due date, net of advances held. */
-export async function receivableAging(asOf: Date) {
-  const invoices = await db().giftInvoice.findMany({
+export async function receivableAging(asOf: Date, business?: Business) {
+  // Gift invoices are the only sales invoices so far; they belong to Corporate Gifts.
+  const invoices = business && business !== "CORPORATE_GIFTS" ? [] : await db().giftInvoice.findMany({
     where: { status: { in: ["UNPAID", "PARTIALLY_PAID"] }, date: { lte: asOf } },
     include: { customer: { select: { id: true, name: true } }, allocations: { select: { amount: true } }, creditNotes: { select: { total: true } } },
   });
-  const advances = await db().journalLine.groupBy({ by: ["partyId"], where: { account: { code: ACC.CUSTOMER_ADVANCES }, entry: { date: { lte: asOf } } }, _sum: { debit: true, credit: true } });
+  const advances = await db().journalLine.groupBy({ by: ["partyId"], where: { business, account: { code: ACC.CUSTOMER_ADVANCES }, entry: { date: { lte: asOf } } }, _sum: { debit: true, credit: true } });
   const rows = new Map<string, { id: string; name: string; buckets: number[]; total: number; advance: number }>();
   for (const inv of invoices) {
     const open = openAmount(inv);
@@ -518,9 +519,9 @@ export async function receivableAging(asOf: Date) {
  * Supplier payable aging. Bills (credits to Payable) are settled oldest first by payments
  * (debits); what is left is aged by its date.
  */
-export async function payableAging(asOf: Date) {
+export async function payableAging(asOf: Date, business?: Business) {
   const lines = await db().journalLine.findMany({
-    where: { account: { code: ACC.PAYABLE }, partyType: "SUPPLIER", entry: { date: { lte: asOf } } },
+    where: { business, account: { code: ACC.PAYABLE }, partyType: "SUPPLIER", entry: { date: { lte: asOf } } },
     select: { partyId: true, debit: true, credit: true, entry: { select: { date: true } } },
     orderBy: { entry: { date: "asc" } },
   });
@@ -546,10 +547,10 @@ export async function payableAging(asOf: Date) {
 }
 
 /** Lines of one account (optionally one customer or supplier) with a running balance. */
-export async function accountLedger(accountId: string, { from, to }: Period, partyId?: string) {
+export async function accountLedger(accountId: string, { from, to, business }: Period, partyId?: string) {
   const account = await db().account.findUnique({ where: { id: accountId } });
   if (!account) throw notFound("Account");
-  const where = { accountId, ...(partyId ? { partyId } : {}) };
+  const where = { accountId, business, ...(partyId ? { partyId } : {}) };
   const [opening, lines] = await Promise.all([
     db().journalLine.aggregate({ where: { ...where, entry: { date: { lt: from } } }, _sum: { debit: true, credit: true } }),
     db().journalLine.findMany({

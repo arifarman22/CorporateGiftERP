@@ -1,4 +1,6 @@
 import { Boxes, Building2, Gift, Landmark, Settings, ShoppingBag, ShoppingCart, Truck, Users, Warehouse, Gavel, Ship } from "lucide-react";
+import type { Business } from "@/generated/prisma/client";
+import { businessInfo } from "@/lib/business";
 import { can } from "@/lib/permissions";
 import type { Breadcrumb, NavLink, NavRoute, Workspace } from "./types";
 
@@ -198,12 +200,17 @@ export const workspaces: readonly Workspace[] = [
 /** Listed under "Setup" in the sidebar. */
 export const SETUP_WORKSPACES: ReadonlySet<string> = new Set(["masters", "admin"]);
 
-/** The menus as a role may see them: modules and links it holds the permission for. */
-export function workspacesFor(role: string | undefined): Workspace[] {
+/**
+ * The menus as a role may see them in a business: modules and links it holds the permission
+ * for. A business that is not built yet has only its own "Soon" entry and the shared setup.
+ */
+export function workspacesFor(role: string | undefined, business: Business): Workspace[] {
   if (!role) return [];
+  const { workspace: own, ready } = businessInfo(business);
+  const inBusiness = (ws: Workspace) => SETUP_WORKSPACES.has(ws.id) || (ready ? ws.id === own || (ws.status === "active" && ws.id !== "gifts") : ws.id === own);
   const allowed = (link: NavLink, ws: Workspace) => can(role, link.permission ?? ws.permission ?? "authenticated");
   return workspaces
-    .filter((ws) => ws.status === "planned" || can(role, ws.permission ?? "authenticated"))
+    .filter((ws) => inBusiness(ws) && (ws.status === "planned" || can(role, ws.permission ?? "authenticated")))
     .map((ws) => ({
       ...ws,
       shortcuts: ws.shortcuts?.filter((l) => allowed(l, ws)),

@@ -9,6 +9,10 @@
 import "dotenv/config";
 import assert from "node:assert/strict";
 import { seed } from "../prisma/seed";
+import type { Business } from "@/generated/prisma/client";
+import { dashboard } from "@/features/dashboard/server";
+import { ACC } from "@/lib/accounting";
+import { businessFromCookies } from "@/lib/business";
 import { db } from "@/lib/prisma/client";
 import type { Actor } from "@/lib/auth/actor";
 import * as masters from "@/features/masters/server";
@@ -194,6 +198,26 @@ async function main() {
   ok("Sales role sees the order without cost or profit (server-side redaction)");
   await rejects("close needs a reason while items are pending", () => ord.setOrderStatus(order.id, ord.orderStatusSchema.parse({ status: "CLOSED" }), actor), /reason|pending|open/i);
   ok(`close checks: ${order.closeChecks.join(" | ")}`);
+
+  // ── Each business sees only its own records
+  const all = { from: new Date("2000-01-01"), to: new Date(today) };
+  const board = () => dashboard(all, "OWNER");
+  const seen = async (business: Business) =>
+    JSON.stringify(await Promise.all([pur.listPurchaseOrders(business), pur.listGoodsReceipts(business), pur.listSupplierPayments(business), fin.listReceipts(business), fin.listJournals({ ...all, business }), fin.listAccounts(business), fin.trialBalance({ ...all, business }), fin.balanceSheet(all.to, business), fin.cashFlow({ ...all, business }), fin.receivableAging(all.to, business), fin.payableAging(all.to, business)]));
+  const [giftsBefore, boardBefore] = [await seen("CORPORATE_GIFTS"), JSON.stringify(await board())];
+  assert.ok((await pur.listPurchaseOrders("CORPORATE_GIFTS")).length > 0);
+  assert.equal((await pur.listPurchaseOrders("INDENTING")).length + (await pur.listGoodsReceipts("INDENTING")).length + (await fin.listReceipts("INDENTING")).length + (await fin.listJournals({ ...all, business: "INDENTING" })).length, 0);
+  const cash = await prisma.account.findFirstOrThrow({ where: { code: ACC.CASH } });
+  const capital = await prisma.account.findFirstOrThrow({ where: { type: "EQUITY", isGroup: false } });
+  await fin.createManualJournal(fin.manualJournalSchema.parse({ date: today, business: "INDENTING", memo: "Opening cash", lines: [{ account: cash.code, debit: 777 }, { account: capital.code, credit: 777 }] }), actor);
+  assert.equal(await seen("CORPORATE_GIFTS"), giftsBefore);
+  assert.equal(JSON.stringify(await board()), boardBefore);
+  assert.equal((await fin.balanceSheet(all.to, "INDENTING")).totalAssets, 777);
+  assert.equal((await fin.accountLedger(cash.id, { ...all, business: "INDENTING" })).closing, 777);
+  assert.equal((await fin.balanceSheet(all.to)).totalAssets, Math.round((bs.totalAssets + 777) * 100) / 100);
+  assert.equal(businessFromCookies("a=1; pl_business=INDENTING"), "INDENTING");
+  assert.equal(businessFromCookies("pl_business=nonsense"), "CORPORATE_GIFTS");
+  ok("businesses are kept apart: another business's entry changes nothing in Corporate Gifts, and the group total has both");
 
   console.log(`\nAll ${step} checks passed.`);
   await prisma.$disconnect();

@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { useId, useState, type ReactNode } from "react";
 import { cn } from "@/lib/cn";
 import { useSession } from "@/lib/auth/session";
+import { businessInfo } from "@/lib/business";
 import { findWorkspace, SETUP_WORKSPACES, workspaces as allWorkspaces } from "@/lib/navigation/registry";
 import type { NavLink, Workspace } from "@/lib/navigation/types";
 
@@ -19,14 +20,13 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
 
 /**
  * Three-level menu: module (icon) › group (● bullet) › page (○ bullet). Only modules and
- * pages the user may open are listed; planned business modules show as "Soon".
+ * pages the user may open are listed; the menus are those of the business picked in the navbar.
  */
 export function SidebarNav({ pathname, onNavigate }: { pathname: string | null; onNavigate?: () => void }) {
   const current = pathname === null ? undefined : findWorkspace(pathname);
-  const { workspaces: visible } = useSession();
+  const { workspaces: visible, business } = useSession();
   const setup = visible.filter((w) => SETUP_WORKSPACES.has(w.id));
-  const active = visible.filter((w) => !SETUP_WORKSPACES.has(w.id) && w.status === "active");
-  const planned = visible.filter((w) => w.status === "planned");
+  const modules = visible.filter((w) => !SETUP_WORKSPACES.has(w.id));
 
   return (
     <nav aria-label="Modules" className="flex flex-col bg-surface px-2 py-2.5 text-[13.5px]">
@@ -45,9 +45,9 @@ export function SidebarNav({ pathname, onNavigate }: { pathname: string | null; 
         <span className="leading-tight break-words">Dashboard</span>
       </Link>
 
-      <SectionLabel>Corporate Gifts</SectionLabel>
+      <SectionLabel>{businessInfo(business).label}</SectionLabel>
       <ul className="flex flex-col gap-0.5">
-        {active.map((workspace) => (
+        {modules.map((workspace) => (
           <WorkspaceItem key={workspace.id} workspace={workspace} active={current?.id === workspace.id} pathname={pathname} onNavigate={onNavigate} />
         ))}
       </ul>
@@ -58,17 +58,6 @@ export function SidebarNav({ pathname, onNavigate }: { pathname: string | null; 
           <ul className="flex flex-col gap-0.5">
             {setup.map((workspace) => (
               <WorkspaceItem key={workspace.id} workspace={workspace} active={current?.id === workspace.id} pathname={pathname} onNavigate={onNavigate} />
-            ))}
-          </ul>
-        </>
-      )}
-
-      {planned.length > 0 && (
-        <>
-          <SectionLabel>Later releases</SectionLabel>
-          <ul className="flex flex-col gap-0.5">
-            {planned.map((workspace) => (
-              <WorkspaceItem key={workspace.id} workspace={workspace} active={false} pathname={pathname} onNavigate={onNavigate} />
             ))}
           </ul>
         </>

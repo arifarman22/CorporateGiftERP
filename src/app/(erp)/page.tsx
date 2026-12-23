@@ -5,9 +5,11 @@ import { useState, type ReactNode } from "react";
 import { LineTable, Loaded, money, Panel, pct, qty, Stat, Td, useApi } from "@/components/erp/kit";
 import { options, useLookups } from "@/components/erp/lookups";
 import { yearStart } from "@/components/erp/report";
+import { BusinessNotReady } from "@/components/layout/business-not-ready";
 import { PageContainer, PageHead } from "@/components/layout/page";
 import { SearchSelectField, TextField } from "@/components/ui/form-field";
 import { useSession } from "@/lib/auth/session";
+import { businessInfo } from "@/lib/business";
 import { todayIso } from "@/lib/validation";
 
 interface Dashboard {
@@ -46,7 +48,13 @@ function Group({ title, children, href }: { title: string; children: ReactNode; 
 
 const month = (m: string) => new Date(`${m}-01T00:00:00Z`).toLocaleDateString("en-GB", { month: "short", year: "numeric", timeZone: "UTC" });
 
+/** The dashboard of the business picked in the navbar. */
 export default function DashboardPage() {
+  const { business } = useSession();
+  return businessInfo(business).ready ? <GiftsDashboard /> : <BusinessNotReady />;
+}
+
+function GiftsDashboard() {
   const { user } = useSession();
   const lookups = useLookups();
   const [f, setF] = useState({ from: yearStart(), to: todayIso(), customerId: "", ownerId: "" });

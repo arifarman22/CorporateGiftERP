@@ -1,6 +1,8 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import type { Business } from "@/generated/prisma/client";
+import { businessFromCookies, DEFAULT_BUSINESS } from "@/lib/business";
 import { workspacesFor } from "@/lib/navigation/registry";
 import type { Workspace } from "@/lib/navigation/types";
 import { can as roleCan, type Permission } from "@/lib/permissions";
@@ -28,7 +30,9 @@ interface SessionCtx {
   logout: () => void;
   /** What the signed-in user may do; the server enforces the same rules on every request. */
   can: (permission: Permission) => boolean;
-  /** The menus filtered to what the user may open. */
+  /** The business picked in the navbar. */
+  business: Business;
+  /** The menus of that business, filtered to what the user may open. */
   workspaces: Workspace[];
 }
 
@@ -38,13 +42,17 @@ const AUTH_TIMEOUT_MS = 20_000;
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<SessionUser | null>(null);
   const [loading, setLoading] = useState(true);
+  const [business, setBusiness] = useState<Business>(DEFAULT_BUSINESS);
 
   useEffect(() => {
     fetch("/api/auth/me", { cache: "no-store", signal: AbortSignal.timeout(AUTH_TIMEOUT_MS) })
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => setUser(data ?? null))
       .catch(() => setUser(null))
-      .finally(() => setLoading(false));
+      .finally(() => {
+        setBusiness(businessFromCookies(document.cookie));
+        setLoading(false);
+      });
   }, []);
 
   async function login(phone: string, password: string, code?: string): Promise<LoginStep | null> {
@@ -77,9 +85,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }
 
   const can = useCallback((permission: Permission) => !!user && roleCan(user.role, permission), [user]);
-  const workspaces = useMemo(() => workspacesFor(user?.role), [user]);
+  const workspaces = useMemo(() => workspacesFor(user?.role, business), [user, business]);
 
-  return <Ctx.Provider value={{ user, loading, login, logout, can, workspaces }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ user, loading, login, logout, can, business, workspaces }}>{children}</Ctx.Provider>;
 }
 
 export function useSession() {

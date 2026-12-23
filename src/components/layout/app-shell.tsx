@@ -8,11 +8,13 @@ import { Button, buttonClasses } from "@/components/ui/button";
 import { PageLoader } from "@/components/ui/spinner";
 import { ToastProvider } from "@/components/ui/toast";
 import { SessionProvider, useSession } from "@/lib/auth/session";
+import { businessInfo } from "@/lib/business";
 import { cn } from "@/lib/cn";
-import { findWorkspace, workspaceLinks } from "@/lib/navigation/registry";
+import { findWorkspace, SETUP_WORKSPACES, workspaceLinks } from "@/lib/navigation/registry";
 import { watchPinnedColumns } from "@/lib/pinned-columns";
 import { Awesomebar } from "./awesomebar";
 import { BackButton } from "./back-button";
+import { BusinessNotReady } from "./business-not-ready";
 import { Navbar } from "./navbar";
 import { PageContainer } from "./page";
 import { Sidebar, SidebarNav } from "./sidebar";
@@ -143,9 +145,10 @@ function ShellInner({ children }: { children: ReactNode }) {
  * refuses the same requests, so this is only the friendly face of the server rule.
  */
 function PageGuard({ pathname, children }: { pathname: string; children: ReactNode }) {
-  const { workspaces } = useSession();
+  const { workspaces, business } = useSession();
   const area = findWorkspace(pathname);
   if (!area) return <>{children}</>;
+  if (!SETUP_WORKSPACES.has(area.id) && !businessInfo(business).ready) return <BusinessNotReady page={area.label} />;
   const mine = workspaces.find((w) => w.id === area.id);
   const listed = workspaceLinks(area).find((l) => l.href === pathname);
   const allowed = mine && (!listed || workspaceLinks(mine).some((l) => l.href === pathname));

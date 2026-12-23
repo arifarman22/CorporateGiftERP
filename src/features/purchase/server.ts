@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { Business } from "@/generated/prisma/client";
 import { getGiftsSettings } from "@/features/admin/settings";
 import { ACC, cashAccountFor, post } from "@/lib/accounting";
 import { badRequest, notFound } from "@/lib/api/errors";
@@ -28,8 +29,9 @@ function poTotal(items: { qty: unknown; unitCost: unknown }[]) {
   return round2(items.reduce((t, i) => t + num(i.qty) * num(i.unitCost), 0));
 }
 
-export async function listPurchaseOrders() {
+export async function listPurchaseOrders(business?: Business) {
   const rows = await db().purchaseOrder.findMany({
+    where: { business },
     orderBy: { createdAt: "desc" },
     include: {
       supplier: { select: { id: true, name: true } },
@@ -203,8 +205,9 @@ export function receiveGoods(poId: string, input: z.infer<typeof receiveSchema>,
   });
 }
 
-export function listGoodsReceipts() {
+export function listGoodsReceipts(business?: Business) {
   return db().goodsReceipt.findMany({
+    where: { po: { business } },
     orderBy: { createdAt: "desc" },
     include: {
       po: { select: { id: true, no: true, supplier: { select: { name: true } } } },
@@ -248,6 +251,6 @@ export function createSupplierPayment(input: z.infer<typeof supplierPaymentSchem
   });
 }
 
-export function listSupplierPayments() {
-  return db().supplierPayment.findMany({ orderBy: { createdAt: "desc" }, include: { supplier: { select: { id: true, name: true } }, po: { select: { id: true, no: true } } } });
+export function listSupplierPayments(business?: Business) {
+  return db().supplierPayment.findMany({ where: { business }, orderBy: { createdAt: "desc" }, include: { supplier: { select: { id: true, name: true } }, po: { select: { id: true, no: true } } } });
 }

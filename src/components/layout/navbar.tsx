@@ -6,6 +6,7 @@ import { Suspense } from "react";
 import { Kbd } from "@/components/ui/kbd";
 import { cn } from "@/lib/cn";
 import { Breadcrumbs } from "./breadcrumbs";
+import { BusinessSwitcher } from "./business-switcher";
 import { UserMenu } from "./user-menu";
 
 interface NavbarProps {
@@ -15,7 +16,7 @@ interface NavbarProps {
   onOpenSearch: () => void;
 }
 
-/** Top bar: menu toggle, brand, breadcrumbs, search and the user menu. */
+/** Top bar: menu toggle, brand, breadcrumbs, search, the business menu and the user menu. */
 export function Navbar({ sidebarHidden, drawerOpen, onToggleSidebar, onOpenSearch }: NavbarProps) {
   return (
     <header className="flex h-14 items-center gap-2 border-b border-line bg-surface px-2 sm:px-4">
@@ -55,6 +56,7 @@ export function Navbar({ sidebarHidden, drawerOpen, onToggleSidebar, onOpenSearc
           <Kbd>Ctrl K</Kbd>
         </span>
       </button>
+      <BusinessSwitcher />
       <UserMenu />
     </header>
   );

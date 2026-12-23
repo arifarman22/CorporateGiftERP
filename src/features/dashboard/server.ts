@@ -13,13 +13,15 @@ export interface DashboardFilter {
   ownerId?: string;
 }
 
+const BUSINESS = "CORPORATE_GIFTS" as const;
+
 const inRange = (d: Date | string, f: DashboardFilter) => {
   const t = new Date(d).getTime();
   return t >= f.from.getTime() && t <= f.to.getTime();
 };
 
 /**
- * Management dashboard (blueprint §07): sales pipeline, order fulfilment, profitability,
+ * Corporate Gifts dashboard (blueprint §07): sales pipeline, order fulfilment, profitability,
  * finance and inventory, filterable by date range, customer and employee (inquiry owner).
  * Cost, margin and money figures are left out for roles without profit / finance rights.
  */
@@ -66,7 +68,7 @@ export async function dashboard(filter: DashboardFilter, role: string) {
 
   // ── Fulfilment
   const live = orders.filter((o) => o.status !== "CLOSED" && o.status !== "CANCELLED");
-  const overduePos = await db().purchaseOrder.count({ where: { status: { in: ["ORDERED", "PARTIALLY_RECEIVED"] }, expectedDate: { lt: today }, ...(filter.customerId ? { giftOrder: { customerId: filter.customerId } } : {}) } });
+  const overduePos = await db().purchaseOrder.count({ where: { business: BUSINESS, status: { in: ["ORDERED", "PARTIALLY_RECEIVED"] }, expectedDate: { lt: today }, ...(filter.customerId ? { giftOrder: { customerId: filter.customerId } } : {}) } });
   const fulfilment = {
     confirmed: live.filter((o) => o.status === "CONFIRMED").length,
     inProcurement: live.filter((o) => o.status === "IN_PROCUREMENT").length,
@@ -74,7 +76,7 @@ export async function dashboard(filter: DashboardFilter, role: string) {
     deliveredNotClosed: live.filter((o) => o.status === "DELIVERED").length,
     lateDeliveries: live.filter((o) => o.deliveryDate && new Date(o.deliveryDate) < today && o.deliveredPct < 100).length,
     overduePurchaseOrders: overduePos,
-    pendingApprovalPos: await db().purchaseOrder.count({ where: { status: "PENDING_APPROVAL" } }),
+    pendingApprovalPos: await db().purchaseOrder.count({ where: { business: BUSINESS, status: "PENDING_APPROVAL" } }),
   };
 
   // ── Profitability (orders dated in the period)
@@ -106,10 +108,10 @@ export async function dashboard(filter: DashboardFilter, role: string) {
   let finance = null;
   if (showFinance) {
     const balanceOf = async (codes: string[]) => {
-      const agg = await db().journalLine.aggregate({ where: { account: { code: { in: codes } } }, _sum: { debit: true, credit: true } });
+      const agg = await db().journalLine.aggregate({ where: { business: BUSINESS, account: { code: { in: codes } } }, _sum: { debit: true, credit: true } });
       return round2(num(agg._sum.debit) - num(agg._sum.credit));
     };
-    const [ar, ap] = await Promise.all([receivableAging(today), payableAging(today)]);
+    const [ar, ap] = await Promise.all([receivableAging(today, BUSINESS), payableAging(today, BUSINESS)]);
     finance = {
       cash: await balanceOf([ACC.CASH]),
       bank: await balanceOf([ACC.BANK, ACC.MOBILE_BANKING]),
@@ -145,7 +147,7 @@ async function monthlyTrend(filter: DashboardFilter) {
       SUM(CASE WHEN a.code IN ('4100','4190') THEN l.credit - l.debit ELSE 0 END) AS revenue,
       SUM(CASE WHEN a.code IN ('5100','5110') THEN l.debit - l.credit ELSE 0 END) AS cogs
     FROM "JournalLine" l JOIN "JournalEntry" e ON e.id = l."entryId" JOIN "Account" a ON a.id = l."accountId"
-    WHERE e.date >= ${start} AND e.date <= ${filter.to} AND l.business = 'CORPORATE_GIFTS'
+    WHERE e.date >= ${start} AND e.date <= ${filter.to} AND l.business = ${BUSINESS}::"Business"
     GROUP BY 1 ORDER BY 1`;
   const out: { month: string; revenue: number; grossProfit: number }[] = [];
   for (let i = 0; i < 6; i++) {

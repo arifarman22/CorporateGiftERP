@@ -47,20 +47,7 @@ function SearchPanel({ onClose }: { onClose: () => void }) {
   const [active, setActive] = useState(0);
   // Only pages the user may open.
   const { workspaces } = useSession();
-  const entries = useMemo(() => {
-    const base = searchEntries(workspaces);
-    const seen = new Set(base.map((e) => e.href));
-    const extras = [
-      { id: "exec-dashboard", label: "Group Executive Dashboard", detail: "Multi-Company", group: "Executive", href: "/executive", keywords: ["chairman", "group", "consolidated", "executive"] },
-      { id: "pos-terminal", label: "POS Terminal", detail: "POS", group: "POS", href: "/pos/terminal", keywords: ["cashier", "billing", "pos"] },
-      { id: "pos-kitchen", label: "Kitchen Display (KDS)", detail: "POS", group: "POS", href: "/pos/kitchen", keywords: ["kds", "kot", "kitchen"] },
-      { id: "pos-waiter", label: "Waiter Mobile App", detail: "POS", group: "POS", href: "/pos/waiter", keywords: ["waiter", "table", "dine"] },
-      { id: "pos-owner", label: "Owner Mobile App", detail: "POS", group: "POS", href: "/pos/owner", keywords: ["owner", "live", "sales"] },
-      { id: "pos-display", label: "Customer 2nd Screen Display", detail: "POS", group: "POS", href: "/pos/display", keywords: ["display", "customer", "qr"] },
-      { id: "pos-qr-menu", label: "QR Menu & Table Links", detail: "POS", group: "POS", href: "/pos/qr-menu", keywords: ["qr", "menu", "table"] },
-    ].filter((x) => !seen.has(x.href));
-    return [...base, ...extras];
-  }, [workspaces]);
+  const entries = useMemo(() => searchEntries(workspaces), [workspaces]);
   const results = useMemo(() => filterEntries(entries, query), [entries, query]);
   const activeIndex = Math.min(active, Math.max(results.length - 1, 0));
 
