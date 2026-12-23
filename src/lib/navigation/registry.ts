@@ -64,10 +64,15 @@ const purchaseWorkspace: Workspace = {
   permission: "purchase:view",
   cards: [
     {
-      label: "Purchasing",
+      label: "Orders & Receipts",
       links: [
         { label: "Purchase Orders", href: "/purchase/orders", keywords: ["po"] },
         { label: "Goods Receipts", href: "/purchase/receipts", keywords: ["grn"] },
+      ],
+    },
+    {
+      label: "Supplier Accounts",
+      links: [
         { label: "Supplier Payments", href: "/purchase/payments", permission: "finance:view" },
       ],
     },
@@ -106,7 +111,7 @@ const mastersWorkspace: Workspace = {
   permission: "masters:view",
   cards: [
     {
-      label: "Masters",
+      label: "Shared Records",
       links: [
         { label: "Customers", href: "/masters/customers", keywords: ["crm", "client"] },
         { label: "Suppliers", href: "/masters/suppliers", keywords: ["vendor"] },
@@ -169,7 +174,7 @@ const adminWorkspace: Workspace = {
   permission: "admin:view",
   cards: [
     {
-      label: "Administration",
+      label: "Users & Controls",
       links: [
         { label: "Users & Roles", href: "/admin/users" },
         { label: "Settings & Approval Limits", href: "/admin/settings", keywords: ["margin", "company"] },

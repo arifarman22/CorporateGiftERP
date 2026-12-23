@@ -93,8 +93,8 @@ function WorkspaceItem({ workspace, active, pathname, onNavigate }: { workspace:
   }
 
   const cards = workspace.cards ?? [];
-  // Flat page lists (Sales) and unnamed cards sit directly under the module.
-  const flat: readonly NavLink[] | null = workspace.sidebarLinks ?? null;
+  // A module with a single group lists its pages directly: the group name would only repeat the module's.
+  const flat: readonly NavLink[] | null = workspace.sidebarLinks ?? (cards.length === 1 ? cards[0].links : null);
   if (cards.length === 0 && (!flat || flat.length === 0)) {
     const external = workspace.href.startsWith("http");
     return (
