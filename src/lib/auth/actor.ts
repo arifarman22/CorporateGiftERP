@@ -1,0 +1,54 @@
+import { verifyToken } from "@/lib/auth/jwt";
+import { COOKIE_NAME } from "@/lib/auth/cookies";
+import { AppError } from "@/lib/api/errors";
+import { can, type Permission } from "@/lib/permissions";
+import { db } from "@/lib/prisma/client";
+
+export type { Permission } from "@/lib/permissions";
+
+/** The signed-in user making a request. */
+export interface Actor {
+  id: string;
+  name: string;
+  role: string;
+}
+
+function cookieValue(request: Request, name: string): string | undefined {
+  const header = request.headers.get("cookie");
+  if (!header) return undefined;
+  for (const part of header.split(";")) {
+    const [key, ...rest] = part.trim().split("=");
+    if (key === name) return decodeURIComponent(rest.join("="));
+  }
+  return undefined;
+}
+
+/**
+ * Resolves the session from the auth cookie (or a Bearer token for API clients).
+ * The session must still exist (logout revokes it) and the user must be active.
+ */
+export async function resolveActor(request: Request): Promise<Actor | null> {
+  const bearer = request.headers.get("authorization")?.match(/^Bearer (.+)$/i)?.[1];
+  const token = bearer ?? cookieValue(request, COOKIE_NAME);
+  if (!token) return null;
+  try {
+    const payload = await verifyToken(token);
+    const session = await db().userSession.findUnique({
+      where: { jti: payload.jti },
+      select: { expiresAt: true, user: { select: { id: true, name: true, role: true, isActive: true } } },
+    });
+    if (!session || session.expiresAt < new Date() || !session.user.isActive) return null;
+    return { id: session.user.id, name: session.user.name, role: session.user.role };
+  } catch {
+    return null;
+  }
+}
+
+export async function requireActor(request: Request, permission: Permission): Promise<Actor> {
+  const actor = await resolveActor(request);
+  if (!actor) throw new AppError(401, "UNAUTHORIZED", "Please sign in again.");
+  if (!can(actor.role, permission)) {
+    throw new AppError(403, "FORBIDDEN", "You do not have permission to do this. Ask the owner or general manager for access.");
+  }
+  return actor;
+}

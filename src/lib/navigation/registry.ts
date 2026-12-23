@@ -1,0 +1,257 @@
+import { Boxes, Building2, Gift, Landmark, Settings, ShoppingBag, ShoppingCart, Truck, Users, Warehouse, Gavel, Ship } from "lucide-react";
+import { can } from "@/lib/permissions";
+import type { Breadcrumb, NavLink, NavRoute, Workspace } from "./types";
+
+const giftsWorkspace: Workspace = {
+  id: "gifts",
+  label: "Corporate Gifts",
+  icon: Gift,
+  href: "/gifts",
+  description: "Inquiry → sourcing → costing → quotation → order → delivery → invoice → profit.",
+  status: "active",
+  permission: "gifts:view",
+  shortcuts: [
+    { label: "Inquiries", href: "/gifts/inquiries" },
+    { label: "Quotations", href: "/gifts/quotations" },
+    { label: "Sales Orders", href: "/gifts/orders" },
+    { label: "Order Profitability", href: "/gifts/reports/profitability", permission: "profit:view" },
+  ],
+  cards: [
+    {
+      label: "Commercial",
+      links: [
+        { label: "Inquiries", href: "/gifts/inquiries", description: "Customer requirements, sourcing and costing", keywords: ["rfq", "request", "sourcing", "costing"] },
+        { label: "Quotations", href: "/gifts/quotations", description: "Versions, approvals and PDF quotations" },
+        { label: "Samples", href: "/gifts/samples", description: "Requested, received, approved or rejected" },
+      ],
+    },
+    {
+      label: "Fulfilment",
+      links: [
+        { label: "Sales Orders", href: "/gifts/orders", description: "Procurement, reservations, delivery and billing", keywords: ["so"] },
+        { label: "Delivery Challans", href: "/gifts/deliveries", description: "Partial and full deliveries", keywords: ["challan", "dc"] },
+        { label: "Invoices", href: "/gifts/invoices", description: "Customer invoices", permission: "finance:view" },
+        { label: "Credit Notes", href: "/gifts/credit-notes", description: "Returns and price corrections", permission: "finance:view" },
+      ],
+    },
+    {
+      label: "Reports",
+      links: [
+        { label: "Order Profitability", href: "/gifts/reports/profitability", description: "Estimated vs actual by order and item", permission: "profit:view" },
+        { label: "Customer Pricing History", href: "/gifts/reports/pricing", description: "What each customer was quoted and sold", permission: "profit:view" },
+      ],
+    },
+  ],
+  routes: [
+    { pattern: "/gifts/inquiries/new", label: "New Inquiry", parent: "/gifts/inquiries" },
+    { pattern: "/gifts/inquiries/[id]", label: "Inquiry", parent: "/gifts/inquiries" },
+    { pattern: "/gifts/quotations/[id]", label: "Quotation", parent: "/gifts/quotations" },
+    { pattern: "/gifts/orders/[id]", label: "Sales Order", parent: "/gifts/orders" },
+    { pattern: "/gifts/deliveries/[id]", label: "Delivery Challan", parent: "/gifts/deliveries" },
+    { pattern: "/gifts/invoices/[id]", label: "Invoice", parent: "/gifts/invoices" },
+  ],
+};
+
+const purchaseWorkspace: Workspace = {
+  id: "purchase",
+  label: "Purchasing",
+  icon: ShoppingCart,
+  href: "/purchase",
+  description: "Supplier purchase orders, goods receipts and supplier payments.",
+  status: "active",
+  permission: "purchase:view",
+  cards: [
+    {
+      label: "Purchasing",
+      links: [
+        { label: "Purchase Orders", href: "/purchase/orders", keywords: ["po"] },
+        { label: "Goods Receipts", href: "/purchase/receipts", keywords: ["grn"] },
+        { label: "Supplier Payments", href: "/purchase/payments", permission: "finance:view" },
+      ],
+    },
+  ],
+  routes: [{ pattern: "/purchase/orders/[id]", label: "Purchase Order", parent: "/purchase/orders" }],
+};
+
+const inventoryWorkspace: Workspace = {
+  id: "inventory",
+  label: "Inventory",
+  icon: Warehouse,
+  href: "/inventory",
+  description: "Stock by warehouse, reservations, movements, adjustments and transfers.",
+  status: "active",
+  permission: "inventory:view",
+  cards: [
+    {
+      label: "Stock",
+      links: [
+        { label: "Stock Balance", href: "/inventory/stock", description: "On hand, reserved and available" },
+        { label: "Stock Ledger", href: "/inventory/moves", description: "Every movement in and out" },
+        { label: "Adjustments & Transfers", href: "/inventory/adjustments" },
+        { label: "Warehouses", href: "/inventory/warehouses" },
+      ],
+    },
+  ],
+};
+
+const mastersWorkspace: Workspace = {
+  id: "masters",
+  label: "CRM & Masters",
+  icon: Users,
+  href: "/masters",
+  description: "One master record per customer, supplier and product.",
+  status: "active",
+  permission: "masters:view",
+  cards: [
+    {
+      label: "Masters",
+      links: [
+        { label: "Customers", href: "/masters/customers", keywords: ["crm", "client"] },
+        { label: "Suppliers", href: "/masters/suppliers", keywords: ["vendor"] },
+        { label: "Gift Catalogue", href: "/masters/products", keywords: ["product", "item", "sku"] },
+      ],
+    },
+  ],
+  routes: [
+    { pattern: "/masters/customers/[id]", label: "Customer", parent: "/masters/customers" },
+    { pattern: "/masters/suppliers/[id]", label: "Supplier", parent: "/masters/suppliers" },
+    { pattern: "/masters/products/[id]", label: "Product", parent: "/masters/products" },
+  ],
+};
+
+const financeWorkspace: Workspace = {
+  id: "finance",
+  label: "Finance",
+  icon: Landmark,
+  href: "/finance",
+  description: "Receipts, ledger, receivables, payables and financial statements.",
+  status: "active",
+  permission: "finance:view",
+  cards: [
+    {
+      label: "Transactions",
+      links: [
+        { label: "Customer Receipts", href: "/finance/receipts", keywords: ["payment", "collection", "advance"] },
+        { label: "Journal Entries", href: "/finance/journals", keywords: ["voucher", "jv"] },
+        { label: "Chart of Accounts", href: "/finance/accounts", keywords: ["coa", "ledger"] },
+      ],
+    },
+    {
+      label: "Statements",
+      links: [
+        { label: "Profit & Loss", href: "/finance/reports/profit-loss", description: "By business and consolidated", keywords: ["pnl", "income statement"] },
+        { label: "Balance Sheet", href: "/finance/reports/balance-sheet" },
+        { label: "Cash Flow", href: "/finance/reports/cash-flow" },
+        { label: "Trial Balance", href: "/finance/reports/trial-balance" },
+      ],
+    },
+    {
+      label: "Receivables & Payables",
+      links: [
+        { label: "Receivable Aging", href: "/finance/reports/receivables", keywords: ["ar", "debtors"] },
+        { label: "Payable Aging", href: "/finance/reports/payables", keywords: ["ap", "creditors"] },
+        { label: "Account Ledger", href: "/finance/reports/ledger", keywords: ["gl", "general ledger"] },
+      ],
+    },
+  ],
+  routes: [{ pattern: "/finance/journals/[id]", label: "Journal Entry", parent: "/finance/journals" }],
+};
+
+const adminWorkspace: Workspace = {
+  id: "admin",
+  label: "Administration",
+  icon: Settings,
+  href: "/admin",
+  description: "Users and roles, approval thresholds, audit trail.",
+  status: "active",
+  permission: "admin:view",
+  cards: [
+    {
+      label: "Administration",
+      links: [
+        { label: "Users & Roles", href: "/admin/users" },
+        { label: "Settings & Approval Limits", href: "/admin/settings", keywords: ["margin", "company"] },
+        { label: "Audit Trail", href: "/admin/audit", keywords: ["log", "history"] },
+      ],
+    },
+  ],
+};
+
+const planned = (id: string, label: string, icon: Workspace["icon"], description: string): Workspace => ({ id, label, icon, href: `/${id}`, description, status: "planned" });
+
+/** Every module in sidebar order. */
+export const workspaces: readonly Workspace[] = [
+  giftsWorkspace,
+  purchaseWorkspace,
+  inventoryWorkspace,
+  mastersWorkspace,
+  financeWorkspace,
+  adminWorkspace,
+  planned("indenting", "Indenting", Boxes, "Module 02"),
+  planned("transport", "Transport Commission", Truck, "Module 03"),
+  planned("cnf", "C&F Commission", Building2, "Module 04"),
+  planned("online", "Online Business", ShoppingBag, "Module 05"),
+  planned("export", "Export", Ship, "Module 06"),
+  planned("tender", "Government Tender", Gavel, "Module 07"),
+];
+
+/** Listed under "Setup" in the sidebar. */
+export const SETUP_WORKSPACES: ReadonlySet<string> = new Set(["masters", "admin"]);
+
+/** The menus as a role may see them: modules and links it holds the permission for. */
+export function workspacesFor(role: string | undefined): Workspace[] {
+  if (!role) return [];
+  const allowed = (link: NavLink, ws: Workspace) => can(role, link.permission ?? ws.permission ?? "authenticated");
+  return workspaces
+    .filter((ws) => ws.status === "planned" || can(role, ws.permission ?? "authenticated"))
+    .map((ws) => ({
+      ...ws,
+      shortcuts: ws.shortcuts?.filter((l) => allowed(l, ws)),
+      cards: ws.cards?.map((c) => ({ ...c, links: c.links.filter((l) => allowed(l, ws)) })).filter((c) => c.links.length > 0),
+    }));
+}
+
+export interface SearchEntry extends NavLink {
+  group: string;
+}
+
+export function searchEntries(list: readonly Workspace[] = workspaces): SearchEntry[] {
+  const entries = new Map<string, SearchEntry>();
+  entries.set("/", { label: "Dashboard", href: "/", group: "Workspaces", description: "Management dashboard", keywords: ["home"] });
+  for (const workspace of list) {
+    if (workspace.status !== "active") continue;
+    entries.set(workspace.href, { label: workspace.label, href: workspace.href, description: workspace.description, group: "Workspaces" });
+    for (const link of workspaceLinks(workspace)) if (!entries.has(link.href)) entries.set(link.href, { ...link, group: workspace.label });
+  }
+  return [...entries.values()];
+}
+
+export function workspaceLinks(workspace: Workspace): NavLink[] {
+  return [...(workspace.shortcuts ?? []), ...(workspace.cards ?? []).flatMap((card) => card.links)];
+}
+
+export function findWorkspace(pathname: string, list: readonly Workspace[] = workspaces): Workspace | undefined {
+  return list.find((w) => w.status === "active" && (pathname === w.href || pathname.startsWith(`${w.href}/`)));
+}
+
+export function matchesPattern(pattern: string, pathname: string): boolean {
+  const expected = pattern.split("/").filter(Boolean);
+  const actual = pathname.split("/").filter(Boolean);
+  return expected.length === actual.length && expected.every((segment, index) => /^\[.+\]$/.test(segment) || segment === actual[index]);
+}
+
+export function resolveBreadcrumbs(pathname: string, list: readonly Workspace[] = workspaces): Breadcrumb[] {
+  const workspace = findWorkspace(pathname, list);
+  if (!workspace) return [];
+  const crumbs: Breadcrumb[] = [{ label: workspace.label, href: workspace.href }];
+  if (pathname === workspace.href) return crumbs;
+  const links = workspaceLinks(workspace);
+  const link = links.find((item) => item.href === pathname);
+  if (link) return [...crumbs, { label: link.label, href: link.href }];
+  // Static patterns ("/new") before dynamic ones ("/[id]").
+  const routes = [...(workspace.routes ?? [])].sort((a, b) => Number(a.pattern.includes("[")) - Number(b.pattern.includes("[")));
+  const route: NavRoute | undefined = routes.find((item) => matchesPattern(item.pattern, pathname));
+  if (!route) return crumbs;
+  const parent = route.parent ? links.find((item) => item.href === route.parent) : undefined;
+  return [...crumbs, ...(parent ? [{ label: parent.label, href: parent.href }] : []), { label: route.label, href: pathname }];
+}

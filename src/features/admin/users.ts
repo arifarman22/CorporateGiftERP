@@ -1,0 +1,46 @@
+import * as argon2 from "argon2";
+import { z } from "zod";
+import { badRequest, notFound } from "@/lib/api/errors";
+import type { Actor } from "@/lib/auth/actor";
+import { ROLES } from "@/lib/permissions";
+import { db } from "@/lib/prisma/client";
+import { optionalText, requiredText } from "@/lib/validation";
+
+const password = z.string().min(8, "At least 8 characters");
+
+export const userSchema = z.object({
+  name: requiredText("Name"),
+  phone: z.string().trim().regex(/^\+?\d{10,15}$/, "Enter a valid phone number"),
+  email: optionalText,
+  role: z.enum(ROLES),
+  isActive: z.boolean().default(true),
+  password: z.union([password, z.literal("")]).optional(),
+});
+
+const PUBLIC = { id: true, name: true, phone: true, email: true, role: true, isActive: true, lastLoginAt: true, createdAt: true, updatedAt: true } as const;
+
+export function listUsers() {
+  return db().user.findMany({ orderBy: { name: "asc" }, select: PUBLIC });
+}
+
+export async function createUser(input: z.infer<typeof userSchema>) {
+  if (!input.password) throw badRequest("Set a password for the new user.");
+  const { password: pw, ...rest } = input;
+  return db().user.create({ data: { ...rest, passwordHash: await argon2.hash(pw!) }, select: PUBLIC });
+}
+
+/** Changing role or deactivating signs the user out everywhere. */
+export async function updateUser(id: string, input: z.infer<typeof userSchema>, actor: Actor) {
+  const user = await db().user.findUnique({ where: { id } });
+  if (!user) throw notFound("User");
+  if (id === actor.id && (!input.isActive || input.role !== user.role)) throw badRequest("You cannot change your own role or deactivate yourself.");
+  const { password: pw, ...rest } = input;
+  const updated = await db().user.update({ where: { id }, data: { ...rest, ...(pw ? { passwordHash: await argon2.hash(pw) } : {}) }, select: PUBLIC });
+  if (pw || !input.isActive || input.role !== user.role) await db().userSession.deleteMany({ where: { userId: id } });
+  return updated;
+}
+
+/** Owners for inquiry assignment (everyone active). */
+export function userOptions() {
+  return db().user.findMany({ where: { isActive: true }, orderBy: { name: "asc" }, select: { id: true, name: true, role: true } });
+}

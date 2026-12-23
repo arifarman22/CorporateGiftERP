@@ -1,0 +1,88 @@
+import { z } from "zod";
+import { ACC, post } from "@/lib/accounting";
+import { badRequest, notFound } from "@/lib/api/errors";
+import { DOC, nextDocNo } from "@/lib/doc-no";
+import { num } from "@/lib/money";
+import { db, transaction } from "@/lib/prisma/client";
+import { amount, dateField, optionalText, optionalUuid, positiveQty, requiredText, uuid } from "@/lib/validation";
+
+export const sampleSchema = z
+  .object({
+    inquiryId: uuid,
+    supplierId: optionalUuid,
+    description: requiredText("Description"),
+    qty: positiveQty.default(1),
+    cost: amount.default(0),
+    paidFrom: z.enum(["PAYABLE", "CASH", "BANK"]).default("PAYABLE"),
+    requestedAt: dateField,
+    notes: optionalText,
+  })
+  .refine((s) => s.paidFrom !== "PAYABLE" || s.supplierId || s.cost === 0, { message: "Choose the supplier who will be paid for the sample", path: ["supplierId"] });
+
+export function listSamples() {
+  return db().giftSample.findMany({
+    orderBy: { createdAt: "desc" },
+    include: { supplier: { select: { id: true, name: true } }, inquiry: { select: { id: true, no: true, customer: { select: { id: true, name: true } } } } },
+  });
+}
+
+export function createSample(input: z.infer<typeof sampleSchema>, userId: string) {
+  return transaction(async (tx) => {
+    const inquiry = await tx.giftInquiry.findUnique({ where: { id: input.inquiryId }, select: { id: true } });
+    if (!inquiry) throw notFound("Inquiry");
+    return tx.giftSample.create({ data: { ...input, no: await nextDocNo(tx, DOC.SAMPLE, input.requestedAt), createdBy: userId } });
+  });
+}
+
+export const sampleUpdateSchema = z.object({
+  status: z.enum(["REQUESTED", "RECEIVED", "APPROVED", "REJECTED"]),
+  date: dateField,
+  cost: amount.optional(),
+  customerFeedback: optionalText,
+  notes: optionalText,
+});
+
+/**
+ * Moves a sample along requested → received → approved / rejected. When it is received
+ * its cost is final and is posted (sample costs, charged to the inquiry's order profit).
+ */
+export function updateSample(id: string, input: z.infer<typeof sampleUpdateSchema>, userId: string) {
+  return transaction(async (tx) => {
+    const sample = await tx.giftSample.findUnique({ where: { id } });
+    if (!sample) throw notFound("Sample");
+    const order = ["REQUESTED", "RECEIVED", "APPROVED", "REJECTED"];
+    if (order.indexOf(input.status) < order.indexOf(sample.status) && !(sample.status === "APPROVED" && input.status === "REJECTED")) {
+      throw badRequest("A sample cannot go back to an earlier step.");
+    }
+    const cost = sample.status === "REQUESTED" && input.cost !== undefined ? input.cost : num(sample.cost);
+    if (sample.status === "REQUESTED" && input.status !== "REQUESTED" && cost > 0) {
+      if (sample.paidFrom === "PAYABLE" && !sample.supplierId) throw badRequest("Set the supplier before recording a sample cost.");
+      await post(tx, {
+        date: input.date,
+        business: "CORPORATE_GIFTS",
+        memo: `Sample cost ${sample.no}: ${sample.description}`,
+        sourceType: "GIFT_SAMPLE",
+        sourceId: sample.id,
+        sourceNo: sample.no,
+        createdBy: userId,
+        lines: [
+          { account: ACC.SAMPLE_COSTS, debit: cost },
+          sample.paidFrom === "PAYABLE"
+            ? { account: ACC.PAYABLE, credit: cost, partyType: "SUPPLIER", partyId: sample.supplierId! }
+            : { account: sample.paidFrom === "CASH" ? ACC.CASH : ACC.BANK, credit: cost },
+        ],
+      });
+    }
+    return tx.giftSample.update({
+      where: { id },
+      data: {
+        status: input.status,
+        cost,
+        notes: input.notes ?? sample.notes,
+        customerFeedback: input.customerFeedback ?? sample.customerFeedback,
+        receivedAt: input.status === "RECEIVED" ? input.date : sample.receivedAt,
+        decidedAt: input.status === "APPROVED" || input.status === "REJECTED" ? input.date : sample.decidedAt,
+      },
+    });
+  });
+}

@@ -1,0 +1,924 @@
+// Pharma Logics ERP — Prisma schema
+//
+// Modular monolith (blueprint §08): one database for all seven businesses. Shared masters
+// (customers, suppliers, products, warehouses), one stock ledger and one general ledger;
+// every business document carries its `Business` (cost / profit centre), so profit is
+// reported per business and in total. Release 1 implements Module 01 Corporate Gifts.
+// Connection URLs live in prisma.config.ts (Prisma 7).
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ─── Governance ──────────────────────────────────────────────────────────────
+
+/// The seven businesses. Also the profit centre on every ledger line.
+enum Business {
+  CORPORATE_GIFTS
+  INDENTING
+  TRANSPORT
+  CNF
+  ONLINE
+  EXPORT
+  TENDER
+}
+
+/// User roles (proposal §6). Rights per role: src/lib/permissions.ts.
+enum Role {
+  OWNER
+  GENERAL_MANAGER
+  BUSINESS_MANAGER
+  PROCUREMENT_OFFICER
+  INVENTORY_OFFICER
+  ACCOUNTS_OFFICER
+  SALES_OFFICER
+  TRANSPORT_COORDINATOR
+  CNF_COORDINATOR
+  TENDER_OFFICER
+  EXPORT_OFFICER
+}
+
+model User {
+  id           String        @id @default(uuid())
+  name         String
+  phone        String        @unique
+  email        String?
+  passwordHash String
+  role         Role
+  isActive     Boolean       @default(true)
+  lastLoginAt  DateTime?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  sessions     UserSession[]
+}
+
+model UserSession {
+  id        String   @id @default(uuid())
+  userId    String
+  jti       String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+/// Every change made through the API: who, when, what, and the values sent. Never deleted.
+model AuditLog {
+  id       String   @id @default(uuid())
+  at       DateTime @default(now())
+  userId   String?
+  userName String
+  method   String
+  path     String
+  status   Int
+  summary  String?
+  payload  Json?
+
+  @@index([at])
+}
+
+/// Approval decisions with their reason (blueprint §07).
+model ApprovalEvent {
+  id         String   @id @default(uuid())
+  entityType String
+  entityId   String
+  action     String
+  decision   String
+  reason     String?
+  userId     String?
+  userName   String
+  at         DateTime @default(now())
+
+  @@index([entityType, entityId])
+}
+
+/// Notes and follow-up dates on any record (inquiry activity history, blueprint §03).
+model Activity {
+  id           String    @id @default(uuid())
+  entityType   String
+  entityId     String
+  note         String
+  followUpDate DateTime? @db.Date
+  done         Boolean   @default(false)
+  userId       String?
+  userName     String
+  createdAt    DateTime  @default(now())
+
+  @@index([entityType, entityId])
+  @@index([followUpDate])
+}
+
+/// Company-wide settings (company, margin and approval thresholds, …) as key → JSON.
+model Setting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+}
+
+/// Running number per document prefix and year: CG-INQ-26-00001.
+model DocumentSequence {
+  key        String @id
+  lastNumber Int    @default(0)
+}
+
+/// A file attached to any record (rule 8). Stored in the database for now.
+model Attachment {
+  id         String   @id @default(uuid())
+  entityType String
+  entityId   String
+  fileName   String
+  mimeType   String
+  size       Int
+  data       Bytes
+  uploadedBy String?
+  createdAt  DateTime @default(now())
+
+  @@index([entityType, entityId])
+}
+
+// ─── Shared masters ──────────────────────────────────────────────────────────
+
+model Customer {
+  id              String            @id @default(uuid())
+  code            String            @unique
+  name            String
+  contactPerson   String?
+  phone           String?
+  email           String?
+  billingAddress  String?
+  deliveryAddress String?
+  binNo           String?
+  tinNo           String?
+  paymentTerms    String?
+  creditDays      Int               @default(0)
+  notes           String?
+  isActive        Boolean           @default(true)
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+  contacts        CustomerContact[]
+  inquiries       GiftInquiry[]
+  quotations      GiftQuotation[]
+  orders          GiftOrder[]
+  invoices        GiftInvoice[]
+  receipts        CustomerReceipt[]
+  creditNotes     GiftCreditNote[]
+}
+
+model CustomerContact {
+  id          String   @id @default(uuid())
+  customerId  String
+  name        String
+  designation String?
+  phone       String?
+  email       String?
+  isPrimary   Boolean  @default(false)
+  customer    Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([customerId])
+}
+
+model Supplier {
+  id             String                 @id @default(uuid())
+  code           String                 @unique
+  name           String
+  contactPerson  String?
+  phone          String?
+  email          String?
+  address        String?
+  country        String?
+  paymentTerms   String?
+  notes          String?
+  isActive       Boolean                @default(true)
+  createdAt      DateTime               @default(now())
+  updatedAt      DateTime               @updatedAt
+  prices         ProductSupplierPrice[]
+  offers         GiftSupplierOffer[]
+  purchaseOrders PurchaseOrder[]
+  payments       SupplierPayment[]
+  samples        GiftSample[]
+  expenses       GiftOrderExpense[]
+}
+
+/// One product master for every business; the Corporate Gifts catalogue is this list.
+model Product {
+  id              String                 @id @default(uuid())
+  sku             String                 @unique
+  name            String
+  category        String?
+  brand           String?
+  unit            String                 @default("pcs")
+  description     String?
+  specifications  String?
+  brandingOptions String?
+  imageUrl        String?
+  standardCost    Decimal                @default(0) @db.Decimal(18, 2)
+  sellingPrice    Decimal                @default(0) @db.Decimal(18, 2)
+  isActive        Boolean                @default(true)
+  createdAt       DateTime               @default(now())
+  updatedAt       DateTime               @updatedAt
+  supplierPrices  ProductSupplierPrice[]
+  stockMoves      StockMove[]
+  reservations    StockReservation[]
+  orderItems      GiftOrderItem[]
+  poItems         PurchaseOrderItem[]
+}
+
+/// Supplier mapping and price history (never overwritten: blueprint §03).
+model ProductSupplierPrice {
+  id           String    @id @default(uuid())
+  productId    String
+  supplierId   String
+  price        Decimal   @db.Decimal(18, 2)
+  currency     String    @default("BDT")
+  exchangeRate Decimal   @default(1) @db.Decimal(18, 6)
+  minQty       Decimal?  @db.Decimal(18, 3)
+  leadTimeDays Int?
+  validUntil   DateTime? @db.Date
+  isPreferred  Boolean   @default(false)
+  notes        String?
+  createdAt    DateTime  @default(now())
+  product      Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
+  supplier     Supplier  @relation(fields: [supplierId], references: [id])
+
+  @@index([productId])
+}
+
+model Warehouse {
+  id           String             @id @default(uuid())
+  code         String             @unique
+  name         String
+  address      String?
+  isActive     Boolean            @default(true)
+  createdAt    DateTime           @default(now())
+  updatedAt    DateTime           @updatedAt
+  moves        StockMove[]
+  receipts     GoodsReceipt[]
+  deliveries   GiftDelivery[]
+  reservations StockReservation[]
+}
+
+// ─── Inventory ───────────────────────────────────────────────────────────────
+
+/// The stock ledger: + in, − out, valued at unitCost (BDT, weighted average unless the
+/// goods were bought for a specific order line). Balance = SUM over the moves.
+model StockMove {
+  id          String    @id @default(uuid())
+  date        DateTime  @db.Date
+  productId   String
+  warehouseId String
+  qty         Decimal   @db.Decimal(18, 3)
+  unitCost    Decimal   @db.Decimal(18, 4)
+  business    Business
+  sourceType  String
+  sourceId    String
+  sourceNo    String
+  createdAt   DateTime  @default(now())
+  product     Product   @relation(fields: [productId], references: [id])
+  warehouse   Warehouse @relation(fields: [warehouseId], references: [id])
+
+  @@index([productId, warehouseId])
+  @@index([sourceType, sourceId])
+}
+
+/// Stock held for one order line in one warehouse (blueprint §05). Deliveries consume it;
+/// closing or cancelling the order releases it. Available = on hand − all reservations.
+model StockReservation {
+  id          String        @id @default(uuid())
+  orderItemId String
+  productId   String
+  warehouseId String
+  qty         Decimal       @db.Decimal(18, 3)
+  updatedAt   DateTime      @updatedAt
+  orderItem   GiftOrderItem @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+  product     Product       @relation(fields: [productId], references: [id])
+  warehouse   Warehouse     @relation(fields: [warehouseId], references: [id])
+
+  @@unique([orderItemId, warehouseId])
+  @@index([productId, warehouseId])
+}
+
+/// Stock adjustment (found, lost, damaged) or transfer, always with a reason.
+model StockAdjustment {
+  id            String   @id @default(uuid())
+  no            String   @unique
+  date          DateTime @db.Date
+  kind          String
+  productId     String
+  warehouseId   String
+  toWarehouseId String?
+  qty           Decimal  @db.Decimal(18, 3)
+  unitCost      Decimal  @db.Decimal(18, 4)
+  reason        String
+  createdBy     String?
+  createdAt     DateTime @default(now())
+}
+
+// ─── Finance and accounting ──────────────────────────────────────────────────
+
+enum AccountType {
+  ASSET
+  LIABILITY
+  EQUITY
+  INCOME
+  EXPENSE
+}
+
+model Account {
+  id        String        @id @default(uuid())
+  code      String        @unique
+  name      String
+  type      AccountType
+  parentId  String?
+  isGroup   Boolean       @default(false)
+  isSystem  Boolean       @default(false)
+  isActive  Boolean       @default(true)
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+  parent    Account?      @relation("AccountTree", fields: [parentId], references: [id])
+  children  Account[]     @relation("AccountTree")
+  lines     JournalLine[]
+}
+
+/// A posted voucher; immutable. Module documents post exactly once: (sourceType, sourceId)
+/// is the idempotent posting key (blueprint §08). Corrections are reversing entries.
+model JournalEntry {
+  id         String        @id @default(uuid())
+  no         String        @unique
+  date       DateTime      @db.Date
+  business   Business?
+  memo       String?
+  sourceType String?
+  sourceId   String?
+  sourceNo   String?
+  createdBy  String?
+  createdAt  DateTime      @default(now())
+  lines      JournalLine[]
+
+  @@unique([sourceType, sourceId])
+  @@index([date])
+}
+
+model JournalLine {
+  id        String       @id @default(uuid())
+  entryId   String
+  accountId String
+  debit     Decimal      @default(0) @db.Decimal(18, 2)
+  credit    Decimal      @default(0) @db.Decimal(18, 2)
+  /// Cost / profit centre.
+  business  Business?
+  /// "CUSTOMER" | "SUPPLIER" for receivable / payable sub-ledgers.
+  partyType String?
+  partyId   String?
+  memo      String?
+  entry     JournalEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  account   Account      @relation(fields: [accountId], references: [id])
+
+  @@index([accountId])
+  @@index([partyType, partyId])
+}
+
+enum PaymentMethod {
+  CASH
+  BANK
+  MOBILE_BANKING
+  CHEQUE
+}
+
+/// Money received from a customer. Applied to one or more invoices; the rest is held as a
+/// customer advance (liability) until applied (blueprint §06).
+model CustomerReceipt {
+  id          String              @id @default(uuid())
+  no          String              @unique
+  date        DateTime            @db.Date
+  customerId  String
+  business    Business
+  amount      Decimal             @db.Decimal(18, 2)
+  method      PaymentMethod
+  reference   String?
+  notes       String?
+  createdBy   String?
+  createdAt   DateTime            @default(now())
+  customer    Customer            @relation(fields: [customerId], references: [id])
+  allocations ReceiptAllocation[]
+
+  @@index([customerId])
+}
+
+model ReceiptAllocation {
+  id        String          @id @default(uuid())
+  receiptId String
+  invoiceId String
+  amount    Decimal         @db.Decimal(18, 2)
+  date      DateTime        @db.Date
+  createdBy String?
+  createdAt DateTime        @default(now())
+  receipt   CustomerReceipt @relation(fields: [receiptId], references: [id])
+  invoice   GiftInvoice     @relation(fields: [invoiceId], references: [id])
+
+  @@index([invoiceId])
+  @@index([receiptId])
+}
+
+// ─── Purchasing (shared) ─────────────────────────────────────────────────────
+
+enum PurchaseOrderStatus {
+  PENDING_APPROVAL
+  ORDERED
+  PARTIALLY_RECEIVED
+  RECEIVED
+  CANCELLED
+}
+
+model PurchaseOrder {
+  id           String              @id @default(uuid())
+  no           String              @unique
+  business     Business
+  date         DateTime            @db.Date
+  supplierId   String
+  giftOrderId  String?
+  expectedDate DateTime?           @db.Date
+  status       PurchaseOrderStatus @default(ORDERED)
+  approvedBy   String?
+  cancelReason String?
+  notes        String?
+  createdBy    String?
+  createdAt    DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
+  supplier     Supplier            @relation(fields: [supplierId], references: [id])
+  giftOrder    GiftOrder?          @relation(fields: [giftOrderId], references: [id])
+  items        PurchaseOrderItem[]
+  receipts     GoodsReceipt[]
+  payments     SupplierPayment[]
+
+  @@index([giftOrderId])
+}
+
+/// A PO line; giftOrderItemId is the line-level order allocation (blueprint §05).
+model PurchaseOrderItem {
+  id              String             @id @default(uuid())
+  poId            String
+  lineNo          Int
+  productId       String
+  description     String
+  qty             Decimal            @db.Decimal(18, 3)
+  unitCost        Decimal            @db.Decimal(18, 4)
+  giftOrderItemId String?
+  product         Product            @relation(fields: [productId], references: [id])
+  po              PurchaseOrder      @relation(fields: [poId], references: [id], onDelete: Cascade)
+  giftOrderItem   GiftOrderItem?     @relation(fields: [giftOrderItemId], references: [id])
+  receiptItems    GoodsReceiptItem[]
+}
+
+/// Goods received against a PO: accepted goods go into stock and are owed to the supplier.
+model GoodsReceipt {
+  id          String             @id @default(uuid())
+  no          String             @unique
+  date        DateTime           @db.Date
+  poId        String
+  warehouseId String
+  supplierRef String?
+  notes       String?
+  createdBy   String?
+  createdAt   DateTime           @default(now())
+  po          PurchaseOrder      @relation(fields: [poId], references: [id])
+  warehouse   Warehouse          @relation(fields: [warehouseId], references: [id])
+  items       GoodsReceiptItem[]
+}
+
+model GoodsReceiptItem {
+  id          String            @id @default(uuid())
+  receiptId   String
+  poItemId    String
+  /// Accepted quantity.
+  qty         Decimal           @db.Decimal(18, 3)
+  rejectedQty Decimal           @default(0) @db.Decimal(18, 3)
+  damagedQty  Decimal           @default(0) @db.Decimal(18, 3)
+  unitCost    Decimal           @db.Decimal(18, 4)
+  receipt     GoodsReceipt      @relation(fields: [receiptId], references: [id], onDelete: Cascade)
+  poItem      PurchaseOrderItem @relation(fields: [poItemId], references: [id])
+}
+
+model SupplierPayment {
+  id         String         @id @default(uuid())
+  no         String         @unique
+  date       DateTime       @db.Date
+  supplierId String
+  business   Business
+  amount     Decimal        @db.Decimal(18, 2)
+  method     PaymentMethod
+  reference  String?
+  poId       String?
+  notes      String?
+  createdBy  String?
+  createdAt  DateTime       @default(now())
+  supplier   Supplier       @relation(fields: [supplierId], references: [id])
+  po         PurchaseOrder? @relation(fields: [poId], references: [id])
+
+  @@index([supplierId])
+}
+
+// ─── Module 01: Corporate Gifts ──────────────────────────────────────────────
+// Inquiry → Sourcing → Costing → Quotation → Order → Procurement → Stock →
+// Delivery → Invoice → Payment → Profit                       (blueprint §02)
+
+enum GiftInquiryStatus {
+  NEW
+  SOURCING
+  QUOTED
+  WON
+  LOST
+}
+
+model GiftInquiry {
+  id            String            @id @default(uuid())
+  no            String            @unique
+  date          DateTime          @db.Date
+  customerId    String
+  contactPerson String?
+  /// Owner (sales person) responsible for the inquiry.
+  ownerId       String?
+  ownerName     String?
+  /// When the quotation is due to the customer.
+  dueDate       DateTime?         @db.Date
+  /// Expected delivery date asked by the customer.
+  requiredBy    DateTime?         @db.Date
+  occasion      String?
+  budget        Decimal?          @db.Decimal(18, 2)
+  status        GiftInquiryStatus @default(NEW)
+  lostReason    String?
+  notes         String?
+  createdBy     String?
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+  customer      Customer          @relation(fields: [customerId], references: [id])
+  items         GiftInquiryItem[]
+  quotations    GiftQuotation[]
+  samples       GiftSample[]
+  orders        GiftOrder[]
+}
+
+/// One requested product with its specification, supplier offers and per-unit cost sheet.
+model GiftInquiryItem {
+  id              String              @id @default(uuid())
+  inquiryId       String
+  lineNo          Int
+  productId       String?
+  description     String
+  specifications  String?
+  qty             Decimal             @db.Decimal(18, 3)
+  brandingNotes   String?
+  // Cost sheet, per unit, BDT, excluding recoverable VAT (blueprint §04).
+  // purchaseCost = weighted price of the selected offer(s).
+  purchaseCost    Decimal             @default(0) @db.Decimal(18, 4)
+  printingCost    Decimal             @default(0) @db.Decimal(18, 4)
+  brandingCost    Decimal             @default(0) @db.Decimal(18, 4)
+  packagingCost   Decimal             @default(0) @db.Decimal(18, 4)
+  freightCost     Decimal             @default(0) @db.Decimal(18, 4)
+  customsCost     Decimal             @default(0) @db.Decimal(18, 4)
+  vatCost         Decimal             @default(0) @db.Decimal(18, 4)
+  otherCost       Decimal             @default(0) @db.Decimal(18, 4)
+  /// Why a dearer offer was chosen over the cheapest one.
+  selectionReason String?
+  inquiry         GiftInquiry         @relation(fields: [inquiryId], references: [id], onDelete: Cascade)
+  offers          GiftSupplierOffer[]
+}
+
+/// A supplier's offer for an inquiry item. Several may be selected with split quantities.
+model GiftSupplierOffer {
+  id           String          @id @default(uuid())
+  itemId       String
+  supplierId   String
+  unitPrice    Decimal         @db.Decimal(18, 4)
+  currency     String          @default("BDT")
+  exchangeRate Decimal         @default(1) @db.Decimal(18, 6)
+  /// Quantity break: the price applies from this quantity.
+  moq          Decimal?        @db.Decimal(18, 3)
+  leadTimeDays Int?
+  validUntil   DateTime?       @db.Date
+  /// 1–5.
+  quality      Int?
+  terms        String?
+  notes        String?
+  isSelected   Boolean         @default(false)
+  /// Quantity bought from this offer when the line is split between suppliers.
+  allocatedQty Decimal?        @db.Decimal(18, 3)
+  createdAt    DateTime        @default(now())
+  item         GiftInquiryItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  supplier     Supplier        @relation(fields: [supplierId], references: [id])
+}
+
+enum GiftQuotationStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  SENT
+  ACCEPTED
+  REJECTED
+  EXPIRED
+  SUPERSEDED
+}
+
+enum PricingMethod {
+  MARGIN
+  MARKUP
+}
+
+/// A quotation version. Versions share `no`; approved versions are locked, changes need
+/// a new revision (blueprint §04). Only the accepted revision becomes an order.
+model GiftQuotation {
+  id            String              @id @default(uuid())
+  no            String
+  revision      Int                 @default(0)
+  inquiryId     String
+  customerId    String
+  date          DateTime            @db.Date
+  validUntil    DateTime?           @db.Date
+  status        GiftQuotationStatus @default(DRAFT)
+  pricingMethod PricingMethod       @default(MARGIN)
+  approvedBy    String?
+  discount      Decimal             @default(0) @db.Decimal(18, 2)
+  vatPct        Decimal             @default(0) @db.Decimal(5, 2)
+  terms         String?
+  paymentTerms  String?
+  notes         String?
+  createdBy     String?
+  createdAt     DateTime            @default(now())
+  updatedAt     DateTime            @updatedAt
+  inquiry       GiftInquiry         @relation(fields: [inquiryId], references: [id])
+  customer      Customer            @relation(fields: [customerId], references: [id])
+  items         GiftQuotationItem[]
+  order         GiftOrder?
+
+  @@unique([no, revision])
+}
+
+model GiftQuotationItem {
+  id            String        @id @default(uuid())
+  quotationId   String
+  lineNo        Int
+  inquiryItemId String?
+  productId     String?
+  description   String
+  qty           Decimal       @db.Decimal(18, 3)
+  /// Estimated landed cost per unit (snapshot of the cost sheet when quoted).
+  unitCost      Decimal       @db.Decimal(18, 4)
+  /// Gross margin on price: (price − cost) / price.
+  marginPct     Decimal       @db.Decimal(7, 2)
+  /// Markup on cost: (price − cost) / cost.
+  markupPct     Decimal       @db.Decimal(9, 2)
+  unitPrice     Decimal       @db.Decimal(18, 2)
+  quotation     GiftQuotation @relation(fields: [quotationId], references: [id], onDelete: Cascade)
+}
+
+enum GiftSampleStatus {
+  REQUESTED
+  RECEIVED
+  APPROVED
+  REJECTED
+}
+
+enum CostPaidFrom {
+  PAYABLE
+  CASH
+  BANK
+}
+
+/// Samples are costed separately and charged to the inquiry's order contribution.
+model GiftSample {
+  id               String           @id @default(uuid())
+  no               String           @unique
+  inquiryId        String
+  supplierId       String?
+  description      String
+  qty              Decimal          @default(1) @db.Decimal(18, 3)
+  cost             Decimal          @default(0) @db.Decimal(18, 2)
+  paidFrom         CostPaidFrom     @default(PAYABLE)
+  status           GiftSampleStatus @default(REQUESTED)
+  requestedAt      DateTime         @db.Date
+  receivedAt       DateTime?        @db.Date
+  decidedAt        DateTime?        @db.Date
+  customerFeedback String?
+  notes            String?
+  createdBy        String?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+  inquiry          GiftInquiry      @relation(fields: [inquiryId], references: [id])
+  supplier         Supplier?        @relation(fields: [supplierId], references: [id])
+}
+
+enum GiftOrderStatus {
+  CONFIRMED
+  IN_PROCUREMENT
+  PARTIALLY_DELIVERED
+  DELIVERED
+  CLOSED
+  CANCELLED
+}
+
+/// Sales order: a snapshot of the accepted quotation. Invoice and payment status are
+/// tracked separately from this fulfilment status (blueprint §02).
+model GiftOrder {
+  id              String             @id @default(uuid())
+  no              String             @unique
+  date            DateTime           @db.Date
+  customerId      String
+  inquiryId       String?
+  quotationId     String?            @unique
+  customerPoNo    String?
+  deliveryDate    DateTime?          @db.Date
+  deliveryAddress String?
+  paymentTerms    String?
+  discount        Decimal            @default(0) @db.Decimal(18, 2)
+  vatPct          Decimal            @default(0) @db.Decimal(5, 2)
+  status          GiftOrderStatus    @default(CONFIRMED)
+  statusReason    String?
+  notes           String?
+  createdBy       String?
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+  customer        Customer           @relation(fields: [customerId], references: [id])
+  inquiry         GiftInquiry?       @relation(fields: [inquiryId], references: [id])
+  quotation       GiftQuotation?     @relation(fields: [quotationId], references: [id])
+  items           GiftOrderItem[]
+  purchaseOrders  PurchaseOrder[]
+  expenses        GiftOrderExpense[]
+  deliveries      GiftDelivery[]
+  invoices        GiftInvoice[]
+  creditNotes     GiftCreditNote[]
+}
+
+/// Line quantities are tracked separately: ordered (qty), purchased, received, reserved,
+/// delivered, invoiced and returned are derived from the linked documents.
+model GiftOrderItem {
+  id              String               @id @default(uuid())
+  orderId         String
+  lineNo          Int
+  productId       String
+  description     String
+  qty             Decimal              @db.Decimal(18, 3)
+  unitPrice       Decimal              @db.Decimal(18, 2)
+  /// Estimated landed cost per unit (from the quotation).
+  estUnitCost     Decimal              @db.Decimal(18, 4)
+  order           GiftOrder            @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  poItems         PurchaseOrderItem[]
+  deliveryItems   GiftDeliveryItem[]
+  invoiceItems    GiftInvoiceItem[]
+  creditNoteItems GiftCreditNoteItem[]
+  expenses        GiftOrderExpense[]
+  reservations    StockReservation[]
+  product         Product              @relation(fields: [productId], references: [id])
+}
+
+enum CostType {
+  PRINTING
+  BRANDING
+  PACKAGING
+  FREIGHT
+  CUSTOMS
+  VAT
+  SAMPLE
+  OTHER
+}
+
+enum AllocationBasis {
+  VALUE
+  QUANTITY
+}
+
+/// An actual cost on an order besides the goods (printing, freight, …). Tied to one line,
+/// or shared across lines by value or quantity (blueprint §04 shared charges).
+model GiftOrderExpense {
+  id              String          @id @default(uuid())
+  no              String          @unique
+  orderId         String
+  orderItemId     String?
+  allocationBasis AllocationBasis @default(VALUE)
+  date            DateTime        @db.Date
+  type            CostType
+  description     String?
+  supplierId      String?
+  amount          Decimal         @db.Decimal(18, 2)
+  paidFrom        CostPaidFrom    @default(PAYABLE)
+  createdBy       String?
+  createdAt       DateTime        @default(now())
+  order           GiftOrder       @relation(fields: [orderId], references: [id])
+  orderItem       GiftOrderItem?  @relation(fields: [orderItemId], references: [id])
+  supplier        Supplier?       @relation(fields: [supplierId], references: [id])
+}
+
+/// Delivery challan: stock out of a warehouse; partial deliveries allowed.
+model GiftDelivery {
+  id          String             @id @default(uuid())
+  no          String             @unique
+  date        DateTime           @db.Date
+  orderId     String
+  warehouseId String
+  receivedBy  String?
+  vehicleNo   String?
+  /// Proof of delivery: signed challan number, photo reference, …
+  podRef      String?
+  notes       String?
+  createdBy   String?
+  createdAt   DateTime           @default(now())
+  order       GiftOrder          @relation(fields: [orderId], references: [id])
+  warehouse   Warehouse          @relation(fields: [warehouseId], references: [id])
+  items       GiftDeliveryItem[]
+}
+
+model GiftDeliveryItem {
+  id          String        @id @default(uuid())
+  deliveryId  String
+  orderItemId String
+  qty         Decimal       @db.Decimal(18, 3)
+  /// Cost per unit taken out of stock (cost of goods sold).
+  unitCost    Decimal       @db.Decimal(18, 4)
+  delivery    GiftDelivery  @relation(fields: [deliveryId], references: [id], onDelete: Cascade)
+  orderItem   GiftOrderItem @relation(fields: [orderItemId], references: [id])
+}
+
+enum InvoiceStatus {
+  UNPAID
+  PARTIALLY_PAID
+  PAID
+  CANCELLED
+}
+
+/// Partial billing allowed; a line can never be billed beyond its ordered quantity.
+model GiftInvoice {
+  id           String              @id @default(uuid())
+  no           String              @unique
+  date         DateTime            @db.Date
+  dueDate      DateTime?           @db.Date
+  orderId      String
+  customerId   String
+  subtotal     Decimal             @db.Decimal(18, 2)
+  discount     Decimal             @default(0) @db.Decimal(18, 2)
+  vatPct       Decimal             @default(0) @db.Decimal(5, 2)
+  vatAmount    Decimal             @default(0) @db.Decimal(18, 2)
+  total        Decimal             @db.Decimal(18, 2)
+  status       InvoiceStatus       @default(UNPAID)
+  cancelReason String?
+  notes        String?
+  createdBy    String?
+  createdAt    DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
+  order        GiftOrder           @relation(fields: [orderId], references: [id])
+  customer     Customer            @relation(fields: [customerId], references: [id])
+  items        GiftInvoiceItem[]
+  allocations  ReceiptAllocation[]
+  creditNotes  GiftCreditNote[]
+}
+
+model GiftInvoiceItem {
+  id          String        @id @default(uuid())
+  invoiceId   String
+  orderItemId String
+  description String
+  qty         Decimal       @db.Decimal(18, 3)
+  unitPrice   Decimal       @db.Decimal(18, 2)
+  amount      Decimal       @db.Decimal(18, 2)
+  invoice     GiftInvoice   @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  orderItem   GiftOrderItem @relation(fields: [orderItemId], references: [id])
+}
+
+/// Credit note against an invoice (authorized), optionally with goods returned to stock.
+model GiftCreditNote {
+  id          String               @id @default(uuid())
+  no          String               @unique
+  date        DateTime             @db.Date
+  invoiceId   String
+  orderId     String
+  customerId  String
+  warehouseId String?
+  reason      String
+  subtotal    Decimal              @db.Decimal(18, 2)
+  vatAmount   Decimal              @db.Decimal(18, 2)
+  total       Decimal              @db.Decimal(18, 2)
+  approvedBy  String?
+  createdBy   String?
+  createdAt   DateTime             @default(now())
+  invoice     GiftInvoice          @relation(fields: [invoiceId], references: [id])
+  order       GiftOrder            @relation(fields: [orderId], references: [id])
+  customer    Customer             @relation(fields: [customerId], references: [id])
+  items       GiftCreditNoteItem[]
+}
+
+model GiftCreditNoteItem {
+  id           String         @id @default(uuid())
+  creditNoteId String
+  orderItemId  String
+  qty          Decimal        @db.Decimal(18, 3)
+  unitPrice    Decimal        @db.Decimal(18, 2)
+  amount       Decimal        @db.Decimal(18, 2)
+  /// Goods came back into stock at this cost (0 = price adjustment only).
+  returnedQty  Decimal        @default(0) @db.Decimal(18, 3)
+  unitCost     Decimal        @default(0) @db.Decimal(18, 4)
+  creditNote   GiftCreditNote @relation(fields: [creditNoteId], references: [id], onDelete: Cascade)
+  orderItem    GiftOrderItem  @relation(fields: [orderItemId], references: [id])
+}

@@ -1,0 +1,159 @@
+import { listOrders } from "@/features/gifts/server/orders";
+import { listQuotations } from "@/features/gifts/server/quotations";
+import { receivableAging, payableAging } from "@/features/finance/server";
+import { ACC } from "@/lib/accounting";
+import { num, round2 } from "@/lib/money";
+import { can } from "@/lib/permissions";
+import { db } from "@/lib/prisma/client";
+
+export interface DashboardFilter {
+  from: Date;
+  to: Date;
+  customerId?: string;
+  ownerId?: string;
+}
+
+const inRange = (d: Date | string, f: DashboardFilter) => {
+  const t = new Date(d).getTime();
+  return t >= f.from.getTime() && t <= f.to.getTime();
+};
+
+/**
+ * Management dashboard (blueprint §07): sales pipeline, order fulfilment, profitability,
+ * finance and inventory, filterable by date range, customer and employee (inquiry owner).
+ * Cost, margin and money figures are left out for roles without profit / finance rights.
+ */
+export async function dashboard(filter: DashboardFilter, role: string) {
+  const today = new Date(new Date().toISOString().slice(0, 10));
+  const showProfit = can(role, "profit:view");
+  const showFinance = can(role, "finance:view");
+
+  const inquiries = await db().giftInquiry.findMany({
+    where: { customerId: filter.customerId, ownerId: filter.ownerId },
+    select: { id: true, status: true, date: true, dueDate: true, customerId: true, ownerName: true },
+  });
+  const ownerInquiryIds = filter.ownerId ? new Set(inquiries.map((i) => i.id)) : null;
+  const keep = (row: { customer: { id: string }; inquiryId?: string | null }) =>
+    (!filter.customerId || row.customer.id === filter.customerId) && (!ownerInquiryIds || (row.inquiryId && ownerInquiryIds.has(row.inquiryId)));
+
+  const [quotationsAll, ordersAll, followUps] = await Promise.all([
+    listQuotations(),
+    listOrders(),
+    db().activity.count({ where: { done: false, followUpDate: { lte: today }, entityType: "GIFT_INQUIRY", ...(ownerInquiryIds ? { entityId: { in: [...ownerInquiryIds] } } : {}) } }),
+  ]);
+  const quotations = quotationsAll.filter((q) => keep({ customer: q.customer, inquiryId: q.inquiryId }));
+  const orderIds = await db().giftOrder.findMany({ select: { id: true, inquiryId: true } });
+  const inquiryOf = new Map(orderIds.map((o) => [o.id, o.inquiryId]));
+  const orders = ordersAll.filter((o) => keep({ customer: o.customer, inquiryId: inquiryOf.get(o.id) }));
+
+  // ── Sales pipeline
+  const periodInquiries = inquiries.filter((i) => inRange(i.date, filter));
+  const won = periodInquiries.filter((i) => i.status === "WON").length;
+  const lost = periodInquiries.filter((i) => i.status === "LOST").length;
+  const openQuotes = quotations.filter((q) => q.status === "SENT" || q.status === "APPROVED" || q.status === "PENDING_APPROVAL");
+  const pipeline = {
+    openInquiries: inquiries.filter((i) => i.status === "NEW" || i.status === "SOURCING" || i.status === "QUOTED").length,
+    newInPeriod: periodInquiries.length,
+    openQuotationValue: round2(openQuotes.reduce((t, q) => t + q.net, 0)),
+    openQuotations: openQuotes.length,
+    pendingApproval: quotations.filter((q) => q.status === "PENDING_APPROVAL").length,
+    conversionRate: won + lost > 0 ? Math.round((won / (won + lost)) * 100) : null,
+    won,
+    lost,
+    followUpsDue: followUps,
+    quotesOverdue: inquiries.filter((i) => (i.status === "NEW" || i.status === "SOURCING") && i.dueDate && i.dueDate < today).length,
+  };
+
+  // ── Fulfilment
+  const live = orders.filter((o) => o.status !== "CLOSED" && o.status !== "CANCELLED");
+  const overduePos = await db().purchaseOrder.count({ where: { status: { in: ["ORDERED", "PARTIALLY_RECEIVED"] }, expectedDate: { lt: today }, ...(filter.customerId ? { giftOrder: { customerId: filter.customerId } } : {}) } });
+  const fulfilment = {
+    confirmed: live.filter((o) => o.status === "CONFIRMED").length,
+    inProcurement: live.filter((o) => o.status === "IN_PROCUREMENT").length,
+    partiallyDelivered: live.filter((o) => o.status === "PARTIALLY_DELIVERED").length,
+    deliveredNotClosed: live.filter((o) => o.status === "DELIVERED").length,
+    lateDeliveries: live.filter((o) => o.deliveryDate && new Date(o.deliveryDate) < today && o.deliveredPct < 100).length,
+    overduePurchaseOrders: overduePos,
+    pendingApprovalPos: await db().purchaseOrder.count({ where: { status: "PENDING_APPROVAL" } }),
+  };
+
+  // ── Profitability (orders dated in the period)
+  const periodOrders = orders.filter((o) => inRange(o.date, filter) && o.status !== "CANCELLED");
+  const byCustomer = new Map<string, { name: string; estProfit: number; grossProfit: number; revenue: number; orders: number }>();
+  for (const o of periodOrders) {
+    const row = byCustomer.get(o.customer.id) ?? { name: o.customer.name, estProfit: 0, grossProfit: 0, revenue: 0, orders: 0 };
+    row.estProfit = round2(row.estProfit + o.profit.estProfit);
+    row.grossProfit = round2(row.grossProfit + o.profit.grossProfit);
+    row.revenue = round2(row.revenue + o.profit.revenue);
+    row.orders += 1;
+    byCustomer.set(o.customer.id, row);
+  }
+  const profitability = showProfit
+    ? {
+        orders: periodOrders.length,
+        orderValue: round2(periodOrders.reduce((t, o) => t + o.net, 0)),
+        estProfit: round2(periodOrders.reduce((t, o) => t + o.profit.estProfit, 0)),
+        revenue: round2(periodOrders.reduce((t, o) => t + o.profit.revenue, 0)),
+        grossProfit: round2(periodOrders.reduce((t, o) => t + o.profit.grossProfit, 0)),
+        contribution: round2(periodOrders.reduce((t, o) => t + o.profit.contribution, 0)),
+        variance: round2(periodOrders.reduce((t, o) => t + o.profit.variance, 0)),
+        byCustomer: [...byCustomer.values()].sort((a, b) => b.grossProfit - a.grossProfit).slice(0, 8),
+        trend: await monthlyTrend(filter),
+      }
+    : null;
+
+  // ── Finance (from the ledger)
+  let finance = null;
+  if (showFinance) {
+    const balanceOf = async (codes: string[]) => {
+      const agg = await db().journalLine.aggregate({ where: { account: { code: { in: codes } } }, _sum: { debit: true, credit: true } });
+      return round2(num(agg._sum.debit) - num(agg._sum.credit));
+    };
+    const [ar, ap] = await Promise.all([receivableAging(today), payableAging(today)]);
+    finance = {
+      cash: await balanceOf([ACC.CASH]),
+      bank: await balanceOf([ACC.BANK, ACC.MOBILE_BANKING]),
+      receivables: round2(ar.rows.reduce((t, r) => t + r.total, 0)),
+      overdueReceivables: round2(ar.rows.reduce((t, r) => t + r.buckets.slice(1).reduce((s, b) => s + b, 0), 0)),
+      customerAdvances: -(await balanceOf([ACC.CUSTOMER_ADVANCES])),
+      payables: -(await balanceOf([ACC.PAYABLE])),
+      overduePayables: round2(ap.rows.reduce((t, r) => t + r.buckets.slice(2).reduce((s, b) => s + b, 0), 0)),
+      topDebtors: ar.rows.slice(0, 5).map((r) => ({ name: r.name, total: r.total, overdue: round2(r.buckets.slice(1).reduce((s, b) => s + b, 0)) })),
+    };
+  }
+
+  // ── Inventory
+  const [stockValue, reserved] = await Promise.all([
+    db().$queryRaw<{ value: unknown; qty: unknown }[]>`SELECT COALESCE(SUM(qty * "unitCost"), 0) AS value, COALESCE(SUM(qty), 0) AS qty FROM "StockMove"`,
+    db().stockReservation.aggregate({ _sum: { qty: true } }),
+  ]);
+  const inventory = {
+    stockValue: showProfit || showFinance ? round2(num(stockValue[0]?.value)) : null,
+    unitsOnHand: round2(num(stockValue[0]?.qty)),
+    unitsReserved: round2(num(reserved._sum.qty)),
+    movementsInPeriod: await db().stockMove.count({ where: { date: { gte: filter.from, lte: filter.to } } }),
+  };
+
+  return { pipeline, fulfilment, profitability, finance, inventory, showProfit, showFinance };
+}
+
+/** Corporate Gifts revenue and gross profit by month from the ledger (last 6 months to `to`). */
+async function monthlyTrend(filter: DashboardFilter) {
+  const start = new Date(Date.UTC(filter.to.getUTCFullYear(), filter.to.getUTCMonth() - 5, 1));
+  const rows = await db().$queryRaw<{ month: string; revenue: unknown; cogs: unknown }[]>`
+    SELECT to_char(e.date, 'YYYY-MM') AS month,
+      SUM(CASE WHEN a.code IN ('4100','4190') THEN l.credit - l.debit ELSE 0 END) AS revenue,
+      SUM(CASE WHEN a.code IN ('5100','5110') THEN l.debit - l.credit ELSE 0 END) AS cogs
+    FROM "JournalLine" l JOIN "JournalEntry" e ON e.id = l."entryId" JOIN "Account" a ON a.id = l."accountId"
+    WHERE e.date >= ${start} AND e.date <= ${filter.to} AND l.business = 'CORPORATE_GIFTS'
+    GROUP BY 1 ORDER BY 1`;
+  const out: { month: string; revenue: number; grossProfit: number }[] = [];
+  for (let i = 0; i < 6; i++) {
+    const d = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + i, 1));
+    const key = d.toISOString().slice(0, 7);
+    const row = rows.find((r) => r.month === key);
+    const revenue = round2(num(row?.revenue));
+    out.push({ month: key, revenue, grossProfit: round2(revenue - num(row?.cogs)) });
+  }
+  return out;
+}

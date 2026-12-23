@@ -1,0 +1,351 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { apiRequest } from "@/lib/api/client";
+import { LineTable, money, post, qty, Td, useAction } from "@/components/erp/kit";
+import { options, useLookups } from "@/components/erp/lookups";
+import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
+import { SearchSelectField, SelectField, TextAreaField, TextField } from "@/components/ui/form-field";
+import { FieldGrid } from "@/components/ui/section";
+import { todayIso } from "@/lib/validation";
+
+export interface OrderLine {
+  id: string;
+  lineNo: number;
+  description: string;
+  qty: number;
+  unitPrice: number;
+  estUnitCost?: number;
+  orderedQty: number;
+  purchasedQty: number;
+  receivedQty: number;
+  reservedQty: number;
+  deliveredQty: number;
+  invoicedQty: number;
+  returnedQty: number;
+  sourcing?: { supplierId: string; supplierName: string; unitCost: number; qty: number }[];
+  reservations: { qty: number; warehouseId: string; warehouse: { name: string } }[];
+}
+
+interface PlanRow {
+  orderItemId: string;
+  freeStock: number;
+  toBuy: number;
+  toReserve: number;
+}
+
+type Close = (saved: boolean) => void;
+
+const qtyInput = "h-8 w-24 rounded border border-line-strong bg-surface px-2 text-right text-[13px] tabular-nums";
+
+function Footer({ onClose, busy, label, disabled }: { onClose: Close; busy: boolean; label: string; disabled?: boolean }) {
+  return (
+    <>
+      <Button onClick={() => onClose(false)}>Cancel</Button>
+      <Button type="submit" variant="primary" loading={busy} disabled={disabled}>
+        {label}
+      </Button>
+    </>
+  );
+}
+
+function useWarehouse() {
+  const lookups = useLookups();
+  const [warehouseId, setWarehouseId] = useState("");
+  const chosen = warehouseId || lookups?.warehouses[0]?.id || "";
+  return { lookups, warehouseId: chosen, setWarehouseId };
+}
+
+function usePlan(orderId: string, warehouseId: string) {
+  const [plan, setPlan] = useState<Record<string, PlanRow>>({});
+  useEffect(() => {
+    if (!warehouseId) return;
+    let cancelled = false;
+    apiRequest<PlanRow[]>(`/api/gifts/orders/${orderId}/plan?warehouseId=${warehouseId}`).then(
+      (rows) => !cancelled && setPlan(Object.fromEntries(rows.map((r) => [r.orderItemId, r]))),
+      () => undefined,
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [orderId, warehouseId]);
+  return plan;
+}
+
+/** Purchase planning: demand less free stock, then one PO per supplier (blueprint §05). */
+export function PurchaseDialog({ orderId, lines, onClose }: { orderId: string; lines: OrderLine[]; onClose: Close }) {
+  const { lookups, warehouseId, setWarehouseId } = useWarehouse();
+  const plan = usePlan(orderId, warehouseId);
+  const { pending, act } = useAction();
+  const suggested = lines.flatMap((l) => l.sourcing ?? []).map((s) => s.supplierId);
+  const [supplierId, setSupplierId] = useState(suggested[0] ?? "");
+  const [date, setDate] = useState(todayIso());
+  const [expectedDate, setExpected] = useState("");
+  const [rows, setRows] = useState<Record<string, { qty: string; unitCost: string }>>({});
+
+  // Default each line from the plan and the sourcing decision for this supplier.
+  const row = (l: OrderLine) => {
+    if (rows[l.id]) return rows[l.id];
+    const source = l.sourcing?.find((s) => s.supplierId === supplierId);
+    const toBuy = plan[l.id]?.toBuy ?? 0;
+    return { qty: String(source ? Math.min(source.qty, toBuy) : l.sourcing?.length ? 0 : toBuy), unitCost: String(source?.unitCost ?? l.estUnitCost ?? 0) };
+  };
+  const setRow = (id: string, p: Partial<{ qty: string; unitCost: string }>, l: OrderLine) => setRows((r) => ({ ...r, [id]: { ...row(l), ...p } }));
+  const total = lines.reduce((t, l) => t + (Number(row(l).qty) || 0) * (Number(row(l).unitCost) || 0), 0);
+
+  return (
+    <Dialog
+      open
+      size="2xl"
+      title="Purchase for this order"
+      description="Quantities to buy are the order demand less what is bought, reserved or free in stock. Make one purchase order per supplier."
+      onClose={() => onClose(false)}
+      onSubmit={async (e) => {
+        e.preventDefault();
+        const items = lines.map((l) => ({ orderItemId: l.id, qty: Number(row(l).qty) || 0, unitCost: Number(row(l).unitCost) || 0 })).filter((i) => i.qty > 0);
+        if (await act("save", () => post(`/api/gifts/orders/${orderId}/purchase-orders`, { supplierId, date, expectedDate: expectedDate || null, items }), "Purchase order created")) onClose(true);
+      }}
+      footer={<Footer onClose={onClose} busy={pending === "save"} label={`Create PO · ${money(total)}`} disabled={!supplierId || total <= 0} />}
+    >
+      <div className="flex flex-col gap-4">
+        <FieldGrid className="lg:grid-cols-4">
+          <SearchSelectField label="Supplier" required value={supplierId} options={[{ value: "", label: "Choose a supplier" }, ...options(lookups?.suppliers)]} onChange={(e) => { setSupplierId(e.target.value); setRows({}); }} />
+          <SelectField label="Check stock in" value={warehouseId} options={options(lookups?.warehouses)} onChange={(e) => setWarehouseId(e.target.value)} />
+          <TextField label="PO date" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+          <TextField label="Expected" type="date" value={expectedDate} onChange={(e) => setExpected(e.target.value)} />
+        </FieldGrid>
+        <LineTable head={["Item", "Ordered", "Bought", "Free stock", "To buy", "Sourced from", "Qty", "Unit cost"]}>
+          {lines.map((l) => (
+            <tr key={l.id}>
+              <Td>{l.description}</Td>
+              <Td num>{qty(l.orderedQty)}</Td>
+              <Td num>{qty(l.purchasedQty)}</Td>
+              <Td num>{qty(plan[l.id]?.freeStock ?? 0)}</Td>
+              <Td num className="font-semibold">{qty(plan[l.id]?.toBuy ?? 0)}</Td>
+              <Td className="text-xs text-ink-muted">{(l.sourcing ?? []).map((s) => `${s.supplierName} ${qty(s.qty)} @ ${money(s.unitCost)}`).join("; ") || "—"}</Td>
+              <Td>
+                <input aria-label={`Quantity of ${l.description}`} inputMode="decimal" className={qtyInput} value={row(l).qty} onChange={(e) => setRow(l.id, { qty: e.target.value }, l)} />
+              </Td>
+              <Td>
+                <input aria-label={`Unit cost of ${l.description}`} inputMode="decimal" className={qtyInput} value={row(l).unitCost} onChange={(e) => setRow(l.id, { unitCost: e.target.value }, l)} />
+              </Td>
+            </tr>
+          ))}
+        </LineTable>
+      </div>
+    </Dialog>
+  );
+}
+
+/** Reserve free stock for order lines (or release with a negative quantity). */
+export function ReserveDialog({ orderId, lines, onClose }: { orderId: string; lines: OrderLine[]; onClose: Close }) {
+  const { lookups, warehouseId, setWarehouseId } = useWarehouse();
+  const plan = usePlan(orderId, warehouseId);
+  const { pending, act } = useAction();
+  const [rows, setRows] = useState<Record<string, string>>({});
+  const value = (l: OrderLine) => rows[l.id] ?? String(plan[l.id]?.toReserve ?? 0);
+  return (
+    <Dialog
+      open
+      size="xl"
+      title="Reserve stock"
+      description="Reserved stock is held for this order and cannot be used by others. Enter a negative quantity to release."
+      onClose={() => onClose(false)}
+      onSubmit={async (e) => {
+        e.preventDefault();
+        const items = lines.map((l) => ({ orderItemId: l.id, qty: Number(value(l)) || 0 })).filter((i) => i.qty !== 0);
+        if (await act("save", () => post(`/api/gifts/orders/${orderId}/reserve`, { warehouseId, items }), "Reservation saved")) onClose(true);
+      }}
+      footer={<Footer onClose={onClose} busy={pending === "save"} label="Save reservation" />}
+    >
+      <div className="flex flex-col gap-4">
+        <SelectField label="Warehouse" value={warehouseId} options={options(lookups?.warehouses)} onChange={(e) => { setWarehouseId(e.target.value); setRows({}); }} className="max-w-xs" />
+        <LineTable head={["Item", "Ordered", "Delivered", "Reserved", "Free stock", "Reserve"]}>
+          {lines.map((l) => (
+            <tr key={l.id}>
+              <Td>{l.description}</Td>
+              <Td num>{qty(l.orderedQty)}</Td>
+              <Td num>{qty(l.deliveredQty)}</Td>
+              <Td num>{qty(l.reservedQty)}</Td>
+              <Td num>{qty(plan[l.id]?.freeStock ?? 0)}</Td>
+              <Td>
+                <input aria-label={`Reserve ${l.description}`} inputMode="decimal" className={qtyInput} value={value(l)} onChange={(e) => setRows((r) => ({ ...r, [l.id]: e.target.value }))} />
+              </Td>
+            </tr>
+          ))}
+        </LineTable>
+      </div>
+    </Dialog>
+  );
+}
+
+/** Delivery challan: partial deliveries allowed; stock cannot go negative. */
+export function DeliveryDialog({ orderId, lines, address, onClose }: { orderId: string; lines: OrderLine[]; address: string | null; onClose: (id?: string) => void }) {
+  const { lookups, warehouseId, setWarehouseId } = useWarehouse();
+  const { pending, act } = useAction();
+  const [f, setF] = useState({ date: todayIso(), receivedBy: "", vehicleNo: "", podRef: "", notes: "" });
+  const [rows, setRows] = useState<Record<string, string>>({});
+  const value = (l: OrderLine) => rows[l.id] ?? String(Math.max(0, Math.min(l.orderedQty - l.deliveredQty, l.reservations.filter((r) => r.warehouseId === warehouseId).reduce((t, r) => t + r.qty, 0))));
+  return (
+    <Dialog
+      open
+      size="xl"
+      title="New delivery challan"
+      description={address ? `Deliver to: ${address}` : undefined}
+      onClose={() => onClose()}
+      onSubmit={async (e) => {
+        e.preventDefault();
+        const items = lines.map((l) => ({ orderItemId: l.id, qty: Number(value(l)) || 0 })).filter((i) => i.qty > 0);
+        const d = await act("save", () => post<{ id: string }>(`/api/gifts/orders/${orderId}/deliveries`, { ...f, warehouseId, items }), "Delivery recorded");
+        if (d) onClose(d.id);
+      }}
+      footer={
+        <>
+          <Button onClick={() => onClose()}>Cancel</Button>
+          <Button type="submit" variant="primary" loading={pending === "save"}>
+            Deliver
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-4">
+        <FieldGrid className="lg:grid-cols-3">
+          <SelectField label="From warehouse" value={warehouseId} options={options(lookups?.warehouses)} onChange={(e) => { setWarehouseId(e.target.value); setRows({}); }} />
+          <TextField label="Date" type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
+          <TextField label="Vehicle no." value={f.vehicleNo} onChange={(e) => setF({ ...f, vehicleNo: e.target.value })} />
+          <TextField label="Received by" value={f.receivedBy} onChange={(e) => setF({ ...f, receivedBy: e.target.value })} />
+          <TextField label="Proof of delivery ref." value={f.podRef} onChange={(e) => setF({ ...f, podRef: e.target.value })} hint="Signed challan no., photo ref." />
+          <TextAreaField label="Notes" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} rows={1} />
+        </FieldGrid>
+        <LineTable head={["Item", "Ordered", "Delivered", "Reserved here", "Deliver now"]}>
+          {lines.map((l) => (
+            <tr key={l.id}>
+              <Td>{l.description}</Td>
+              <Td num>{qty(l.orderedQty)}</Td>
+              <Td num>{qty(l.deliveredQty)}</Td>
+              <Td num>{qty(l.reservations.filter((r) => r.warehouseId === warehouseId).reduce((t, r) => t + r.qty, 0))}</Td>
+              <Td>
+                <input aria-label={`Deliver ${l.description}`} inputMode="decimal" className={qtyInput} value={value(l)} onChange={(e) => setRows((r) => ({ ...r, [l.id]: e.target.value }))} />
+              </Td>
+            </tr>
+          ))}
+        </LineTable>
+      </div>
+    </Dialog>
+  );
+}
+
+/** Invoice delivered quantities; never more than ordered (no duplicate billing). */
+export function InvoiceDialog({ orderId, lines, creditDays, vatPct, onClose }: { orderId: string; lines: OrderLine[]; creditDays: number; vatPct: number; onClose: (id?: string) => void }) {
+  const { pending, act } = useAction();
+  const due = (d: string) => new Date(new Date(`${d}T00:00:00Z`).getTime() + creditDays * 86_400_000).toISOString().slice(0, 10);
+  const [f, setF] = useState(() => ({ date: todayIso(), dueDate: due(todayIso()), discount: "0", notes: "" }));
+  const [rows, setRows] = useState<Record<string, string>>({});
+  const value = (l: OrderLine) => rows[l.id] ?? String(Math.max(0, l.deliveredQty - l.invoicedQty));
+  const subtotal = lines.reduce((t, l) => t + (Number(value(l)) || 0) * l.unitPrice, 0);
+  const net = subtotal - (Number(f.discount) || 0);
+  return (
+    <Dialog
+      open
+      size="xl"
+      title="New invoice"
+      description="Defaults to what is delivered but not yet billed."
+      onClose={() => onClose()}
+      onSubmit={async (e) => {
+        e.preventDefault();
+        const items = lines.map((l) => ({ orderItemId: l.id, qty: Number(value(l)) || 0 })).filter((i) => i.qty > 0);
+        const inv = await act("save", () => post<{ id: string }>(`/api/gifts/orders/${orderId}/invoices`, { ...f, dueDate: f.dueDate || null, items }), "Invoice created");
+        if (inv) onClose(inv.id);
+      }}
+      footer={
+        <>
+          <Button onClick={() => onClose()}>Cancel</Button>
+          <Button type="submit" variant="primary" loading={pending === "save"} disabled={subtotal <= 0}>
+            Create invoice · {money(net + (net * vatPct) / 100)}
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-4">
+        <FieldGrid className="lg:grid-cols-4">
+          <TextField label="Invoice date" type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value, dueDate: due(e.target.value) })} />
+          <TextField label="Due date" type="date" value={f.dueDate} onChange={(e) => setF({ ...f, dueDate: e.target.value })} hint={`${creditDays} days credit`} />
+          <TextField label="Discount (BDT)" inputMode="decimal" value={f.discount} onChange={(e) => setF({ ...f, discount: e.target.value })} />
+          <TextField label="Notes" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} />
+        </FieldGrid>
+        <LineTable head={["Item", "Ordered", "Delivered", "Invoiced", "Price", "Bill now"]}>
+          {lines.map((l) => (
+            <tr key={l.id}>
+              <Td>{l.description}</Td>
+              <Td num>{qty(l.orderedQty)}</Td>
+              <Td num>{qty(l.deliveredQty)}</Td>
+              <Td num>{qty(l.invoicedQty)}</Td>
+              <Td num>{money(l.unitPrice)}</Td>
+              <Td>
+                <input aria-label={`Bill ${l.description}`} inputMode="decimal" className={qtyInput} value={value(l)} onChange={(e) => setRows((r) => ({ ...r, [l.id]: e.target.value }))} />
+              </Td>
+            </tr>
+          ))}
+        </LineTable>
+        <p className="text-right text-[13px] text-ink-muted">
+          Subtotal {money(subtotal)} · VAT {vatPct}% · Total <span className="font-semibold text-ink">{money(net + (net * vatPct) / 100)}</span>
+        </p>
+      </div>
+    </Dialog>
+  );
+}
+
+const EXPENSE_TYPES = ["PRINTING", "BRANDING", "PACKAGING", "FREIGHT", "CUSTOMS", "VAT", "OTHER"];
+
+/** Actual cost on the order (printing, freight, …), posted to the ledger. */
+export function ExpenseDialog({ orderId, lines, onClose }: { orderId: string; lines: OrderLine[]; onClose: Close }) {
+  const lookups = useLookups();
+  const { pending, act } = useAction();
+  const [f, setF] = useState({ date: todayIso(), type: "PRINTING", description: "", orderItemId: "", allocationBasis: "VALUE", supplierId: "", amount: "", paidFrom: "PAYABLE" });
+  const set = (p: Partial<typeof f>) => setF((x) => ({ ...x, ...p }));
+  return (
+    <Dialog
+      open
+      size="lg"
+      title="Add order cost"
+      description="Printing, branding, packaging, freight, customs and non-recoverable VAT are direct costs (in COGS). Other costs reduce the order contribution."
+      onClose={() => onClose(false)}
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (await act("save", () => post(`/api/gifts/orders/${orderId}/expenses`, f), "Cost added")) onClose(true);
+      }}
+      footer={<Footer onClose={onClose} busy={pending === "save"} label="Add cost" />}
+    >
+      <FieldGrid>
+        <SelectField label="Type" value={f.type} options={EXPENSE_TYPES.map((t) => ({ value: t, label: t === "VAT" ? "Non-recoverable VAT" : t.charAt(0) + t.slice(1).toLowerCase() }))} onChange={(e) => set({ type: e.target.value })} />
+        <TextField label="Date" type="date" value={f.date} onChange={(e) => set({ date: e.target.value })} />
+        <SelectField label="For item" value={f.orderItemId} options={[{ value: "", label: "Whole order (shared)" }, ...lines.map((l) => ({ value: l.id, label: l.description }))]} onChange={(e) => set({ orderItemId: e.target.value })} />
+        {!f.orderItemId && (
+          <SelectField
+            label="Share between items by"
+            value={f.allocationBasis}
+            options={[
+              { value: "VALUE", label: "Value" },
+              { value: "QUANTITY", label: "Quantity" },
+            ]}
+            onChange={(e) => set({ allocationBasis: e.target.value })}
+          />
+        )}
+        <TextField label="Amount (BDT)" required inputMode="decimal" value={f.amount} onChange={(e) => set({ amount: e.target.value })} />
+        <SelectField
+          label="Paid from"
+          value={f.paidFrom}
+          options={[
+            { value: "PAYABLE", label: "Owed to supplier" },
+            { value: "CASH", label: "Cash" },
+            { value: "BANK", label: "Bank" },
+          ]}
+          onChange={(e) => set({ paidFrom: e.target.value })}
+        />
+        <SearchSelectField label="Supplier" required={f.paidFrom === "PAYABLE"} value={f.supplierId} options={[{ value: "", label: "None" }, ...options(lookups?.suppliers)]} onChange={(e) => set({ supplierId: e.target.value })} />
+        <TextField label="Description" value={f.description} onChange={(e) => set({ description: e.target.value })} />
+      </FieldGrid>
+    </Dialog>
+  );
+}
