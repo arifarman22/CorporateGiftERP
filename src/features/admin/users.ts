@@ -7,15 +7,16 @@ import { ROLES } from "@/lib/permissions";
 import { db } from "@/lib/prisma/client";
 import { optionalText, requiredText } from "@/lib/validation";
 
-const password = z.string().min(8, "At least 8 characters");
+export const newPassword = z.string().min(8, "At least 8 characters");
+export const phoneNumber = z.string().trim().regex(/^\+?\d{10,15}$/, "Enter a valid phone number");
 
 export const userSchema = z.object({
   name: requiredText("Name"),
-  phone: z.string().trim().regex(/^\+?\d{10,15}$/, "Enter a valid phone number"),
+  phone: phoneNumber,
   email: optionalText,
   role: z.enum(ROLES),
   isActive: z.boolean().default(true),
-  password: z.union([password, z.literal("")]).optional(),
+  password: z.union([newPassword, z.literal("")]).optional(),
 });
 
 const PUBLIC = { id: true, name: true, phone: true, email: true, role: true, isActive: true, lastLoginAt: true, totpEnabledAt: true, createdAt: true, updatedAt: true } as const;

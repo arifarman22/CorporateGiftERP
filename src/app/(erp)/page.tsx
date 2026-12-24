@@ -1,17 +1,21 @@
 "use client";
 
+import { AlarmClock, Boxes, CalendarClock, ChevronRight, CircleCheck, FileClock, HandCoins, PhoneCall, Plus, ReceiptText, RefreshCw, ShoppingCart, Stamp, Truck, UserPlus } from "lucide-react";
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
-import { LineTable, Loaded, money, Panel, pct, qty, Stat, Td, useApi } from "@/components/erp/kit";
+import { monthDates, PERIODS, useDashboardFilters } from "@/components/dashboard/filters";
+import { TileRecords } from "@/components/dashboard/records";
+import { TrendChart } from "@/components/dashboard/trend-chart";
+import { LineTable, Loaded, money, Panel, qty, Stat, Td, useApi } from "@/components/erp/kit";
 import { options, useLookups } from "@/components/erp/lookups";
-import { yearStart } from "@/components/erp/report";
 import { BusinessNotReady } from "@/components/layout/business-not-ready";
 import { PageContainer, PageHead } from "@/components/layout/page";
+import { Button, buttonClasses } from "@/components/ui/button";
 import { SearchSelectField, TextField } from "@/components/ui/form-field";
 import { useSession } from "@/lib/auth/session";
 import { businessInfo } from "@/lib/business";
 import { cn } from "@/lib/cn";
-import { todayIso } from "@/lib/validation";
+import type { Permission } from "@/lib/permissions";
 
 interface RfqCount {
   received: number;
@@ -33,21 +37,21 @@ interface Dashboard {
     grossProfit: number;
     contribution: number;
     variance: number;
-    byCustomer: { name: string; estProfit: number; grossProfit: number; revenue: number; orders: number }[];
+    byCustomer: { id: string; name: string; estProfit: number; grossProfit: number; revenue: number; orders: number }[];
     trend: { month: string; revenue: number; grossProfit: number }[];
   };
-  finance: null | { cash: number; bank: number; receivables: number; overdueReceivables: number; customerAdvances: number; payables: number; overduePayables: number; topDebtors: { name: string; total: number; overdue: number }[] };
+  finance: null | { cash: number; bank: number; receivables: number; overdueReceivables: number; customerAdvances: number; payables: number; overduePayables: number; topDebtors: { id: string; name: string; total: number; overdue: number }[] };
   inventory: { stockValue: number | null; unitsOnHand: number; unitsReserved: number; movementsInPeriod: number };
 }
 
 function Group({ title, children, href, className }: { title: string; children: ReactNode; href?: string; className?: string }) {
   return (
     <section className="flex flex-col gap-2" aria-label={title}>
-      <h2 className="flex items-center justify-between text-sm font-semibold text-ink">
+      <h2 className="flex items-center justify-between text-base font-semibold text-ink">
         {title}
         {href && (
-          <Link href={href} className="text-xs font-medium text-accent-strong hover:underline">
-            Open
+          <Link href={href} className="text-[13px] font-medium text-accent-strong hover:underline dark:text-accent">
+            View all
           </Link>
         )}
       </h2>
@@ -56,11 +60,100 @@ function Group({ title, children, href, className }: { title: string; children: 
   );
 }
 
-function DueStat({ label, value }: { label: string; value: { count: number; late: number } }) {
-  return <Stat label={label} value={value.count} tone={value.late > 0 ? "bad" : value.count > 0 ? "warn" : "good"} hint={value.late > 0 ? `${value.late} already late` : "None late"} />;
+function greeting() {
+  const hour = new Date().getHours();
+  return hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
 }
 
-const month = (m: string) => new Date(`${m}-01T00:00:00Z`).toLocaleDateString("en-GB", { month: "short", year: "numeric", timeZone: "UTC" });
+/** Shortcuts to the everyday jobs of the signed-in person. */
+function QuickActions() {
+  const { can } = useSession();
+  const all: { label: string; href: string; icon: ReactNode; permission: Permission }[] = [
+    { label: "New inquiry", href: "/gifts/inquiries/new", icon: <Plus />, permission: "gifts:create" },
+    { label: "New customer", href: "/masters/customers/new", icon: <UserPlus />, permission: "masters:create" },
+    { label: "Purchase orders", href: "/purchase/orders", icon: <ShoppingCart />, permission: "purchase:create" },
+    { label: "Customer payments", href: "/finance/receipts", icon: <HandCoins />, permission: "finance:create" },
+    { label: "Check stock", href: "/inventory/stock", icon: <Boxes />, permission: "inventory:view" },
+  ];
+  const mine = all.filter((a) => can(a.permission));
+  if (mine.length === 0) return null;
+  return (
+    <nav aria-label="Quick actions" className="flex flex-wrap gap-2">
+      {mine.map((a, i) => (
+        <Link key={a.href} href={a.href} className={buttonClasses(i === 0 ? "primary" : "secondary")}>
+          {a.icon}
+          {a.label}
+        </Link>
+      ))}
+    </nav>
+  );
+}
+
+/** Everything waiting for someone, most urgent first; lines with nothing to do are left out. */
+function Attention({ d }: { d: Dashboard }) {
+  const { can } = useSession();
+  const r = d.reminders;
+  const approvals = d.pipeline.pendingApproval + d.fulfilment.pendingApprovalPos;
+  const s = (n: number) => (n === 1 ? "" : "s");
+  const rows: { icon: ReactNode; count: number; late: number; text: string; href: string; show?: boolean }[] = [
+    { icon: <Truck />, count: r.deliveries.count, late: r.deliveries.late, text: `order${s(r.deliveries.count)} to deliver`, href: "/gifts/reminders" },
+    { icon: <HandCoins />, count: r.payments.count, late: r.payments.late, text: `customer payment${s(r.payments.count)} to collect`, href: "/gifts/reminders" },
+    { icon: <ReceiptText />, count: r.bills.count, late: r.bills.late, text: `bill${s(r.bills.count)} to submit`, href: "/gifts/reminders" },
+    { icon: <PhoneCall />, count: r.followUps.count, late: r.followUps.late, text: `customer${s(r.followUps.count)} to follow up`, href: "/gifts/reminders" },
+    { icon: <FileClock />, count: d.pipeline.quotesOverdue, late: d.pipeline.quotesOverdue, text: `quotation${s(d.pipeline.quotesOverdue)} to give`, href: "/gifts/reminders" },
+    { icon: <CalendarClock />, count: d.fulfilment.overduePurchaseOrders, late: d.fulfilment.overduePurchaseOrders, text: `supplier order${s(d.fulfilment.overduePurchaseOrders)} not arrived`, href: "/purchase/orders", show: can("purchase:view") },
+    { icon: <Stamp />, count: approvals, late: 0, text: `approval${s(approvals)} waiting`, href: "/approvals" },
+  ];
+  const open = rows.filter((x) => x.count > 0 && x.show !== false).sort((a, b) => Number(b.late > 0) - Number(a.late > 0));
+  return (
+    <section aria-label="Needs attention" className="rounded border border-line bg-surface shadow-xs">
+      <header className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line px-4 py-3">
+        <AlarmClock aria-hidden="true" className="size-4.5 text-accent-strong dark:text-accent" />
+        <h2 className="text-base font-semibold text-ink">What needs attention</h2>
+        <span className="text-xs text-ink-faint">Late now or due in the next 7 days</span>
+      </header>
+      {open.length === 0 ? (
+        <p className="flex items-center gap-2 px-4 py-5 text-sm text-ink-muted">
+          <CircleCheck aria-hidden="true" className="size-5 text-success" />
+          Nothing is late or due this week.
+        </p>
+      ) : (
+        <ul className="grid gap-px bg-line sm:grid-cols-2 xl:grid-cols-3">
+          {open.map((x) => (
+            <li key={x.text} className="bg-surface">
+              <Link href={x.href} className="group flex min-h-14 items-center gap-3 px-4 py-2.5 hover:bg-control focus-visible:outline-2 focus-visible:-outline-offset-2">
+                <span aria-hidden="true" className={cn("[&_svg]:size-5", x.late > 0 ? "text-danger" : "text-ink-faint")}>{x.icon}</span>
+                <span className="min-w-0 flex-1 text-sm text-ink">
+                  <span className="font-semibold tabular-nums">{x.count}</span> {x.text}
+                </span>
+                {x.late > 0 && <span className="rounded bg-danger/10 px-2 py-0.5 text-xs font-semibold whitespace-nowrap text-danger">{x.late} late</span>}
+                <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-ink-faint" />
+              </Link>
+            </li>
+          ))}
+          {/* Fills the last row, so no grey gap shows. */}
+          {open.length % 2 === 1 && <li aria-hidden="true" className={cn("hidden bg-surface sm:block", open.length % 3 === 0 && "xl:hidden", open.length % 3 === 1 && "xl:col-span-2")} />}
+          {open.length % 2 === 0 && open.length % 3 !== 0 && <li aria-hidden="true" className={cn("hidden bg-surface xl:block", open.length % 3 === 1 && "xl:col-span-2")} />}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+/** A name in a table that narrows the whole dashboard to it, or widens it again. */
+function FilterName({ name, on, onClick }: { name: string; on: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      title={on ? "Show everyone again" : `Show only ${name}`}
+      onClick={onClick}
+      className={cn("cursor-pointer rounded-sm text-left text-accent-strong hover:underline focus-visible:outline-2 dark:text-accent", on && "font-semibold")}
+    >
+      {name}
+    </button>
+  );
+}
 
 /** The dashboard of the business picked in the navbar. */
 export default function DashboardPage() {
@@ -71,30 +164,76 @@ export default function DashboardPage() {
 function GiftsDashboard() {
   const { user, can } = useSession();
   const lookups = useLookups();
-  const [f, setF] = useState({ from: yearStart(), to: todayIso(), customerId: "", ownerId: "" });
-  const state = useApi<Dashboard>(`/api/dashboard?from=${f.from}&to=${f.to}&customerId=${f.customerId}&ownerId=${f.ownerId}`);
+  const [f, setF] = useDashboardFilters();
+  const state = useApi<Dashboard>(`/api/dashboard?from=${f.from}&to=${f.to}&customerId=${f.customerId}&ownerId=${f.ownerId}&trendTo=${f.trendTo}`);
+  // While other filters load, the last figures stay on screen, dimmed.
+  const [held, setHeld] = useState<Dashboard>();
+  if (state.data && state.data !== held) setHeld(state.data);
+  const data = state.data ?? (state.error ? undefined : held);
+  const filtered = f.period !== "year" || !!f.customerId || !!f.ownerId;
+  const wholeMonth = f.period === "custom" && f.from.slice(0, 7) === f.to.slice(0, 7) && monthDates(f.from.slice(0, 7)).from === f.from && monthDates(f.from.slice(0, 7)).to === f.to ? f.from.slice(0, 7) : "";
+
+  /** Makes a tile open the list of its records below it; an empty tile has nothing to open. */
+  const opens = (show: string, count: number) => {
+    const active = f.show === show;
+    return can("gifts:view") && (count > 0 || active) ? { active, onClick: () => setF({ show: active ? "" : show }) } : {};
+  };
+  const close = () => setF({ show: "" });
+  const pickMonth = (m: string) => (wholeMonth === m ? setF({ period: "year" }) : setF({ period: "custom", ...monthDates(m), trendTo: f.trendTo || f.to }));
 
   return (
     <PageContainer>
-      <PageHead title="Corporate Gifts dashboard" subtitle={`Welcome, ${user?.name ?? ""}`} />
+      <PageHead title={`${greeting()}, ${user?.name ?? ""}`} subtitle="Corporate Gifts at a glance" actions={<QuickActions />} />
       <div className="mb-4 flex flex-wrap items-end gap-3 rounded border border-line bg-surface p-3 shadow-xs">
-        <TextField label="From" type="date" value={f.from} onChange={(e) => setF({ ...f, from: e.target.value || f.from })} className="w-40" />
-        <TextField label="To" type="date" value={f.to} onChange={(e) => setF({ ...f, to: e.target.value || f.to })} className="w-40" />
-        <SearchSelectField label="Customer" value={f.customerId} options={[{ value: "", label: "All customers" }, ...options(lookups?.customers)]} onChange={(e) => setF({ ...f, customerId: e.target.value })} className="w-56" />
-        <SearchSelectField label="Employee" value={f.ownerId} options={[{ value: "", label: "Everyone" }, ...options(lookups?.users)]} onChange={(e) => setF({ ...f, ownerId: e.target.value })} className="w-48" />
+        <div className="flex flex-col gap-1">
+          <span id="period-label" className="text-xs font-medium text-ink-muted">Period</span>
+          <div role="group" aria-labelledby="period-label" className="flex flex-wrap gap-1.5">
+            {PERIODS.map((p) => (
+              <button
+                key={p.value}
+                type="button"
+                aria-pressed={f.period === p.value}
+                onClick={() => setF({ period: p.value })}
+                className={cn(
+                  "h-9 cursor-pointer rounded border px-3 text-[13px] font-medium whitespace-nowrap transition-colors focus-visible:outline-2",
+                  f.period === p.value ? "border-accent-strong bg-accent-soft text-accent-strong dark:text-accent" : "border-line-strong text-ink-muted hover:bg-control",
+                )}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        {f.period === "custom" && (
+          <>
+            <TextField label="From" type="date" value={f.from} onChange={(e) => e.target.value && setF({ from: e.target.value })} className="w-40" />
+            <TextField label="To" type="date" value={f.to} onChange={(e) => e.target.value && setF({ to: e.target.value })} className="w-40" />
+          </>
+        )}
+        <SearchSelectField label="Customer" value={f.customerId} options={[{ value: "", label: "All customers" }, ...options(lookups?.customers)]} onChange={(e) => setF({ customerId: e.target.value })} className="w-52" />
+        <SearchSelectField label="Employee" value={f.ownerId} options={[{ value: "", label: "Everyone" }, ...options(lookups?.users)]} onChange={(e) => setF({ ownerId: e.target.value })} className="w-48" />
+        <div className="flex gap-2 sm:ml-auto">
+          {filtered && <Button onClick={() => setF({ period: "year", customerId: "", ownerId: "" })}>Clear filters</Button>}
+          <Button onClick={state.reload} disabled={state.loading} aria-label="Refresh" title="Refresh" className="w-9 px-0 max-sm:w-10">
+            <RefreshCw aria-hidden="true" className={cn(state.loading && "animate-spin")} />
+          </Button>
+        </div>
       </div>
-      <Loaded state={state}>
+      <Loaded state={{ ...state, data }}>
         {(d) => (
-          <div className="flex flex-col gap-6">
-            <Group title="Inquiries (RFQ) in period" href="/gifts/inquiries" className="lg:grid-cols-5">
-              <Stat label="Total received" value={d.pipeline.received} />
-              <Stat label="Pending" value={d.pipeline.pending} hint="Not quoted yet" tone={d.pipeline.pending > 0 ? "warn" : undefined} />
-              <Stat label="Quotation submitted" value={d.pipeline.submitted} hint="Waiting for the customer" />
-              <Stat label="Won" value={d.pipeline.won} tone={d.pipeline.won > 0 ? "good" : undefined} />
-              <Stat label="Lost" value={d.pipeline.lost} tone={d.pipeline.lost > 0 ? "bad" : undefined} />
-            </Group>
+          <div aria-busy={state.loading} className={cn("flex flex-col gap-6 transition-opacity", !state.data && "opacity-60")}>
+            <Attention d={d} />
 
-            <Panel title="By employee" flush>
+            <Group title="Customer inquiries in this period" href="/gifts/inquiries" className="lg:grid-cols-5">
+              <Stat label="Received" value={d.pipeline.received} {...opens("received", d.pipeline.received)} />
+              <Stat label="Not quoted yet" value={d.pipeline.pending} tone={d.pipeline.pending > 0 ? "warn" : undefined} {...opens("pending", d.pipeline.pending)} />
+              <Stat label="Quoted" value={d.pipeline.submitted} hint="Waiting for the customer" {...opens("quoted", d.pipeline.submitted)} />
+              <Stat label="Won" value={d.pipeline.won} tone={d.pipeline.won > 0 ? "good" : undefined} {...opens("won", d.pipeline.won)} />
+              <Stat label="Lost" value={d.pipeline.lost} tone={d.pipeline.lost > 0 ? "bad" : undefined} {...opens("lost", d.pipeline.lost)} />
+            </Group>
+            {f.show !== "open" && <TileRecords f={f} of="inquiries" onClose={close} />}
+
+            <Panel title="Inquiries by employee" flush>
               <LineTable head={["Employee", "Received", "Pending", "Submitted", "Won", "Lost", "Win rate"]}>
                 {d.pipeline.byEmployee.length === 0 ? (
                   <tr>
@@ -103,7 +242,7 @@ function GiftsDashboard() {
                 ) : (
                   d.pipeline.byEmployee.map((e) => (
                     <tr key={e.id}>
-                      <Td>{e.name}</Td>
+                      <Td>{e.id ? <FilterName name={e.name} on={f.ownerId === e.id} onClick={() => setF({ ownerId: f.ownerId === e.id ? "" : e.id })} /> : e.name}</Td>
                       <Td num>{e.received}</Td>
                       <Td num>{e.pending}</Td>
                       <Td num>{e.submitted}</Td>
@@ -116,48 +255,41 @@ function GiftsDashboard() {
               </LineTable>
             </Panel>
 
-            {can("gifts:view") && (
-              <Group title="Due in the next 7 days" href="/gifts/reminders">
-                <DueStat label="Due for delivery" value={d.reminders.deliveries} />
-                <DueStat label="Bills to submit" value={d.reminders.bills} />
-                <DueStat label="Customer payments due" value={d.reminders.payments} />
-                <DueStat label="Follow-ups" value={d.reminders.followUps} />
-              </Group>
-            )}
-
-            <Group title="Sales pipeline" href="/gifts/quotations">
-              <Stat label="Open inquiries" value={d.pipeline.openInquiries} hint="Pending or quoted, any date" />
-              <Stat label="Open quotations" value={money(d.pipeline.openQuotationValue)} hint={`${d.pipeline.openQuotations} quotations · ${d.pipeline.pendingApproval} awaiting approval`} tone={d.pipeline.pendingApproval > 0 ? "warn" : undefined} />
-              <Stat label="Win rate" value={d.pipeline.conversionRate === null ? "—" : `${d.pipeline.conversionRate}%`} hint="Won ÷ (won + lost), inquiries in period" />
-              <Stat label="Needs attention" value={d.pipeline.followUpsDue + d.pipeline.quotesOverdue} tone={d.pipeline.followUpsDue + d.pipeline.quotesOverdue > 0 ? "bad" : "good"} hint={`${d.pipeline.followUpsDue} follow-ups due · ${d.pipeline.quotesOverdue} quotes overdue`} />
+            <Group title="Sales now" href="/gifts/quotations" className="lg:grid-cols-3">
+              <Stat label="Open inquiries" value={d.pipeline.openInquiries} hint="Not quoted yet or quoted, any date" {...opens("open", d.pipeline.openInquiries)} />
+              <Stat href="/gifts/quotations" label="Open quotations" value={money(d.pipeline.openQuotationValue)} hint={`${d.pipeline.openQuotations} quotations · ${d.pipeline.pendingApproval} awaiting approval`} tone={d.pipeline.pendingApproval > 0 ? "warn" : undefined} />
+              <Stat label="Win rate" value={d.pipeline.conversionRate === null ? "—" : `${d.pipeline.conversionRate}%`} hint="Won out of all decided inquiries in this period" />
             </Group>
+            {f.show === "open" && <TileRecords f={f} of="inquiries" onClose={close} />}
 
-            <Group title="Order fulfilment" href="/gifts/orders">
-              <Stat label="Confirmed" value={d.fulfilment.confirmed} hint={`${d.fulfilment.inProcurement} in procurement`} />
-              <Stat label="Partially delivered" value={d.fulfilment.partiallyDelivered} hint={`${d.fulfilment.deliveredNotClosed} delivered, not closed`} />
-              <Stat label="Late deliveries" value={d.fulfilment.lateDeliveries} tone={d.fulfilment.lateDeliveries > 0 ? "bad" : "good"} hint="Past delivery date, not fully delivered" />
-              <Stat label="Purchase orders" value={d.fulfilment.overduePurchaseOrders} tone={d.fulfilment.overduePurchaseOrders > 0 ? "warn" : undefined} hint={`overdue from suppliers · ${d.fulfilment.pendingApprovalPos} awaiting approval`} />
+            <Group title="Orders now" href="/gifts/orders" className="lg:grid-cols-5">
+              <Stat label="Confirmed" value={d.fulfilment.confirmed} {...opens("confirmed", d.fulfilment.confirmed)} />
+              <Stat label="Being purchased" value={d.fulfilment.inProcurement} {...opens("purchasing", d.fulfilment.inProcurement)} />
+              <Stat label="Partly delivered" value={d.fulfilment.partiallyDelivered} {...opens("partly", d.fulfilment.partiallyDelivered)} />
+              <Stat label="Delivered, not closed" value={d.fulfilment.deliveredNotClosed} {...opens("delivered", d.fulfilment.deliveredNotClosed)} />
+              <Stat label="Late deliveries" value={d.fulfilment.lateDeliveries} tone={d.fulfilment.lateDeliveries > 0 ? "bad" : "good"} hint="Past the delivery date" {...opens("late", d.fulfilment.lateDeliveries)} />
             </Group>
+            <TileRecords f={f} of="orders" onClose={close} />
 
             {d.profitability && (
               <>
-                <Group title="Profitability (orders in period)" href="/gifts/reports/profitability">
+                <Group title="Profit on orders in this period" href="/gifts/reports/profitability">
                   <Stat label="Order value" value={money(d.profitability.orderValue)} hint={`${d.profitability.orders} orders`} />
-                  <Stat label="Estimated gross profit" value={money(d.profitability.estProfit)} />
-                  <Stat label="Actual gross profit" value={money(d.profitability.grossProfit)} tone={d.profitability.grossProfit < 0 ? "bad" : "good"} hint={`On revenue ${money(d.profitability.revenue)}`} />
-                  <Stat label="Contribution" value={money(d.profitability.contribution)} hint={`Variance ${money(d.profitability.variance)}`} />
+                  <Stat label="Expected profit" value={money(d.profitability.estProfit)} hint="As quoted, before other costs" />
+                  <Stat label="Profit so far" value={money(d.profitability.grossProfit)} tone={d.profitability.grossProfit < 0 ? "bad" : "good"} hint={`On ${money(d.profitability.revenue)} billed`} />
+                  <Stat label="After samples and other costs" value={money(d.profitability.contribution)} hint={`${money(d.profitability.variance)} against the estimate`} />
                 </Group>
                 <div className="grid gap-4 lg:grid-cols-2">
-                  <Panel title="Top customers by gross profit" flush>
-                    <LineTable head={["Customer", "Orders", "Revenue", "Est. GP", "Actual GP"]}>
+                  <Panel title="Most profitable customers" flush>
+                    <LineTable head={["Customer", "Orders", "Revenue", "Expected profit", "Profit so far"]}>
                       {d.profitability.byCustomer.length === 0 ? (
                         <tr>
                           <Td colSpan={5} className="text-ink-faint">No orders in this period.</Td>
                         </tr>
                       ) : (
                         d.profitability.byCustomer.map((c) => (
-                          <tr key={c.name}>
-                            <Td>{c.name}</Td>
+                          <tr key={c.id}>
+                            <Td><FilterName name={c.name} on={f.customerId === c.id} onClick={() => setF({ customerId: f.customerId === c.id ? "" : c.id })} /></Td>
                             <Td num>{c.orders}</Td>
                             <Td num>{money(c.revenue)}</Td>
                             <Td num>{money(c.estProfit)}</Td>
@@ -167,36 +299,25 @@ function GiftsDashboard() {
                       )}
                     </LineTable>
                   </Panel>
-                  <Panel title="Last 6 months (from the ledger)" flush>
-                    <LineTable head={["Month", "Revenue", "Gross profit", "Margin"]}>
-                      {d.profitability.trend.map((t) => (
-                        <tr key={t.month}>
-                          <Td>{month(t.month)}</Td>
-                          <Td num>{money(t.revenue)}</Td>
-                          <Td num className={t.grossProfit < 0 ? "text-danger" : ""}>{money(t.grossProfit)}</Td>
-                          <Td num>{t.revenue ? pct((t.grossProfit / t.revenue) * 100) : "—"}</Td>
-                        </tr>
-                      ))}
-                    </LineTable>
-                  </Panel>
+                  <TrendChart months={d.profitability.trend} selected={wholeMonth} onPick={pickMonth} />
                 </div>
               </>
             )}
 
             {d.finance && (
               <>
-                <Group title="Finance" href="/finance/reports/receivables">
+                <Group title="Money now" href="/finance/reports/receivables">
                   <Stat label="Cash and bank" value={money(d.finance.cash + d.finance.bank)} hint={`Cash ${money(d.finance.cash)} · bank ${money(d.finance.bank)}`} />
-                  <Stat label="Receivables" value={money(d.finance.receivables)} tone={d.finance.overdueReceivables > 0 ? "warn" : undefined} hint={`${money(d.finance.overdueReceivables)} overdue`} />
+                  <Stat href="/finance/reports/receivables" label="Customers owe us" value={money(d.finance.receivables)} tone={d.finance.overdueReceivables > 0 ? "warn" : undefined} hint={`${money(d.finance.overdueReceivables)} overdue`} />
                   <Stat label="Customer advances" value={money(d.finance.customerAdvances)} hint="Received, not yet applied" />
-                  <Stat label="Payables" value={money(d.finance.payables)} hint={`${money(d.finance.overduePayables)} over 30 days`} />
+                  <Stat href="/finance/reports/payables" label="We owe suppliers" value={money(d.finance.payables)} hint={`${money(d.finance.overduePayables)} over 30 days`} />
                 </Group>
                 {d.finance.topDebtors.length > 0 && (
-                  <Panel title="Largest receivables" flush>
+                  <Panel title="Customers who owe the most" flush>
                     <LineTable head={["Customer", "Outstanding", "Overdue"]}>
                       {d.finance.topDebtors.map((t) => (
-                        <tr key={t.name}>
-                          <Td>{t.name}</Td>
+                        <tr key={t.id}>
+                          <Td>{can("masters:view") ? <Link href={`/masters/customers/${t.id}`} className="rounded-sm text-accent-strong hover:underline focus-visible:outline-2 dark:text-accent">{t.name}</Link> : t.name}</Td>
                           <Td num>{money(t.total)}</Td>
                           <Td num className={t.overdue > 0 ? "font-semibold text-danger" : "text-ink-faint"}>{money(t.overdue)}</Td>
                         </tr>
@@ -207,7 +328,7 @@ function GiftsDashboard() {
               </>
             )}
 
-            <Group title="Inventory" href="/inventory/stock">
+            <Group title="Stock now" href="/inventory/stock">
               {d.inventory.stockValue !== null && <Stat label="Stock value" value={money(d.inventory.stockValue)} />}
               <Stat label="Units on hand" value={qty(d.inventory.unitsOnHand)} />
               <Stat label="Reserved for orders" value={qty(d.inventory.unitsReserved)} />

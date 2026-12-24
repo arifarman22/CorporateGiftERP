@@ -1,13 +1,14 @@
 "use client";
 
-import { Plus } from "lucide-react";
+import { ArrowRight, ChevronDown, Plus } from "lucide-react";
 import Link from "next/link";
-import type { ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { PageContainer, PageHead } from "@/components/layout/page";
 import { buttonClasses } from "@/components/ui/button";
 import { DataTable, type Column } from "@/components/ui/data-table";
+import { RequiredMark } from "@/components/ui/form-field";
 import { Indicator, type IndicatorColor } from "@/components/ui/indicator";
-import { EmptyState, ErrorState, LoadingState } from "@/components/ui/section";
+import { Card, EmptyState, ErrorState, LoadingState } from "@/components/ui/section";
 import { useToast } from "@/components/ui/toast";
 import { usePending } from "@/hooks/use-pending";
 import { useResource } from "@/hooks/use-resource";
@@ -164,6 +165,8 @@ export function ListPage<T extends { id: string }>({
   rowFilter?: (row: T) => boolean;
 }) {
   const state = useApi<T[]>(endpoint);
+  // Rows exist, but the chosen view hides them all.
+  const filtered = !!rowFilter && !!state.data?.length;
   return (
     <PageContainer>
       <PageHead title={title} subtitle={subtitle} actions={typeof actions === "function" ? actions(state.reload) : actions} />
@@ -171,16 +174,22 @@ export function ListPage<T extends { id: string }>({
         {(rows) => (
           <div className="flex flex-col gap-3">
             {above?.(rows)}
-            <DataTable
+            <Card className="overflow-hidden">
+              <DataTable
               rows={rowFilter ? rows.filter(rowFilter) : rows}
               columns={columns}
               getRowId={(r) => r.id}
               rowHref={rowHref}
               getRowLabel={rowLabel}
               footer={footer}
-              search={{ placeholder: "Search…", match: (r, q) => searchText(r).toLowerCase().includes(q.toLowerCase()) }}
-              emptyState={<EmptyState title={empty ?? `No ${title.toLowerCase()} yet`} />}
-            />
+              search={{ placeholder: `Search ${title.toLowerCase()}…`, match: (r, q) => searchText(r).toLowerCase().includes(q.toLowerCase()) }}
+              emptyState={
+                  <EmptyState title={filtered ? "Nothing in this view" : (empty ?? `No ${title.toLowerCase()} yet`)} subtitle={filtered || typeof subtitle !== "string" ? undefined : subtitle}>
+                    {!filtered && typeof actions !== "function" && actions}
+                  </EmptyState>
+                }
+              />
+            </Card>
           </div>
         )}
       </Loaded>
@@ -202,14 +211,33 @@ export function Facts({ items, className }: { items: [string, ReactNode][]; clas
   );
 }
 
-/** KPI tile. */
-export function Stat({ label, value, hint, tone }: { label: string; value: ReactNode; hint?: ReactNode; tone?: "good" | "bad" | "warn" }) {
-  return (
-    <div className="flex flex-col gap-1 rounded border border-line bg-surface p-3.5 shadow-xs">
-      <span className="text-xs font-medium text-ink-muted">{label}</span>
+/** KPI tile; with `href` the whole tile opens the page behind the number, with `onClick` it is a switch (`active` = on). */
+export function Stat({ label, value, hint, tone, href, onClick, active }: { label: string; value: ReactNode; hint?: ReactNode; tone?: "good" | "bad" | "warn"; href?: string; onClick?: () => void; active?: boolean }) {
+  const box = "flex flex-col gap-1 rounded border border-line bg-surface p-3.5 shadow-xs";
+  const body = (
+    <>
+      <span className="flex items-center justify-between gap-2 text-[13px] font-medium text-ink-muted">
+        {label}
+        {href && <ArrowRight aria-hidden="true" className="size-4 shrink-0 text-ink-faint transition-colors group-hover:text-accent-strong" />}
+        {onClick && <ChevronDown aria-hidden="true" className={cn("size-4 shrink-0 text-ink-faint transition-transform group-hover:text-accent-strong", active && "rotate-180")} />}
+      </span>
       <span className={cn("text-xl font-semibold tracking-tight text-ink tabular-nums", tone === "good" && "text-success", tone === "bad" && "text-danger", tone === "warn" && "text-warning")}>{value}</span>
       {hint && <span className="text-xs text-ink-faint">{hint}</span>}
-    </div>
+    </>
+  );
+  if (onClick) {
+    return (
+      <button type="button" aria-expanded={!!active} onClick={onClick} className={cn(box, "group cursor-pointer text-left transition-colors hover:border-accent-strong focus-visible:outline-2", active && "border-accent-strong bg-accent-soft")}>
+        {body}
+      </button>
+    );
+  }
+  return href ? (
+    <Link href={href} className={cn(box, "group transition-colors hover:border-accent-strong focus-visible:outline-2")}>
+      {body}
+    </Link>
+  ) : (
+    <div className={box}>{body}</div>
   );
 }
 
@@ -228,16 +256,25 @@ export function Panel({ title, actions, children, className, flush }: { title?: 
   );
 }
 
-/** Plain table for line items inside panels (no search/sort). */
+/** Plain table for line items inside panels (no search/sort). A heading ending in " *" is a mandatory column. */
 export function LineTable({ head, children, foot }: { head: ReactNode[]; children: ReactNode; foot?: ReactNode }) {
+  const table = useRef<HTMLTableElement>(null);
+  // Headings of number columns sit right, above their figures; the rows decide which columns those are.
+  useLayoutEffect(() => {
+    const cells = [...(table.current?.tBodies[0]?.rows ?? [])].find((row) => row.cells.length === head.length)?.cells;
+    [...(table.current?.tHead?.rows[0]?.cells ?? [])].forEach((th, i) => {
+      const cell = cells?.[i];
+      th.style.textAlign = cell && (cell.matches(".text-right") || cell.firstElementChild?.matches(".text-right")) ? "right" : "";
+    });
+  });
   return (
     <div className="overflow-x-auto">
-      <table className="w-full text-[13px]">
+      <table ref={table} className="w-full text-[13px]">
         <thead className="bg-grid-head text-left text-grid-head-ink">
           <tr>
             {head.map((h, i) => (
               <th key={i} className="px-3 py-2 font-semibold whitespace-nowrap">
-                {h}
+                {typeof h === "string" && h.endsWith(" *") ? <>{h.slice(0, -2)}<RequiredMark /></> : h}
               </th>
             ))}
           </tr>

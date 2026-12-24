@@ -91,7 +91,7 @@ function UserDialog({ user, self, onClose }: { user: User | null; self: boolean;
         <TextField label="Name" required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
         <TextField label="Mobile number" required type="tel" autoComplete="off" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} hint="Used to sign in" />
         <TextField label="Email" type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} />
-        <SelectField label="Role" disabled={self} value={f.role} options={ROLES.filter((r) => r !== "OWNER" || me?.role === "OWNER").map((r) => ({ value: r, label: ROLE_LABELS[r] }))} onChange={(e) => setF({ ...f, role: e.target.value as RoleName })} />
+        <SelectField label="Role" required disabled={self} value={f.role} options={ROLES.filter((r) => r !== "OWNER" || me?.role === "OWNER").map((r) => ({ value: r, label: ROLE_LABELS[r] }))} onChange={(e) => setF({ ...f, role: e.target.value as RoleName })} />
         <TextField label={user ? "New password" : "Password"} required={!user} type="password" autoComplete="new-password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} hint={user ? "Leave empty to keep the current password" : "At least 8 characters"} />
         {user?.totpEnabledAt && !self && (
           <div className="flex items-center justify-between gap-3 text-[13px] text-ink-muted">

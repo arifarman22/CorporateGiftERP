@@ -218,7 +218,7 @@ function CreditNoteDialog({ inv, onClose }: { inv: Invoice; onClose: (saved: boo
   const net = inv.items.reduce((t, i) => t + (Number(row(i.orderItemId).qty) || 0) * i.unitPrice, 0);
   const total = net * (1 + inv.vatPct / 100);
   const returns = inv.items.some((i) => Number(row(i.orderItemId).returnQty) > 0);
-  const cell = "h-8 w-20 rounded border border-line-strong bg-surface px-2 text-right text-[13px] tabular-nums";
+  const cell = "h-9 w-20 rounded border border-line-strong bg-surface px-2 text-right text-[13px] tabular-nums";
 
   return (
     <Dialog
@@ -235,7 +235,7 @@ function CreditNoteDialog({ inv, onClose }: { inv: Invoice; onClose: (saved: boo
       footer={
         <>
           <Button onClick={() => onClose(false)}>Cancel</Button>
-          <Button type="submit" variant="primary" loading={pending === "save"} disabled={net <= 0 || !f.reason.trim() || (returns && !f.warehouseId) || total > inv.outstanding + 0.009}>
+          <Button type="submit" variant="primary" loading={pending === "save"} disabled={net <= 0 || total > inv.outstanding + 0.009}>
             Post credit · {money(total)}
           </Button>
         </>
@@ -243,11 +243,11 @@ function CreditNoteDialog({ inv, onClose }: { inv: Invoice; onClose: (saved: boo
     >
       <div className="flex flex-col gap-4">
         <FieldGrid>
-          <TextField label="Date" type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
-          <SelectField label="Return goods to" value={f.warehouseId} options={[{ value: "", label: returns ? "Choose a warehouse" : "No goods returned" }, ...options(lookups?.warehouses)]} onChange={(e) => setF({ ...f, warehouseId: e.target.value })} />
+          <TextField label="Date" type="date" required value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
+          <SelectField label="Return goods to" required={returns} value={f.warehouseId} options={[{ value: "", label: returns ? "Choose a warehouse" : "No goods returned" }, ...options(lookups?.warehouses)]} onChange={(e) => setF({ ...f, warehouseId: e.target.value })} />
           <TextAreaField label="Reason" required value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} rows={2} className="md:col-span-2" />
         </FieldGrid>
-        <LineTable head={["Item", "Invoiced", "Price", "Credit qty", "Goods returned"]}>
+        <LineTable head={["Item", "Invoiced", "Price", "Credit qty *", "Goods returned"]}>
           {inv.items.map((i) => (
             <tr key={i.id}>
               <Td>{i.description}</Td>

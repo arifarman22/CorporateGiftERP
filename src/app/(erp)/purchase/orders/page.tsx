@@ -11,6 +11,7 @@ import { SearchSelectField, TextAreaField, TextField } from "@/components/ui/for
 import { FieldGrid } from "@/components/ui/section";
 import { useSession } from "@/lib/auth/session";
 import { todayIso } from "@/lib/validation";
+import { POSITIVE } from "@/lib/form-check";
 
 interface Row {
   id: string;
@@ -73,7 +74,7 @@ function StockPoDialog({ onClose }: { onClose: () => void }) {
   const [items, setItems] = useState([{ productId: "", description: "", qty: "1", unitCost: "0" }]);
   const setItem = (i: number, p: Partial<(typeof items)[number]>) => setItems((rows) => rows.map((r, j) => (j === i ? { ...r, ...p } : r)));
   const total = items.reduce((t, i) => t + (Number(i.qty) || 0) * (Number(i.unitCost) || 0), 0);
-  const cell = "h-8 w-full rounded border border-line-strong bg-surface px-2 text-[13px]";
+  const cell = "h-9 w-full rounded border border-line-strong bg-surface px-2 text-[13px]";
   return (
     <Dialog
       open
@@ -88,7 +89,7 @@ function StockPoDialog({ onClose }: { onClose: () => void }) {
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button type="submit" variant="primary" loading={pending === "save"} disabled={!f.supplierId || total <= 0}>
+          <Button type="submit" variant="primary" loading={pending === "save"}>
             Create PO · {money(total)}
           </Button>
         </>
@@ -97,24 +98,24 @@ function StockPoDialog({ onClose }: { onClose: () => void }) {
       <div className="flex flex-col gap-4">
         <FieldGrid className="lg:grid-cols-3">
           <SearchSelectField label="Supplier" required value={f.supplierId} options={[{ value: "", label: "Choose a supplier" }, ...options(lookups?.suppliers)]} onChange={(e) => setF({ ...f, supplierId: e.target.value })} />
-          <TextField label="PO date" type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
+          <TextField label="PO date" type="date" required value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
           <TextField label="Expected" type="date" value={f.expectedDate} onChange={(e) => setF({ ...f, expectedDate: e.target.value })} />
           <TextAreaField label="Notes" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} rows={1} className="lg:col-span-3" />
         </FieldGrid>
-        <LineTable head={["Product", "Description", "Qty", "Unit cost", ""]}>
+        <LineTable head={["Product *", "Description *", "Qty *", "Unit cost *", ""]}>
           {items.map((it, i) => (
             <tr key={i}>
               <Td className="min-w-56">
-                <select aria-label={`Product of line ${i + 1}`} className={cell} value={it.productId} onChange={(e) => { const p = lookups?.products.find((x) => x.id === e.target.value); setItem(i, { productId: e.target.value, description: it.description || p?.name || "", unitCost: it.unitCost !== "0" ? it.unitCost : String(p?.standardCost ?? 0) }); }}>
+                <select aria-label={`Product of line ${i + 1}`} required className={cell} value={it.productId} onChange={(e) => { const p = lookups?.products.find((x) => x.id === e.target.value); setItem(i, { productId: e.target.value, description: it.description || p?.name || "", unitCost: it.unitCost !== "0" ? it.unitCost : String(p?.standardCost ?? 0) }); }}>
                   <option value="">Choose a product</option>
                   {options(lookups?.products).map((o) => (
                     <option key={o.value} value={o.value}>{o.label}</option>
                   ))}
                 </select>
               </Td>
-              <Td className="min-w-48"><input aria-label={`Description of line ${i + 1}`} className={cell} value={it.description} onChange={(e) => setItem(i, { description: e.target.value })} /></Td>
-              <Td className="w-24"><input aria-label={`Quantity of line ${i + 1}`} inputMode="decimal" className={`${cell} text-right`} value={it.qty} onChange={(e) => setItem(i, { qty: e.target.value })} /></Td>
-              <Td className="w-28"><input aria-label={`Unit cost of line ${i + 1}`} inputMode="decimal" className={`${cell} text-right`} value={it.unitCost} onChange={(e) => setItem(i, { unitCost: e.target.value })} /></Td>
+              <Td className="min-w-48"><input aria-label={`Description of line ${i + 1}`} required className={cell} value={it.description} onChange={(e) => setItem(i, { description: e.target.value })} /></Td>
+              <Td className="w-24"><input aria-label={`Quantity of line ${i + 1}`} required {...POSITIVE} inputMode="decimal" className={`${cell} text-right`} value={it.qty} onChange={(e) => setItem(i, { qty: e.target.value })} /></Td>
+              <Td className="w-28"><input aria-label={`Unit cost of line ${i + 1}`} required {...POSITIVE} inputMode="decimal" className={`${cell} text-right`} value={it.unitCost} onChange={(e) => setItem(i, { unitCost: e.target.value })} /></Td>
               <Td>
                 {items.length > 1 && (
                   <Button variant="ghost" size="icon" aria-label={`Remove line ${i + 1}`} onClick={() => setItems(items.filter((_, j) => j !== i))}>

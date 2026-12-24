@@ -35,7 +35,7 @@ export type SearchSelectProps = Omit<SelectHTMLAttributes<HTMLSelectElement>, "v
 };
 
 const BASE_INPUT =
-  "h-8 w-full rounded border border-line-strong bg-surface pr-7 pl-2.5 text-[13px] text-ink " +
+  "h-9 w-full rounded border border-line-strong bg-surface pr-7 pl-2.5 text-[13px] text-ink " +
   "placeholder:text-ink-faint transition-colors " +
   "focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent " +
   "disabled:cursor-not-allowed disabled:bg-control disabled:text-ink-faint " +
@@ -83,7 +83,8 @@ export function SearchSelect({
     return placeholder === false ? normal : [{ value: "", label: placeholder }, ...normal];
   }, [options, placeholder]);
   const selectedLabel = current ? (all.find((o) => o.value === current)?.label ?? "") : "";
-  const emptyLabel = placeholder === false ? "" : placeholder;
+  // A closed, empty box says what empty means ("All customers"), also when that choice comes with the options.
+  const emptyLabel = all.find((o) => o.value === "")?.label ?? "";
 
   const matches = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -138,6 +139,11 @@ export function SearchSelect({
   useEffect(() => {
     if (open) list.current?.querySelector<HTMLElement>(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" });
   }, [active, open]);
+
+  // The text box is not the value, so `required` is checked against the choice.
+  useEffect(() => {
+    input.current?.setCustomValidity(required && !current ? "Choose a value" : "");
+  }, [required, current]);
 
   function openList() {
     if (disabled || open) return;

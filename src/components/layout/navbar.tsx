@@ -11,22 +11,31 @@ import { NotificationBell } from "./notification-bell";
 import { UserMenu } from "./user-menu";
 
 interface NavbarProps {
-  sidebarHidden: boolean;
+  /** The sidebar shows icons only (wide screens). */
+  collapsed: boolean;
   drawerOpen: boolean;
   onToggleSidebar: () => void;
+  onToggleDrawer: () => void;
   onOpenSearch: () => void;
 }
 
+const MENU_BUTTON = "size-10 items-center justify-center rounded-md text-ink-muted hover:bg-control hover:text-ink focus-visible:outline-2";
+
 /** Top bar: menu toggle, brand, breadcrumbs, search, the business menu and the user menu. */
-export function Navbar({ sidebarHidden, drawerOpen, onToggleSidebar, onOpenSearch }: NavbarProps) {
+export function Navbar({ collapsed, drawerOpen, onToggleSidebar, onToggleDrawer, onOpenSearch }: NavbarProps) {
   return (
     <header className="flex h-14 items-center gap-2 border-b border-line bg-surface px-2 sm:px-4">
+      {/* Phones open the menu over the page; wide screens shrink it to icons. */}
+      <button type="button" onClick={onToggleDrawer} aria-label="Open menu" aria-expanded={drawerOpen} className={cn(MENU_BUTTON, "flex lg:hidden")}>
+        <Menu className="size-5" />
+      </button>
       <button
         type="button"
         onClick={onToggleSidebar}
-        aria-label={drawerOpen || !sidebarHidden ? "Hide menu" : "Show menu"}
-        aria-expanded={drawerOpen}
-        className="flex size-10 items-center justify-center rounded-md text-ink-muted hover:bg-control hover:text-ink focus-visible:outline-2"
+        aria-label={collapsed ? "Expand menu" : "Shrink menu to icons"}
+        title={`${collapsed ? "Expand menu" : "Shrink menu to icons"} (Ctrl B)`}
+        aria-expanded={!collapsed}
+        className={cn(MENU_BUTTON, "hidden lg:flex")}
       >
         <Menu className="size-5" />
       </button>

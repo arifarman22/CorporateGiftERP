@@ -12,6 +12,7 @@ import { FieldGrid } from "@/components/ui/section";
 import { apiRequest } from "@/lib/api/client";
 import { useSession } from "@/lib/auth/session";
 import { todayIso } from "@/lib/validation";
+import { POSITIVE } from "@/lib/form-check";
 
 interface Row {
   id: string;
@@ -122,7 +123,7 @@ function ReceiptDialog({ customerId: initialCustomer, invoiceId, onClose }: { cu
       footer={
         <>
           <Button onClick={() => onClose(false)}>Cancel</Button>
-          <Button type="submit" variant="primary" loading={pending === "save"} disabled={!f.customerId || amount <= 0 || applied > amount + 0.009}>
+          <Button type="submit" variant="primary" loading={pending === "save"} disabled={amount > 0 && applied > amount + 0.009}>
             Save receipt
           </Button>
         </>
@@ -131,9 +132,9 @@ function ReceiptDialog({ customerId: initialCustomer, invoiceId, onClose }: { cu
       <div className="flex flex-col gap-4">
         <FieldGrid className="lg:grid-cols-3">
           <SearchSelectField label="Customer" required value={f.customerId} options={[{ value: "", label: "Choose a customer" }, ...options(lookups?.customers)]} onChange={(e) => { setF({ ...f, customerId: e.target.value }); setAlloc({}); }} />
-          <TextField label="Date" type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
-          <TextField label="Amount received (BDT)" required inputMode="decimal" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} onBlur={() => Object.keys(alloc).length === 0 && autoAllocate(amount)} />
-          <SelectField label="Received by" value={f.method} options={PAYMENT_METHODS} onChange={(e) => setF({ ...f, method: e.target.value })} />
+          <TextField label="Date" type="date" required value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
+          <TextField label="Amount received (BDT)" required {...POSITIVE} inputMode="decimal" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} onBlur={() => Object.keys(alloc).length === 0 && autoAllocate(amount)} />
+          <SelectField label="Received by" required value={f.method} options={PAYMENT_METHODS} onChange={(e) => setF({ ...f, method: e.target.value })} />
           <TextField label="Reference" value={f.reference} onChange={(e) => setF({ ...f, reference: e.target.value })} hint="Cheque, transfer or transaction no." />
           <TextAreaField label="Notes" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} rows={1} />
         </FieldGrid>
@@ -158,7 +159,7 @@ function ReceiptDialog({ customerId: initialCustomer, invoiceId, onClose }: { cu
                     <Td>{inv.dueDate ? date(inv.dueDate) : "—"}</Td>
                     <Td num>{money(inv.outstanding)}</Td>
                     <Td>
-                      <input aria-label={`Apply to ${inv.no}`} inputMode="decimal" className="h-8 w-28 rounded border border-line-strong bg-surface px-2 text-right text-[13px] tabular-nums" value={alloc[inv.id] ?? ""} onChange={(e) => setAlloc((a) => ({ ...a, [inv.id]: e.target.value }))} />
+                      <input aria-label={`Apply to ${inv.no}`} inputMode="decimal" className="h-9 w-28 rounded border border-line-strong bg-surface px-2 text-right text-[13px] tabular-nums" value={alloc[inv.id] ?? ""} onChange={(e) => setAlloc((a) => ({ ...a, [inv.id]: e.target.value }))} />
                     </Td>
                   </tr>
                 ))}
@@ -194,7 +195,7 @@ function ApplyDialog({ onClose }: { onClose: (saved: boolean) => void }) {
       footer={
         <>
           <Button onClick={() => onClose(false)}>Cancel</Button>
-          <Button type="submit" variant="primary" loading={pending === "save"} disabled={!f.receiptId || !f.invoiceId || !(Number(f.amount) > 0)}>
+          <Button type="submit" variant="primary" loading={pending === "save"}>
             Apply
           </Button>
         </>
@@ -202,10 +203,10 @@ function ApplyDialog({ onClose }: { onClose: (saved: boolean) => void }) {
     >
       <FieldGrid>
         <SearchSelectField label="Customer" required value={customerId} options={[{ value: "", label: "Choose a customer" }, ...options(lookups?.customers)]} onChange={(e) => { setCustomerId(e.target.value); setF({ ...f, receiptId: "", invoiceId: "" }); }} className="md:col-span-2" />
-        <SelectField label="Advance" value={f.receiptId} options={[{ value: "", label: open?.advances.length ? "Choose" : "No advances" }, ...(open?.advances ?? []).map((a) => ({ value: a.id, label: `${a.no} · ${money(a.unapplied)}` }))]} onChange={(e) => setF({ ...f, receiptId: e.target.value })} />
-        <SelectField label="Invoice" value={f.invoiceId} options={[{ value: "", label: open?.invoices.length ? "Choose" : "No open invoices" }, ...(open?.invoices ?? []).map((i) => ({ value: i.id, label: `${i.no} · open ${money(i.outstanding)}` }))]} onChange={(e) => setF({ ...f, invoiceId: e.target.value })} />
-        <TextField label="Amount" required inputMode="decimal" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} />
-        <TextField label="Date" type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
+        <SelectField label="Advance" required value={f.receiptId} options={[{ value: "", label: open?.advances.length ? "Choose" : "No advances" }, ...(open?.advances ?? []).map((a) => ({ value: a.id, label: `${a.no} · ${money(a.unapplied)}` }))]} onChange={(e) => setF({ ...f, receiptId: e.target.value })} />
+        <SelectField label="Invoice" required value={f.invoiceId} options={[{ value: "", label: open?.invoices.length ? "Choose" : "No open invoices" }, ...(open?.invoices ?? []).map((i) => ({ value: i.id, label: `${i.no} · open ${money(i.outstanding)}` }))]} onChange={(e) => setF({ ...f, invoiceId: e.target.value })} />
+        <TextField label="Amount" required {...POSITIVE} inputMode="decimal" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} />
+        <TextField label="Date" type="date" required value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
       </FieldGrid>
     </Dialog>
   );

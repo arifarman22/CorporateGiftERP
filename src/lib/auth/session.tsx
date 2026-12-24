@@ -28,6 +28,8 @@ interface SessionCtx {
   /** Signs in, or answers the step still needed. */
   login: (phone: string, password: string, code?: string) => Promise<LoginStep | null>;
   logout: () => void;
+  /** Reads the user again after they changed their own details. */
+  refreshUser: () => Promise<void>;
   /** What the signed-in user may do; the server enforces the same rules on every request. */
   can: (permission: Permission) => boolean;
   /** The business picked in the navbar. */
@@ -77,6 +79,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return null;
   }
 
+  async function refreshUser() {
+    const res = await fetch("/api/auth/me", { cache: "no-store", signal: AbortSignal.timeout(AUTH_TIMEOUT_MS) }).catch(() => null);
+    if (res?.ok) setUser((await res.json()) as SessionUser);
+  }
+
   /** Ends the session on the server, then a full reload drops every cached page of the user. */
   async function logout() {
     await fetch("/api/auth/logout", { method: "POST", cache: "no-store" }).catch(() => undefined);
@@ -87,7 +94,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const can = useCallback((permission: Permission) => !!user && roleCan(user.role, permission), [user]);
   const workspaces = useMemo(() => workspacesFor(user?.role, business), [user, business]);
 
-  return <Ctx.Provider value={{ user, loading, login, logout, can, business, workspaces }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ user, loading, login, logout, refreshUser, can, business, workspaces }}>{children}</Ctx.Provider>;
 }
 
 export function useSession() {

@@ -23,13 +23,19 @@ function cookieValue(request: Request, name: string): string | undefined {
   return undefined;
 }
 
+const tokenOf = (request: Request) => request.headers.get("authorization")?.match(/^Bearer (.+)$/i)?.[1] ?? cookieValue(request, COOKIE_NAME);
+
+/** The id of the session making an already authenticated request. */
+export async function sessionJti(request: Request): Promise<string> {
+  return (await verifyToken(tokenOf(request) ?? "")).jti;
+}
+
 /**
  * Resolves the session from the auth cookie (or a Bearer token for API clients).
  * The session must still exist (logout revokes it) and the user must be active.
  */
 export async function resolveActor(request: Request): Promise<Actor | null> {
-  const bearer = request.headers.get("authorization")?.match(/^Bearer (.+)$/i)?.[1];
-  const token = bearer ?? cookieValue(request, COOKIE_NAME);
+  const token = tokenOf(request);
   if (!token) return null;
   try {
     const payload = await verifyToken(token);

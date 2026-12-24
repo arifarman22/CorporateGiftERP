@@ -238,6 +238,7 @@ export function searchEntries(list: readonly Workspace[] = workspaces): SearchEn
   entries.set("/", { label: "Dashboard", href: "/", group: "Workspaces", description: "Management dashboard", keywords: ["home"] });
   entries.set("/approvals", { label: "Approvals", href: "/approvals", group: "Workspaces", description: "Quotations and purchase orders waiting for approval", keywords: ["approve", "pending"] });
   entries.set("/notifications", { label: "Notifications", href: "/notifications", group: "Workspaces", description: "Everything that concerns you", keywords: ["alerts", "bell"] });
+  entries.set("/profile", { label: "My profile", href: "/profile", group: "Workspaces", description: "Your name, contact details and password", keywords: ["account", "password", "phone", "email"] });
   for (const workspace of list) {
     if (workspace.status !== "active") continue;
     entries.set(workspace.href, { label: workspace.label, href: workspace.href, description: workspace.description, group: "Workspaces" });
@@ -275,3 +276,8 @@ export function resolveBreadcrumbs(pathname: string, list: readonly Workspace[] 
   const parent = route.parent ? links.find((item) => item.href === route.parent) : undefined;
   return [...crumbs, ...(parent ? [{ label: parent.label, href: parent.href }] : []), { label: route.label, href: pathname }];
 }
+
+/** Is this the page of the link, or one below it? Module landing pages match only themselves. */
+export const isWithin = (pathname: string | null, href: string) => pathname === href || !!pathname?.startsWith(`${href}/`);
+export const isPageActive = (pathname: string | null, href: string, exact = false) =>
+  exact || workspaces.some((workspace) => workspace.href === href) ? pathname === href : isWithin(pathname, href);

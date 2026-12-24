@@ -11,11 +11,12 @@ import { options, useLookups } from "@/components/erp/lookups";
 import { PageContainer, PageHead } from "@/components/layout/page";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
-import { CheckboxField, SearchSelectField, TextAreaField, TextField } from "@/components/ui/form-field";
+import { CheckboxField, RequiredNote, SearchSelectField, TextAreaField, TextField } from "@/components/ui/form-field";
 import { FieldGrid } from "@/components/ui/section";
 import { useSaveShortcut } from "@/hooks/use-save-shortcut";
 import { apiRequest } from "@/lib/api/client";
 import { useSession } from "@/lib/auth/session";
+import { formComplete, NUMBER, POSITIVE } from "@/lib/form-check";
 
 interface SupplierPrice {
   id: string;
@@ -70,6 +71,7 @@ function ProductForm({ initial, reload }: { initial: Product; reload: () => void
   const editable = can(initial.id ? "masters:edit" : "masters:create");
 
   async function save() {
+    if (!formComplete("product-form")) return;
     const { id: _i, supplierPrices: _s, ...rest } = f;
     const saved = await act("save", () => (initial.id ? put<{ id: string }>(`/api/masters/products/${initial.id}`, rest) : post<{ id: string }>("/api/masters/products", rest)), "Product saved");
     if (saved && !initial.id) router.replace(`/masters/products/${saved.id}`);
@@ -79,6 +81,7 @@ function ProductForm({ initial, reload }: { initial: Product; reload: () => void
   /** The photo is kept as a file of the product; the catalogue shows the one linked here. */
   const photoInput = useRef<HTMLInputElement>(null);
   async function uploadPhoto(file: File) {
+    if (!formComplete("product-form")) return;
     const form = new FormData();
     form.set("file", file);
     const { id: _i, supplierPrices: _s, ...rest } = f;
@@ -109,7 +112,8 @@ function ProductForm({ initial, reload }: { initial: Product; reload: () => void
         }
       />
       <div className="flex flex-col gap-4">
-        <form onSubmit={(e) => { e.preventDefault(); void save(); }}>
+        <form id="product-form" className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+        <RequiredNote />
           <fieldset disabled={!editable}>
             <Panel title="Product">
               <div className="mb-4 flex items-center gap-4">
@@ -130,7 +134,7 @@ function ProductForm({ initial, reload }: { initial: Product; reload: () => void
               <FieldGrid className="lg:grid-cols-3">
                 <TextField label="Name" required value={f.name} onChange={(e) => set({ name: e.target.value })} />
                 <TextField label="SKU" value={f.sku} onChange={(e) => set({ sku: e.target.value })} hint={initial.id ? undefined : "Empty = next GFT number"} />
-                <TextField label="Unit" value={f.unit} onChange={(e) => set({ unit: e.target.value })} />
+                <TextField label="Unit" required value={f.unit} onChange={(e) => set({ unit: e.target.value })} />
                 <TextField label="Category" value={f.category} onChange={(e) => set({ category: e.target.value })} />
                 <TextField label="Brand" value={f.brand} onChange={(e) => set({ brand: e.target.value })} />
                 <TextField label="Image link" value={f.imageUrl} onChange={(e) => set({ imageUrl: e.target.value })} />
@@ -266,10 +270,10 @@ function PriceDialog({ productId, onClose }: { productId: string; onClose: (save
     >
       <FieldGrid>
         <SearchSelectField label="Supplier" required value={f.supplierId} options={[{ value: "", label: "Choose a supplier" }, ...options(lookups?.suppliers)]} onChange={(e) => setF({ ...f, supplierId: e.target.value })} className="md:col-span-2" />
-        <TextField label="Price" required inputMode="decimal" value={f.price} onChange={(e) => setF({ ...f, price: e.target.value })} />
+        <TextField label="Price" required {...NUMBER} inputMode="decimal" value={f.price} onChange={(e) => setF({ ...f, price: e.target.value })} />
         <div className="grid grid-cols-2 gap-3">
-          <TextField label="Currency" maxLength={3} value={f.currency} onChange={(e) => setF({ ...f, currency: e.target.value.toUpperCase() })} />
-          <TextField label="Rate to BDT" inputMode="decimal" value={f.exchangeRate} onChange={(e) => setF({ ...f, exchangeRate: e.target.value })} />
+          <TextField label="Currency" required maxLength={3} value={f.currency} onChange={(e) => setF({ ...f, currency: e.target.value.toUpperCase() })} />
+          <TextField label="Rate to BDT" required {...POSITIVE} inputMode="decimal" value={f.exchangeRate} onChange={(e) => setF({ ...f, exchangeRate: e.target.value })} />
         </div>
         <TextField label="From quantity" inputMode="decimal" value={f.minQty} onChange={(e) => setF({ ...f, minQty: e.target.value })} />
         <TextField label="Lead time (days)" inputMode="numeric" value={f.leadTimeDays} onChange={(e) => setF({ ...f, leadTimeDays: e.target.value })} />

@@ -15,6 +15,8 @@ import { DELETE as deleteFile, GET as getFile } from "@/app/api/common/attachmen
 import { GET as listFiles } from "@/app/api/common/attachments/route";
 import { GET as listNotes } from "@/app/api/common/activities/route";
 import { PUT as putCustomer } from "@/app/api/masters/customers/[id]/route";
+import { PUT as putPassword } from "@/app/api/account/password/route";
+import { PUT as putProfile } from "@/app/api/account/profile/route";
 import { PUT as putUser } from "@/app/api/admin/users/[id]/route";
 import { addAttachment } from "@/features/common/server";
 import * as ord from "@/features/gifts/server/orders";
@@ -107,6 +109,30 @@ async function main() {
   assert.equal((await deleteFile(call(salesToken, `/api/common/attachments/${file.id}`, { method: "DELETE" }), params(file.id))).status, 403);
   await assert.rejects(() => addAttachment("GIFT_INVOICE", invoice.id, new File(["x"], "x.pdf", { type: "application/pdf" }), { id: sales.id, name: "s", role: sales.role }), /permission/);
   ok("notes and files are refused to roles that cannot open the record");
+
+  // ── Own profile
+  const cnf = await make("CNF_COORDINATOR", 5);
+  const [mine, elsewhere] = [await tokenOf(cnf.phone), await tokenOf(cnf.phone)];
+  const send = (handler: typeof putProfile, token: string, data: object) => handler(call(token, handler === putProfile ? "/api/account/profile" : "/api/account/password", { method: "PUT", body: JSON.stringify(data) }), undefined);
+  const me = { name: "Changed Name", phone: cnf.phone, email: "" };
+  assert.equal((await send(putProfile, mine, { ...me, id: gm.id, role: "OWNER", isActive: false })).status, 200);
+  const changed = await db().user.findUniqueOrThrow({ where: { id: cnf.id } });
+  assert.deepEqual([changed.name, changed.role, changed.isActive, changed.email], ["Changed Name", "CNF_COORDINATOR", true, null]);
+  assert.equal((await db().user.findUniqueOrThrow({ where: { id: gm.id } })).name, gm.name);
+  const profileLog = await db().auditLog.findFirstOrThrow({ where: { path: "/api/account/profile" }, orderBy: { at: "desc" } });
+  assert.deepEqual(profileLog.changes, [{ field: "name", before: cnf.name, after: "Changed Name" }]);
+  ok("people change only their own name and contact details, never their role, and it is audited");
+  assert.equal((await send(putProfile, mine, { ...me, phone: "01800000099" })).status, 400);
+  assert.equal((await send(putProfile, mine, { ...me, phone: gm.phone, currentPassword: password })).status, 400);
+  assert.equal((await send(putProfile, mine, { ...me, phone: "01800000099", currentPassword: password })).status, 200);
+  assert.equal((await send(putPassword, mine, { currentPassword: "wrong", newPassword: "Another@12345" })).status, 400);
+  assert.equal((await send(putPassword, mine, { currentPassword: password, newPassword: "Another@12345" })).status, 200);
+  assert.equal((await send(putProfile, elsewhere, me)).status, 401);
+  assert.equal((await login("01800000099")).ok, false);
+  assert.ok((await login("01800000099", { password: "Another@12345" })).ok);
+  for (let i = 0; i < 5; i++) await send(putPassword, mine, { currentPassword: "wrong", newPassword: "Third@12345" });
+  assert.equal((await send(putPassword, mine, { currentPassword: "Another@12345", newPassword: "Third@12345" })).status, 429);
+  ok("a new sign-in number or password needs the current password, signs out other devices, and guesses are limited");
 
   // ── Before and after values
   const customer = await db().customer.findFirstOrThrow({ include: { contacts: true } });

@@ -7,10 +7,11 @@ import { Facts, money, Panel, post, put, useAction } from "@/components/erp/kit"
 import { options, useLookups } from "@/components/erp/lookups";
 import { PageContainer, PageHead } from "@/components/layout/page";
 import { Button } from "@/components/ui/button";
-import { SearchSelectField, TextAreaField, TextField } from "@/components/ui/form-field";
+import { SearchSelectField, RequiredNote, TextAreaField, TextField } from "@/components/ui/form-field";
 import { FieldGrid, LoadingState } from "@/components/ui/section";
 import { useSaveShortcut } from "@/hooks/use-save-shortcut";
 import { toDateInput, todayIso } from "@/lib/validation";
+import { formComplete, POSITIVE } from "@/lib/form-check";
 
 export const COST_FIELDS = [
   ["purchaseCost", "Purchase"],
@@ -89,6 +90,7 @@ export function InquiryForm({ id, initial, title, onDone }: { id?: string; initi
   const setItem = (index: number, patch: Partial<ItemDraft>) => setForm((f) => ({ ...f, items: f.items.map((it, i) => (i === index ? { ...it, ...patch } : it)) }));
 
   async function save() {
+    if (!formComplete("inquiry-form")) return;
     const body = { ...form, budget: form.budget || null, items: form.items.map(({ hasOffers: _h, ...i }) => i) };
     const saved = await act("save", () => (id ? put<{ id: string }>(`/api/gifts/inquiries/${id}`, body) : post<{ id: string }>("/api/gifts/inquiries", body)), id ? "Inquiry saved" : "Inquiry created");
     if (saved) {
@@ -114,13 +116,14 @@ export function InquiryForm({ id, initial, title, onDone }: { id?: string; initi
           </>
         }
       />
-      <form
+      <form id="inquiry-form"
         className="flex flex-col gap-4"
         onSubmit={(e) => {
           e.preventDefault();
           void save();
         }}
       >
+        <RequiredNote />
         <Panel title="Inquiry">
           <FieldGrid className="lg:grid-cols-3">
             <SearchSelectField
@@ -171,7 +174,7 @@ export function InquiryForm({ id, initial, title, onDone }: { id?: string; initi
                   }}
                 />
                 <TextField label="Description" required value={item.description} onChange={(e) => setItem(index, { description: e.target.value })} />
-                <TextField label="Quantity" required inputMode="decimal" value={item.qty} onChange={(e) => setItem(index, { qty: e.target.value })} />
+                <TextField label="Quantity" required {...POSITIVE} inputMode="decimal" value={item.qty} onChange={(e) => setItem(index, { qty: e.target.value })} />
                 <TextAreaField label="Specifications" hint="Material, size, colour, packing" value={item.specifications} onChange={(e) => setItem(index, { specifications: e.target.value })} rows={2} />
                 <TextAreaField label="Branding" hint="Logo, print method, positions" value={item.brandingNotes} onChange={(e) => setItem(index, { brandingNotes: e.target.value })} rows={2} />
               </FieldGrid>

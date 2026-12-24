@@ -47,10 +47,10 @@ export function Activities({ entityType, entityId }: { entityType: EntityType; e
           if (note.trim()) void add();
         }}
       >
-        <TextAreaField label="Note" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Call summary, customer feedback, next step…" rows={2} />
+        <TextAreaField label="Note" required value={note} onChange={(e) => setNote(e.target.value)} placeholder="Call summary, customer feedback, next step…" rows={2} />
         <div className="flex flex-wrap items-end gap-3">
           <TextField label="Follow up on" type="date" value={followUp} onChange={(e) => setFollowUp(e.target.value)} className="w-44" />
-          <Button type="submit" variant="primary" loading={pending === "add"} disabled={!note.trim()}>
+          <Button type="submit" variant="primary" loading={pending === "add"}>
             Add note
           </Button>
         </div>

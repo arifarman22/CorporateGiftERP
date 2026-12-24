@@ -12,6 +12,8 @@ const byId = (id: string) => ({ where: { id } });
 /** Records whose old and new values are kept, by API path. New documents need no "before": the request holds them. */
 const LOADERS: [RegExp, (id: string) => Promise<unknown>][] = [
   [/^\/api\/admin\/settings$/, async () => Object.fromEntries((await db().setting.findMany()).map((s) => [s.key, s.value]))],
+  // No id in the path: the record is the signed-in user.
+  [/^\/api\/account\/profile$/, (id) => db().user.findUnique({ ...byId(id), select: USER_FIELDS })],
   [/^\/api\/admin\/users\/([^/]+)/, (id) => db().user.findUnique({ ...byId(id), select: USER_FIELDS })],
   [/^\/api\/masters\/customers\/([^/]+)/, (id) => db().customer.findUnique({ ...byId(id), include: { contacts: true } })],
   [/^\/api\/masters\/suppliers\/([^/]+)/, (id) => db().supplier.findUnique(byId(id))],
@@ -31,14 +33,14 @@ const LOADERS: [RegExp, (id: string) => Promise<unknown>][] = [
 ];
 
 /** The record a request is about to change, as plain JSON. Undefined when the path has none. */
-export async function auditSnapshot(request: Request): Promise<unknown> {
+export async function auditSnapshot(request: Request, actorId?: string): Promise<unknown> {
   if (request.method === "GET" || request.method === "HEAD") return undefined;
   const path = new URL(request.url).pathname;
   for (const [pattern, load] of LOADERS) {
     const match = pattern.exec(path);
     if (!match) continue;
     try {
-      return JSON.parse(JSON.stringify((await load(match[1] ?? "")) ?? null));
+      return JSON.parse(JSON.stringify((await load(match[1] ?? actorId ?? "")) ?? null));
     } catch (error) {
       console.error("[audit] could not read the record", error);
       return undefined;

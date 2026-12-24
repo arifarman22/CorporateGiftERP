@@ -19,7 +19,7 @@ export function apiHandler<C>(permission: Permission, handler: Handler<C>) {
     try {
       actor = await requireActor(request, permission);
       payload = await auditPayload(request);
-      const before = await auditSnapshot(request);
+      const before = await auditSnapshot(request, actor.id);
       const response = await handler(request, context, actor);
       await auditRequest(request, response, actor, payload, before);
       return response;

@@ -39,7 +39,7 @@ export function ReasonDialog({
       footer={
         <>
           <Button onClick={() => onClose()}>Cancel</Button>
-          <Button type="submit" variant={tone} disabled={!ready} loading={busy}>
+          <Button type="submit" variant={tone} loading={busy}>
             {confirm}
           </Button>
         </>

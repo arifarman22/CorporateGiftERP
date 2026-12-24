@@ -12,6 +12,8 @@ export interface DashboardFilter {
   to: Date;
   customerId?: string;
   ownerId?: string;
+  /** Last day of the 6-month trend (default: `to`). */
+  trendTo?: Date;
 }
 
 const BUSINESS = "CORPORATE_GIFTS" as const;
@@ -94,9 +96,9 @@ export async function dashboard(filter: DashboardFilter, role: string) {
 
   // ── Profitability (orders dated in the period)
   const periodOrders = orders.filter((o) => inRange(o.date, filter) && o.status !== "CANCELLED");
-  const byCustomer = new Map<string, { name: string; estProfit: number; grossProfit: number; revenue: number; orders: number }>();
+  const byCustomer = new Map<string, { id: string; name: string; estProfit: number; grossProfit: number; revenue: number; orders: number }>();
   for (const o of periodOrders) {
-    const row = byCustomer.get(o.customer.id) ?? { name: o.customer.name, estProfit: 0, grossProfit: 0, revenue: 0, orders: 0 };
+    const row = byCustomer.get(o.customer.id) ?? { id: o.customer.id, name: o.customer.name, estProfit: 0, grossProfit: 0, revenue: 0, orders: 0 };
     row.estProfit = round2(row.estProfit + o.profit.estProfit);
     row.grossProfit = round2(row.grossProfit + o.profit.grossProfit);
     row.revenue = round2(row.revenue + o.profit.revenue);
@@ -113,7 +115,7 @@ export async function dashboard(filter: DashboardFilter, role: string) {
         contribution: round2(periodOrders.reduce((t, o) => t + o.profit.contribution, 0)),
         variance: round2(periodOrders.reduce((t, o) => t + o.profit.variance, 0)),
         byCustomer: [...byCustomer.values()].sort((a, b) => b.grossProfit - a.grossProfit).slice(0, 8),
-        trend: await monthlyTrend(filter),
+        trend: await monthlyTrend(filter.trendTo ?? filter.to),
       }
     : null;
 
@@ -133,7 +135,7 @@ export async function dashboard(filter: DashboardFilter, role: string) {
       customerAdvances: -(await balanceOf([ACC.CUSTOMER_ADVANCES])),
       payables: -(await balanceOf([ACC.PAYABLE])),
       overduePayables: round2(ap.rows.reduce((t, r) => t + r.buckets.slice(2).reduce((s, b) => s + b, 0), 0)),
-      topDebtors: ar.rows.slice(0, 5).map((r) => ({ name: r.name, total: r.total, overdue: round2(r.buckets.slice(1).reduce((s, b) => s + b, 0)) })),
+      topDebtors: ar.rows.slice(0, 5).map((r) => ({ id: r.id, name: r.name, total: r.total, overdue: round2(r.buckets.slice(1).reduce((s, b) => s + b, 0)) })),
     };
   }
 
@@ -160,14 +162,14 @@ function countByResult(rows: { status: string }[]) {
 }
 
 /** Corporate Gifts revenue and gross profit by month from the ledger (last 6 months to `to`). */
-async function monthlyTrend(filter: DashboardFilter) {
-  const start = new Date(Date.UTC(filter.to.getUTCFullYear(), filter.to.getUTCMonth() - 5, 1));
+async function monthlyTrend(to: Date) {
+  const start = new Date(Date.UTC(to.getUTCFullYear(), to.getUTCMonth() - 5, 1));
   const rows = await db().$queryRaw<{ month: string; revenue: unknown; cogs: unknown }[]>`
     SELECT to_char(e.date, 'YYYY-MM') AS month,
       SUM(CASE WHEN a.code IN ('4100','4190') THEN l.credit - l.debit ELSE 0 END) AS revenue,
       SUM(CASE WHEN a.code IN ('5100','5110') THEN l.debit - l.credit ELSE 0 END) AS cogs
     FROM "JournalLine" l JOIN "JournalEntry" e ON e.id = l."entryId" JOIN "Account" a ON a.id = l."accountId"
-    WHERE e.date >= ${start} AND e.date <= ${filter.to} AND l.business = ${BUSINESS}::"Business"
+    WHERE e.date >= ${start} AND e.date <= ${to} AND l.business = ${BUSINESS}::"Business"
     GROUP BY 1 ORDER BY 1`;
   const out: { month: string; revenue: number; grossProfit: number }[] = [];
   for (let i = 0; i < 6; i++) {

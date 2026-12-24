@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, Archive, Ban, Boxes, FileText, PackageCheck, Pencil, Plus, RotateCcw, ShoppingBag, Truck } from "lucide-react";
+import { AlertTriangle, Archive, Ban, Boxes, ChevronDown, FileText, PackageCheck, Pencil, Plus, RotateCcw, ShoppingBag, Truck } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
@@ -8,12 +8,15 @@ import { ReasonDialog } from "@/components/erp/reason-dialog";
 import { Activities, Attachments } from "@/components/erp/record-extras";
 import { date, Facts, LineTable, Loaded, money, Panel, pct, post, Profit, qty, Stat, Status, Td, useAction, useApi } from "@/components/erp/kit";
 import { DeliveryDialog, ExpenseDialog, InvoiceDialog, OrderDetailsDialog, PurchaseDialog, ReserveDialog, type OrderLine } from "@/components/gifts/order-dialogs";
+import { Journey } from "@/components/gifts/journey";
 import { PageContainer, PageHead } from "@/components/layout/page";
-import { Button } from "@/components/ui/button";
+import { Button, buttonClasses } from "@/components/ui/button";
+import { DropdownMenu, type MenuItem } from "@/components/ui/dropdown-menu";
 import { Tabs } from "@/components/ui/tabs";
 import { useSession } from "@/lib/auth/session";
 import { cn } from "@/lib/cn";
 import { formatDateTime } from "@/lib/format";
+import type { Permission } from "@/lib/permissions";
 
 interface ProfitLine {
   orderItemId: string;
@@ -85,6 +88,18 @@ function OrderView({ order: o, reload }: { order: Order; reload: () => void }) {
   };
   const status = (s: "CLOSED" | "CANCELLED" | "REOPEN", reason?: string) => act("status", () => post(`/api/gifts/orders/${o.id}/status`, { status: s, reason: reason || null }), s === "REOPEN" ? "Order reopened" : `Order ${s.toLowerCase()}`).then(reload);
 
+  const more: MenuItem[] = [
+    ...(can("gifts:edit") ? [{ label: "Edit order details", icon: <Pencil aria-hidden="true" />, onSelect: () => setDialog("details") }] : []),
+    ...(can("gifts:approve")
+      ? [
+          { label: "Close order", icon: <Archive aria-hidden="true" />, onSelect: () => setDialog("close") },
+          { label: "Cancel order", icon: <Ban aria-hidden="true" />, danger: true, onSelect: () => setDialog("cancel") },
+        ]
+      : []),
+  ];
+  const progress = progressOf(o);
+  const next = open ? nextStep(o, progress) : null;
+
   const tabs: { id: Tab; label: string; badge?: number }[] = [
     { id: "lines", label: "Lines" },
     ...(o.purchaseOrders ? [{ id: "purchasing" as const, label: "Purchasing", badge: o.purchaseOrders.length }] : []),
@@ -103,12 +118,6 @@ function OrderView({ order: o, reload }: { order: Order; reload: () => void }) {
         actions={
           open ? (
             <>
-              {can("gifts:edit") && (
-                <Button onClick={() => setDialog("details")}>
-                  <Pencil aria-hidden="true" className="size-3.5" />
-                  Edit
-                </Button>
-              )}
               {can("purchase:create") && (
                 <Button onClick={() => setDialog("purchase")}>
                   <ShoppingBag aria-hidden="true" className="size-3.5" />
@@ -128,22 +137,21 @@ function OrderView({ order: o, reload }: { order: Order; reload: () => void }) {
                 </Button>
               )}
               {can("finance:create") && (
-                <Button variant="primary" onClick={() => setDialog("invoice")}>
+                <Button onClick={() => setDialog("invoice")}>
                   <FileText aria-hidden="true" className="size-3.5" />
                   Invoice
                 </Button>
               )}
-              {can("gifts:approve") && (
-                <>
-                  <Button onClick={() => setDialog("close")}>
-                    <Archive aria-hidden="true" className="size-3.5" />
-                    Close
-                  </Button>
-                  <Button variant="ghost" onClick={() => setDialog("cancel")}>
-                    <Ban aria-hidden="true" className="size-3.5" />
-                    Cancel order
-                  </Button>
-                </>
+              {more.length > 0 && (
+                <DropdownMenu
+                  items={more}
+                  trigger={
+                    <>
+                      More
+                      <ChevronDown aria-hidden="true" />
+                    </>
+                  }
+                />
               )}
             </>
           ) : (
@@ -159,6 +167,23 @@ function OrderView({ order: o, reload }: { order: Order; reload: () => void }) {
       />
 
       <div className="flex flex-col gap-4">
+        {o.status !== "CANCELLED" && (
+          <Journey
+            steps={progress.steps}
+            next={next?.text}
+            action={
+              next?.dialog && can(next.permission) ? (
+                <Button variant="primary" onClick={() => setDialog(next.dialog!)}>
+                  {next.label}
+                </Button>
+              ) : next?.href && can(next.permission) ? (
+                <Link href={next.href} className={buttonClasses("primary")}>
+                  {next.label}
+                </Link>
+              ) : undefined
+            }
+          />
+        )}
         {o.statusReason && !open && <p className="rounded border border-line bg-control px-3 py-2 text-[13px] text-ink-muted">{humanStatus(o.status)}: {o.statusReason}</p>}
 
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -251,6 +276,50 @@ function OrderView({ order: o, reload }: { order: Order; reload: () => void }) {
       {dialog === "reopen" && <ReasonDialog title="Reopen order" label="Why reopen?" confirm="Reopen" tone="primary" onClose={(reason) => { setDialog(null); if (reason) void status("REOPEN", reason); }} />}
     </PageContainer>
   );
+}
+
+/** How far the order is, counted in pieces over all lines. */
+function progressOf(o: Order) {
+  const sum = (of: (l: OrderLine) => number) => o.items.reduce((t, l) => t + of(l), 0);
+  const ordered = sum((l) => l.orderedQty);
+  const delivered = sum((l) => l.deliveredQty);
+  const reserved = sum((l) => l.reservedQty);
+  const invoiced = sum((l) => l.invoicedQty);
+  const ready = sum((l) => Math.min(l.orderedQty, l.reservedQty + l.deliveredQty));
+  const full = (n: number) => n + 1e-9 >= ordered;
+  const of = (n: number) => (full(n) ? undefined : `${qty(n)} of ${qty(ordered)}`);
+  const paid = full(invoiced) && o.billing.outstanding <= 0;
+  const steps = [
+    { label: "Order confirmed", done: true, detail: date(o.date) },
+    { label: "Goods ready", done: full(ready), detail: of(ready) },
+    { label: "Delivered", done: full(delivered), detail: of(delivered) },
+    { label: "Invoiced", done: full(invoiced), detail: of(invoiced) },
+    { label: "Paid", done: paid, detail: o.billing.outstanding > 0 ? `${money(o.billing.outstanding)} due` : undefined },
+  ];
+  return { steps, ordered, ready, delivered, reserved, invoiced, paid, allReady: full(ready), allInvoiced: full(invoiced) };
+}
+
+interface Next {
+  text: string;
+  label: string;
+  permission: Permission;
+  dialog?: DialogName;
+  href?: string;
+}
+
+/** The one thing to do now. The other actions stay available at the top of the page. */
+function nextStep(o: Order, p: ReturnType<typeof progressOf>): Next {
+  if (p.reserved > 0) return { text: `${qty(p.reserved)} pieces are in stock for this order and can be delivered.`, label: "Deliver", permission: "inventory:create", dialog: "deliver" };
+  if (p.delivered > p.invoiced) return { text: `${qty(p.delivered - p.invoiced)} delivered pieces are not billed yet.`, label: "Create invoice", permission: "finance:create", dialog: "invoice" };
+  if (!p.allReady) {
+    const po = o.purchaseOrders?.find((x) => ["PENDING_APPROVAL", "ORDERED", "PARTIALLY_RECEIVED"].includes(x.status));
+    if (po?.status === "PENDING_APPROVAL") return { text: `purchase order ${po.no} to ${po.supplier.name} waits for approval.`, label: "Open purchase order", permission: "purchase:view", href: `/purchase/orders/${po.id}` };
+    if (po) return { text: `goods are on the way from ${po.supplier.name}. Record them when they arrive.`, label: "Receive goods", permission: "purchase:view", href: `/purchase/orders/${po.id}` };
+    return { text: `${qty(p.ordered - p.ready)} pieces are still needed. Buy them, or reserve them if they are in stock.`, label: "Buy goods", permission: "purchase:create", dialog: "purchase" };
+  }
+  if (!p.allInvoiced) return { text: "bill the customer for the rest of the order.", label: "Create invoice", permission: "finance:create", dialog: "invoice" };
+  if (!p.paid) return { text: `the customer still has to pay ${money(o.billing.outstanding)}.`, label: "Record payment", permission: "finance:view", href: "/finance/receipts" };
+  return { text: "everything is delivered and paid. Close the order.", label: "Close order", permission: "gifts:approve", dialog: "close" };
 }
 
 const humanStatus = (s: string) => s.charAt(0) + s.slice(1).toLowerCase();

@@ -85,7 +85,14 @@ export function Dialog({
       <div className={cn("overflow-x-hidden overflow-y-auto overscroll-contain px-4 pb-4 max-sm:max-h-[calc(100dvh-11rem)] sm:px-5", size === "xl" || size === "2xl" ? "sm:max-h-[75vh]" : "sm:max-h-[65vh]")}>
         {children}
       </div>
-      {footer && <div className="flex flex-wrap justify-end gap-2 border-t border-line bg-canvas px-4 py-3 max-sm:pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5 max-sm:[&>button]:min-h-11 max-sm:[&>button]:flex-1">{footer}</div>}
+      {footer && <div className="flex flex-wrap justify-end gap-2 border-t border-line bg-canvas px-4 py-3 max-sm:pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5 max-sm:[&>button]:min-h-11 max-sm:[&>button]:flex-1">
+          {onSubmit && (
+            <p className="mr-auto hidden self-center text-xs text-ink-faint group-has-[:required,[aria-required=true]]/form:block">
+              <span className="font-semibold text-danger">*</span> must be filled in
+            </p>
+          )}
+          {footer}
+        </div>}
     </>
   );
 
@@ -123,7 +130,7 @@ export function Dialog({
       {open &&
         (onSubmit ? (
           <form
-            noValidate
+            className="group/form"
             onSubmit={(event) => {
               event.preventDefault();
               onSubmit(event);

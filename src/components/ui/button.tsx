@@ -17,9 +17,9 @@ const VARIANTS: Record<Variant, string> = {
 // Touch screens: text buttons grow on phones, and every size gets an invisible tap area of at
 // least 44px (the ::after box) so the drawn button keeps its compact desktop look.
 const SIZES: Record<Size, string> = {
-  sm: "h-7 gap-1.5 px-2.5 text-xs max-sm:h-9 max-sm:px-3 pointer-coarse:after:-inset-y-1",
-  md: "h-8 gap-1.5 px-3 text-xs max-sm:h-10 max-sm:px-3.5 max-sm:text-[13px] pointer-coarse:after:-inset-y-0.5",
-  icon: "size-7 pointer-coarse:after:-inset-x-2 pointer-coarse:after:-inset-y-2",
+  sm: "h-8 gap-1.5 px-2.5 text-xs max-sm:h-9 max-sm:px-3 pointer-coarse:after:-inset-y-1",
+  md: "h-9 gap-1.5 px-3.5 text-[13px] max-sm:h-10 pointer-coarse:after:-inset-y-0.5",
+  icon: "size-8 pointer-coarse:after:-inset-x-2 pointer-coarse:after:-inset-y-2",
 };
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -30,7 +30,7 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 
 export function buttonClasses(variant: Variant = "secondary", size: Size = "md", className?: string) {
   return cn(
-    "relative inline-flex shrink-0 items-center pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:content-[''] justify-center rounded font-semibold whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed [&_svg]:size-3.5 [&_svg]:shrink-0",
+    "relative inline-flex shrink-0 items-center pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:content-[''] justify-center rounded font-semibold whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed [&_svg]:size-4 [&_svg]:shrink-0",
     VARIANTS[variant],
     SIZES[size],
     className,

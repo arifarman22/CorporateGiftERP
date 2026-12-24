@@ -29,7 +29,7 @@ export async function auditRequest(request: Request, response: Response, actor: 
   if (request.method === "GET" || request.method === "HEAD") return;
   // Reading a notification is not a business change.
   if (new URL(request.url).pathname.startsWith("/api/notifications")) return;
-  const after = before !== undefined && response.status < 400 ? await auditSnapshot(request) : undefined;
+  const after = before !== undefined && response.status < 400 ? await auditSnapshot(request, actor?.id) : undefined;
   const changes = after === undefined ? [] : diffRecords(before, after);
   await recordAudit({
     userId: actor?.id ?? null,

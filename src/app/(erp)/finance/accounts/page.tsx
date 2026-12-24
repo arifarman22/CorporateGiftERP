@@ -102,7 +102,7 @@ function AccountDialog({ account, onClose }: { account: Account | null; onClose:
       <div className="flex flex-col gap-4">
         <TextField label="Code" required disabled={locked} value={f.code} onChange={(e) => setF({ ...f, code: e.target.value })} />
         <TextField label="Name" required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
-        <SelectField label="Type" disabled={locked} value={f.type} options={["ASSET", "LIABILITY", "EQUITY", "INCOME", "EXPENSE"].map((t) => ({ value: t, label: humanize(t) }))} onChange={(e) => setF({ ...f, type: e.target.value })} />
+        <SelectField label="Type" required disabled={locked} value={f.type} options={["ASSET", "LIABILITY", "EQUITY", "INCOME", "EXPENSE"].map((t) => ({ value: t, label: humanize(t) }))} onChange={(e) => setF({ ...f, type: e.target.value })} />
         <SelectField label="Under group" value={f.parentId} options={[{ value: "", label: "None" }, ...groups.filter((g) => g.type === f.type && g.id !== account?.id).map((g) => ({ value: g.id, label: `${g.code} ${g.name}` }))]} onChange={(e) => setF({ ...f, parentId: e.target.value })} />
         <CheckboxField label="Group (heading, no postings)" disabled={locked} checked={f.isGroup} onChange={(e) => setF({ ...f, isGroup: e.target.checked })} />
         <CheckboxField label="Active" checked={f.isActive} onChange={(e) => setF({ ...f, isActive: e.target.checked })} />

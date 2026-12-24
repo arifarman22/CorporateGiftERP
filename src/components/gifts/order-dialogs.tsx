@@ -11,6 +11,7 @@ import { FieldGrid } from "@/components/ui/section";
 import { discountLeft, invoiceDiscount } from "@/lib/money";
 import { useSession } from "@/lib/auth/session";
 import { toDateInput, todayIso } from "@/lib/validation";
+import { NUMBER, POSITIVE } from "@/lib/form-check";
 
 export interface OrderLine {
   id: string;
@@ -39,7 +40,7 @@ interface PlanRow {
 
 type Close = (saved: boolean) => void;
 
-const qtyInput = "h-8 w-24 rounded border border-line-strong bg-surface px-2 text-right text-[13px] tabular-nums";
+const qtyInput = "h-9 w-24 rounded border border-line-strong bg-surface px-2 text-right text-[13px] tabular-nums";
 
 function Footer({ onClose, busy, label, disabled }: { onClose: Close; busy: boolean; label: string; disabled?: boolean }) {
   return (
@@ -108,13 +109,13 @@ export function PurchaseDialog({ orderId, lines, onClose }: { orderId: string; l
         const items = lines.map((l) => ({ orderItemId: l.id, qty: Number(row(l).qty) || 0, unitCost: Number(row(l).unitCost) || 0 })).filter((i) => i.qty > 0);
         if (await act("save", () => post(`/api/gifts/orders/${orderId}/purchase-orders`, { supplierId, date, expectedDate: expectedDate || null, items }), "Purchase order created")) onClose(true);
       }}
-      footer={<Footer onClose={onClose} busy={pending === "save"} label={`Create PO · ${money(total)}`} disabled={!supplierId || total <= 0} />}
+      footer={<Footer onClose={onClose} busy={pending === "save"} label={`Create PO · ${money(total)}`} disabled={!!supplierId && total <= 0} />}
     >
       <div className="flex flex-col gap-4">
         <FieldGrid className="lg:grid-cols-4">
           <SearchSelectField label="Supplier" required value={supplierId} options={[{ value: "", label: "Choose a supplier" }, ...options(lookups?.suppliers)]} onChange={(e) => { setSupplierId(e.target.value); setRows({}); }} />
           <SelectField label="Check stock in" value={warehouseId} options={options(lookups?.warehouses)} onChange={(e) => setWarehouseId(e.target.value)} />
-          <TextField label="PO date" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+          <TextField label="PO date" type="date" required value={date} onChange={(e) => setDate(e.target.value)} />
           <TextField label="Expected" type="date" value={expectedDate} onChange={(e) => setExpected(e.target.value)} />
         </FieldGrid>
         <LineTable head={["Item", "Ordered", "Bought", "Free stock", "To buy", "Sourced from", "Qty", "Unit cost"]}>
@@ -130,7 +131,7 @@ export function PurchaseDialog({ orderId, lines, onClose }: { orderId: string; l
                 <input aria-label={`Quantity of ${l.description}`} inputMode="decimal" className={qtyInput} value={row(l).qty} onChange={(e) => setRow(l.id, { qty: e.target.value }, l)} />
               </Td>
               <Td>
-                <input aria-label={`Unit cost of ${l.description}`} inputMode="decimal" className={qtyInput} value={row(l).unitCost} onChange={(e) => setRow(l.id, { unitCost: e.target.value }, l)} />
+                <input aria-label={`Unit cost of ${l.description}`} required={Number(row(l).qty) > 0} {...NUMBER} inputMode="decimal" className={qtyInput} value={row(l).unitCost} onChange={(e) => setRow(l.id, { unitCost: e.target.value }, l)} />
               </Td>
             </tr>
           ))}
@@ -162,7 +163,7 @@ export function ReserveDialog({ orderId, lines, onClose }: { orderId: string; li
       footer={<Footer onClose={onClose} busy={pending === "save"} label="Save reservation" />}
     >
       <div className="flex flex-col gap-4">
-        <SelectField label="Warehouse" value={warehouseId} options={options(lookups?.warehouses)} onChange={(e) => { setWarehouseId(e.target.value); setRows({}); }} className="max-w-xs" />
+        <SelectField label="Warehouse" required value={warehouseId} options={options(lookups?.warehouses)} onChange={(e) => { setWarehouseId(e.target.value); setRows({}); }} className="max-w-xs" />
         <LineTable head={["Item", "Ordered", "Delivered", "Reserved", "Free stock", "Reserve"]}>
           {lines.map((l) => (
             <tr key={l.id}>
@@ -213,8 +214,8 @@ export function DeliveryDialog({ orderId, lines, address, onClose }: { orderId: 
     >
       <div className="flex flex-col gap-4">
         <FieldGrid className="lg:grid-cols-3">
-          <SelectField label="From warehouse" value={warehouseId} options={options(lookups?.warehouses)} onChange={(e) => { setWarehouseId(e.target.value); setRows({}); }} />
-          <TextField label="Date" type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
+          <SelectField label="From warehouse" required value={warehouseId} options={options(lookups?.warehouses)} onChange={(e) => { setWarehouseId(e.target.value); setRows({}); }} />
+          <TextField label="Date" type="date" required value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
           <TextField label="Vehicle no." value={f.vehicleNo} onChange={(e) => setF({ ...f, vehicleNo: e.target.value })} />
           <TextField label="Received by" value={f.receivedBy} onChange={(e) => setF({ ...f, receivedBy: e.target.value })} />
           <TextField label="Proof of delivery ref." value={f.podRef} onChange={(e) => setF({ ...f, podRef: e.target.value })} hint="Signed challan no., photo ref." />
@@ -259,7 +260,7 @@ export function InvoiceDialog({ orderId, lines, creditDays, vatPct, orderDiscoun
   const net = subtotal - (Number(discount) || 0);
   const left = discountLeft(orderDiscount, discountGiven);
   const extra = (Number(discount) || 0) > left + 0.009;
-  const blocked = extra && (!can("finance:approve") || !f.discountReason.trim());
+  const blocked = extra && !can("finance:approve");
   return (
     <Dialog
       open
@@ -284,7 +285,7 @@ export function InvoiceDialog({ orderId, lines, creditDays, vatPct, orderDiscoun
     >
       <div className="flex flex-col gap-4">
         <FieldGrid className="lg:grid-cols-4">
-          <TextField label="Invoice date" type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value, dueDate: due(e.target.value) })} />
+          <TextField label="Invoice date" type="date" required value={f.date} onChange={(e) => setF({ ...f, date: e.target.value, dueDate: due(e.target.value) })} />
           <TextField label="Due date" type="date" value={f.dueDate} onChange={(e) => setF({ ...f, dueDate: e.target.value })} hint={`${creditDays} days credit`} />
           <TextField label="Discount (BDT)" inputMode="decimal" value={discount} hint={orderDiscount > 0 ? `${money(orderDiscount)} agreed on the order` : undefined} onChange={(e) => setF({ ...f, discount: e.target.value })} />
           <TextField label="Notes" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} />
@@ -394,8 +395,8 @@ export function ExpenseDialog({ orderId, lines, onClose }: { orderId: string; li
       footer={<Footer onClose={onClose} busy={pending === "save"} label="Add cost" />}
     >
       <FieldGrid>
-        <SelectField label="Type" value={f.type} options={EXPENSE_TYPES.map((t) => ({ value: t, label: t === "VAT" ? "Non-recoverable VAT" : t.charAt(0) + t.slice(1).toLowerCase() }))} onChange={(e) => set({ type: e.target.value })} />
-        <TextField label="Date" type="date" value={f.date} onChange={(e) => set({ date: e.target.value })} />
+        <SelectField label="Type" required value={f.type} options={EXPENSE_TYPES.map((t) => ({ value: t, label: t === "VAT" ? "Non-recoverable VAT" : t.charAt(0) + t.slice(1).toLowerCase() }))} onChange={(e) => set({ type: e.target.value })} />
+        <TextField label="Date" type="date" required value={f.date} onChange={(e) => set({ date: e.target.value })} />
         <SelectField label="For item" value={f.orderItemId} options={[{ value: "", label: "Whole order (shared)" }, ...lines.map((l) => ({ value: l.id, label: l.description }))]} onChange={(e) => set({ orderItemId: e.target.value })} />
         {!f.orderItemId && (
           <SelectField
@@ -408,9 +409,9 @@ export function ExpenseDialog({ orderId, lines, onClose }: { orderId: string; li
             onChange={(e) => set({ allocationBasis: e.target.value })}
           />
         )}
-        <TextField label="Amount (BDT)" required inputMode="decimal" value={f.amount} onChange={(e) => set({ amount: e.target.value })} />
+        <TextField label="Amount (BDT)" required {...POSITIVE} inputMode="decimal" value={f.amount} onChange={(e) => set({ amount: e.target.value })} />
         <SelectField
-          label="Paid from"
+          label="Paid from" required
           value={f.paidFrom}
           options={[
             { value: "PAYABLE", label: "Owed to supplier" },
