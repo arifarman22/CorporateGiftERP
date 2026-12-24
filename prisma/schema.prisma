@@ -52,6 +52,11 @@ model User {
   role         Role
   isActive     Boolean       @default(true)
   lastLoginAt  DateTime?
+  /// Authenticator secret, encrypted (src/lib/auth/totp.ts). In force once totpEnabledAt is set.
+  totpSecret    String?
+  totpEnabledAt DateTime?
+  /// Time step of the last accepted code, so a code works only once.
+  totpLastStep  Int?
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
   sessions     UserSession[]
@@ -69,7 +74,15 @@ model UserSession {
   @@index([userId])
 }
 
-/// Every change made through the API: who, when, what, and the values sent. Never deleted.
+/// Sign-in attempts per phone and address in the current window (src/lib/auth/throttle.ts).
+model LoginThrottle {
+  key         String   @id
+  attempts    Int
+  windowStart DateTime
+}
+
+/// Every change made through the API: who, when, what, the values sent and the old and new
+/// value of each changed field. Never deleted.
 model AuditLog {
   id       String   @id @default(uuid())
   at       DateTime @default(now())
@@ -80,6 +93,8 @@ model AuditLog {
   status   Int
   summary  String?
   payload  Json?
+  /// [{ field, before, after }]
+  changes  Json?
 
   @@index([at])
 }

@@ -27,21 +27,57 @@ interface FieldShellProps {
   error?: string;
   hint?: string;
   className?: string;
+  /** What the field holds now: a "fill this in" message goes away as soon as it changes. */
+  value?: unknown;
   children: (ids: { id: string; describedBy?: string; invalid: boolean }) => ReactNode;
 }
 
-function FieldShell({ label, required, error, hint, className, children }: FieldShellProps) {
+type FormControl = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+
+/** Why the browser refused a field when the form was sent, in our own words. */
+function refusal(el: FormControl, label: string): string {
+  if (el.validity.valueMissing || el.validity.customError) return `${label} is required`;
+  if (el.validity.patternMismatch && el.title) return el.title;
+  return el.validationMessage;
+}
+
+/** The red star of a mandatory field or table column. */
+export function RequiredMark() {
+  return (
+    <span className="ml-0.5 text-danger" aria-hidden="true">
+      *
+    </span>
+  );
+}
+
+/** Explains the star at the top of a page form. */
+export function RequiredNote() {
+  return (
+    <p className="text-xs text-ink-faint">
+      Fields marked <span className="font-semibold text-danger">*</span> must be filled in.
+    </p>
+  );
+}
+
+function FieldShell({ label, required, error: givenError, hint, className, value, children }: FieldShellProps) {
   const id = useId();
   const messageId = `${id}-message`;
+  const [refused, setRefused] = useState<{ value: unknown; message: string } | null>(null);
+  const error = givenError ?? (refused && refused.value === value ? refused.message : undefined);
   return (
-    <div className={cn("flex flex-col gap-1", className)}>
+    <div
+      className={cn("flex flex-col gap-1", className)}
+      // The message is shown under the field instead of in the browser's own bubble.
+      onInvalidCapture={(event) => {
+        const el = event.target as FormControl;
+        event.preventDefault();
+        setRefused({ value, message: refusal(el, label) });
+        if (el.form?.querySelector(":is(input, select, textarea):invalid") === el) el.focus();
+      }}
+    >
       <label htmlFor={id} className="text-xs font-semibold text-ink-muted">
         {label}
-        {required && (
-          <span className="ml-0.5 text-danger" aria-hidden="true">
-            *
-          </span>
-        )}
+        {required && <RequiredMark />}
       </label>
       {children({ id, describedBy: error || hint ? messageId : undefined, invalid: !!error })}
       {error ? (
@@ -68,7 +104,7 @@ export function TextField({
   ...props
 }: Common & InputHTMLAttributes<HTMLInputElement>) {
   return (
-    <FieldShell label={label} required={required} error={error} hint={hint} className={className}>
+    <FieldShell label={label} required={required} error={error} hint={hint} className={className} value={props.value}>
       {({ id, describedBy, invalid }) =>
         props.type === "date" || props.type === "datetime-local" ? (
           // Dates always read DD/MM/YYYY, whatever the browser's language.
@@ -79,7 +115,7 @@ export function TextField({
             aria-describedby={describedBy}
             {...props}
             type={props.type as "date" | "datetime-local"}
-            className={cn(CONTROL, "h-8 w-full", invalid && INVALID)}
+            className={cn(CONTROL, "h-9 w-full", invalid && INVALID)}
           />
         ) : (
           <input
@@ -87,7 +123,7 @@ export function TextField({
             required={required}
             aria-invalid={invalid || undefined}
             aria-describedby={describedBy}
-            className={cn(CONTROL, "h-8", invalid && INVALID)}
+            className={cn(CONTROL, "h-9", invalid && INVALID)}
             {...props}
           />
         )
@@ -105,7 +141,7 @@ export function TextAreaField({
   ...props
 }: Common & TextareaHTMLAttributes<HTMLTextAreaElement>) {
   return (
-    <FieldShell label={label} required={required} error={error} hint={hint} className={className}>
+    <FieldShell label={label} required={required} error={error} hint={hint} className={className} value={props.value}>
       {({ id, describedBy, invalid }) => (
         <textarea
           id={id}
@@ -131,14 +167,14 @@ export function SelectField({
 }: Common &
   SelectHTMLAttributes<HTMLSelectElement> & { options: readonly { value: string; label: string }[] }) {
   return (
-    <FieldShell label={label} required={required} error={error} hint={hint} className={className}>
+    <FieldShell label={label} required={required} error={error} hint={hint} className={className} value={props.value}>
       {({ id, describedBy, invalid }) => (
         <select
           id={id}
           required={required}
           aria-invalid={invalid || undefined}
           aria-describedby={describedBy}
-          className={cn(CONTROL, "h-8", invalid && INVALID)}
+          className={cn(CONTROL, "h-9", invalid && INVALID)}
           {...props}
         >
           {options.map((option) => (
@@ -162,7 +198,7 @@ export function SearchSelectField({
   ...props
 }: Common & Omit<SearchSelectProps, "id" | "aria-invalid" | "aria-describedby">) {
   return (
-    <FieldShell label={label} required={required} error={error} hint={hint} className={className}>
+    <FieldShell label={label} required={required} error={error} hint={hint} className={className} value={props.value}>
       {({ id, describedBy, invalid }) => (
         <SearchSelect id={id} required={required} aria-invalid={invalid || undefined} aria-describedby={describedBy} placeholder={false} {...props} />
       )}
@@ -223,7 +259,7 @@ export function MultiSelectField({
             }
           }}
         >
-          <div className={cn(CONTROL, "flex min-h-8 items-center gap-1 py-0.5 pr-1", open && "border-accent ring-1 ring-accent")}>
+          <div className={cn(CONTROL, "flex min-h-9 items-center gap-1 py-0.5 pr-1", open && "border-accent ring-1 ring-accent")}>
             <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
               {chosen.length === 0 ? (
                 <span className="text-ink-faint">{placeholder}</span>

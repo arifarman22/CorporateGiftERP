@@ -4,10 +4,11 @@ import { FileText, Pencil, RotateCcw, XCircle } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
-import { ReasonDialog } from "@/components/erp/reason-dialog";
 import { Activities, Attachments } from "@/components/erp/record-extras";
 import { date, Facts, Loaded, money, Panel, post, Status, useAction, useApi } from "@/components/erp/kit";
 import { draftOf, InquiryForm, unitCost } from "@/components/gifts/inquiry-form";
+import { LostDialog } from "@/components/gifts/lost-dialog";
+import { Journey } from "@/components/gifts/journey";
 import { SamplesPanel, type Sample } from "@/components/gifts/samples-panel";
 import { SourcingItem, type InquiryItem } from "@/components/gifts/sourcing";
 import { PageContainer, PageHead } from "@/components/layout/page";
@@ -66,6 +67,9 @@ function InquiryView({ inq, reload, onEdit }: { inq: Inquiry; reload: () => void
   const editable = open && can("gifts:edit");
   const estCost = inq.items.reduce((t, i) => t + i.qty * unitCost(i as never), 0);
 
+  const quote = inq.quotations.find((q) => q.status !== "SUPERSEDED");
+  const order = inq.orders[0];
+
   return (
     <PageContainer>
       <PageHead
@@ -102,6 +106,24 @@ function InquiryView({ inq, reload, onEdit }: { inq: Inquiry; reload: () => void
         }
       />
       <div className="flex flex-col gap-4">
+        {inq.status !== "LOST" && (
+          <Journey
+            steps={[
+              { label: "Inquiry", done: true, detail: date(inq.date) },
+              { label: "Quotation", done: !!order || ["SENT", "ACCEPTED"].includes(quote?.status ?? ""), detail: quote?.no, href: quote && `/gifts/quotations/${quote.id}` },
+              { label: "Sales order", done: !!order, detail: order?.no, href: order && `/gifts/orders/${order.id}` },
+            ]}
+            next={
+              order ? (
+                <>delivery, billing and payment are on <Link href={`/gifts/orders/${order.id}`} className="font-semibold text-accent-strong underline dark:text-accent">order {order.no}</Link>.</>
+              ) : quote ? (
+                <>continue on <Link href={`/gifts/quotations/${quote.id}`} className="font-semibold text-accent-strong underline dark:text-accent">quotation {quote.no}</Link>.</>
+              ) : (
+                "add supplier prices to the items below, then create the quotation."
+              )
+            }
+          />
+        )}
         <Panel>
           <Facts
             items={[
@@ -159,10 +181,7 @@ function InquiryView({ inq, reload, onEdit }: { inq: Inquiry; reload: () => void
 
       {quoting && <QuoteDialog inquiryId={inq.id} onClose={(qid) => { setQuoting(false); if (qid) router.push(`/gifts/quotations/${qid}`); }} />}
       {losing && (
-        <ReasonDialog
-          title="Mark inquiry lost"
-          label="Why was it lost?"
-          placeholder="e.g. Price higher than competitor, budget cut, timeline"
+        <LostDialog
           onClose={async (reason) => {
             setLosing(false);
             if (reason) {
@@ -202,7 +221,7 @@ function QuoteDialog({ inquiryId, onClose }: { inquiryId: string; onClose: (quot
     >
       <div className="flex flex-col gap-4">
         <SelectField
-          label="Pricing method"
+          label="Pricing method" required
           value={method}
           options={[
             { value: "MARGIN", label: "Margin — profit as % of the selling price" },

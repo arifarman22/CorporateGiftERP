@@ -1,6 +1,8 @@
 "use client";
 
-import { date, ListPage, money, NewButton, Num, Status } from "@/components/erp/kit";
+import { useState } from "react";
+import { date, humanize, ListPage, money, NewButton, Num, Status } from "@/components/erp/kit";
+import { SelectField } from "@/components/ui/form-field";
 
 interface Row {
   id: string;
@@ -18,7 +20,11 @@ interface Row {
   _count: { quotations: number; samples: number };
 }
 
+const STATUSES = ["NEW", "SOURCING", "QUOTED", "WON", "LOST"];
+
 export default function InquiriesPage() {
+  const [status, setStatus] = useState("");
+  const [owner, setOwner] = useState("");
   const today = new Date().toISOString().slice(0, 10);
   return (
     <ListPage<Row>
@@ -26,6 +32,13 @@ export default function InquiriesPage() {
       subtitle="Customer requests from first contact to won or lost."
       endpoint="/api/gifts/inquiries"
       actions={<NewButton href="/gifts/inquiries/new" label="New inquiry" permission="gifts:create" />}
+      rowFilter={(r) => (!status || r.status === status) && (!owner || (r.ownerName ?? "Not assigned") === owner)}
+      above={(rows) => (
+        <div className="flex flex-wrap gap-3">
+          <SelectField label="Status" value={status} options={[{ value: "", label: `All (${rows.length})` }, ...STATUSES.map((s) => ({ value: s, label: `${humanize(s)} (${rows.filter((r) => r.status === s).length})` }))]} onChange={(e) => setStatus(e.target.value)} className="w-44" />
+          <SelectField label="Employee" value={owner} options={[{ value: "", label: "Everyone" }, ...[...new Set(rows.map((r) => r.ownerName ?? "Not assigned"))].sort().map((name) => ({ value: name, label: name }))]} onChange={(e) => setOwner(e.target.value)} className="w-48" />
+        </div>
+      )}
       rowHref={(r) => `/gifts/inquiries/${r.id}`}
       rowLabel={(r) => r.no}
       searchText={(r) => `${r.no} ${r.customer.name} ${r.occasion ?? ""} ${r.ownerName ?? ""} ${r.status}`}

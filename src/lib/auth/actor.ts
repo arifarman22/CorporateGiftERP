@@ -1,7 +1,7 @@
 import { verifyToken } from "@/lib/auth/jwt";
 import { COOKIE_NAME } from "@/lib/auth/cookies";
 import { AppError } from "@/lib/api/errors";
-import { can, type Permission } from "@/lib/permissions";
+import { can, needsTwoFactor, type Permission } from "@/lib/permissions";
 import { db } from "@/lib/prisma/client";
 
 export type { Permission } from "@/lib/permissions";
@@ -23,21 +23,29 @@ function cookieValue(request: Request, name: string): string | undefined {
   return undefined;
 }
 
+const tokenOf = (request: Request) => request.headers.get("authorization")?.match(/^Bearer (.+)$/i)?.[1] ?? cookieValue(request, COOKIE_NAME);
+
+/** The id of the session making an already authenticated request. */
+export async function sessionJti(request: Request): Promise<string> {
+  return (await verifyToken(tokenOf(request) ?? "")).jti;
+}
+
 /**
  * Resolves the session from the auth cookie (or a Bearer token for API clients).
  * The session must still exist (logout revokes it) and the user must be active.
  */
 export async function resolveActor(request: Request): Promise<Actor | null> {
-  const bearer = request.headers.get("authorization")?.match(/^Bearer (.+)$/i)?.[1];
-  const token = bearer ?? cookieValue(request, COOKIE_NAME);
+  const token = tokenOf(request);
   if (!token) return null;
   try {
     const payload = await verifyToken(token);
     const session = await db().userSession.findUnique({
       where: { jti: payload.jti },
-      select: { expiresAt: true, user: { select: { id: true, name: true, role: true, isActive: true } } },
+      select: { expiresAt: true, user: { select: { id: true, name: true, role: true, isActive: true, totpEnabledAt: true } } },
     });
     if (!session || session.expiresAt < new Date() || !session.user.isActive) return null;
+    // Sessions from before two-factor login was required do not count for management roles.
+    if (needsTwoFactor(session.user.role) && !session.user.totpEnabledAt) return null;
     return { id: session.user.id, name: session.user.name, role: session.user.role };
   } catch {
     return null;

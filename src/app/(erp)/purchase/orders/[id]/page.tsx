@@ -20,6 +20,7 @@ import { approvalBlock, type ApprovalView } from "@/lib/approval-levels";
 import { useSession } from "@/lib/auth/session";
 import { formatDateTime } from "@/lib/format";
 import { todayIso } from "@/lib/validation";
+import { NUMBER } from "@/lib/form-check";
 
 interface Po {
   id: string;
@@ -242,7 +243,7 @@ function ReceiveDialog({ po, onClose }: { po: Po; onClose: (saved: boolean) => v
     Object.fromEntries(open.map((i) => [i.id, { qty: String(i.outstandingQty), rejectedQty: "0", damagedQty: "0", unitCost: String(i.unitCost) }])),
   );
   const set = (id: string, p: Partial<(typeof rows)[string]>) => setRows((r) => ({ ...r, [id]: { ...r[id], ...p } }));
-  const cell = "h-8 w-20 rounded border border-line-strong bg-surface px-2 text-right text-[13px] tabular-nums";
+  const cell = "h-9 w-20 rounded border border-line-strong bg-surface px-2 text-right text-[13px] tabular-nums";
   return (
     <Dialog
       open
@@ -266,12 +267,12 @@ function ReceiveDialog({ po, onClose }: { po: Po; onClose: (saved: boolean) => v
     >
       <div className="flex flex-col gap-4">
         <FieldGrid className="lg:grid-cols-3">
-          <SelectField label="Into warehouse" value={warehouseId} options={options(lookups?.warehouses)} onChange={(e) => setF({ ...f, warehouseId: e.target.value })} />
-          <TextField label="Date" type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
+          <SelectField label="Into warehouse" required value={warehouseId} options={options(lookups?.warehouses)} onChange={(e) => setF({ ...f, warehouseId: e.target.value })} />
+          <TextField label="Date" type="date" required value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
           <TextField label="Supplier challan / bill no." value={f.supplierRef} onChange={(e) => setF({ ...f, supplierRef: e.target.value })} />
           <TextAreaField label="Notes" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} rows={1} className="lg:col-span-3" />
         </FieldGrid>
-        <LineTable head={["Item", "Outstanding", "Accepted", "Rejected", "Damaged", "Landed unit cost"]}>
+        <LineTable head={["Item", "Outstanding", "Accepted", "Rejected", "Damaged", "Landed unit cost *"]}>
           {open.map((i) => (
             <tr key={i.id}>
               <Td>{i.description}</Td>
@@ -279,7 +280,7 @@ function ReceiveDialog({ po, onClose }: { po: Po; onClose: (saved: boolean) => v
               <Td><input aria-label={`Accepted ${i.description}`} inputMode="decimal" className={cell} value={rows[i.id].qty} onChange={(e) => set(i.id, { qty: e.target.value })} /></Td>
               <Td><input aria-label={`Rejected ${i.description}`} inputMode="decimal" className={cell} value={rows[i.id].rejectedQty} onChange={(e) => set(i.id, { rejectedQty: e.target.value })} /></Td>
               <Td><input aria-label={`Damaged ${i.description}`} inputMode="decimal" className={cell} value={rows[i.id].damagedQty} onChange={(e) => set(i.id, { damagedQty: e.target.value })} /></Td>
-              <Td><input aria-label={`Unit cost ${i.description}`} inputMode="decimal" className={`${cell} w-28`} value={rows[i.id].unitCost} onChange={(e) => set(i.id, { unitCost: e.target.value })} /></Td>
+              <Td><input aria-label={`Unit cost ${i.description}`} required {...NUMBER} inputMode="decimal" className={`${cell} w-28`} value={rows[i.id].unitCost} onChange={(e) => set(i.id, { unitCost: e.target.value })} /></Td>
             </tr>
           ))}
         </LineTable>

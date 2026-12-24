@@ -4,6 +4,7 @@ out/
 .env
 .env.local
 .pglite/
+backups/
 src/generated/
 *.tsbuildinfo
 next-env.d.ts

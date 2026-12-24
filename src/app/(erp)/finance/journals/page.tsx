@@ -90,7 +90,7 @@ function JournalDialog({ onClose }: { onClose: (saved: boolean) => void }) {
   const dr = lines.reduce((t, l) => t + (Number(l.debit) || 0), 0);
   const cr = lines.reduce((t, l) => t + (Number(l.credit) || 0), 0);
   const balanced = dr > 0 && Math.abs(dr - cr) < 0.005;
-  const cell = "h-8 w-full rounded border border-line-strong bg-surface px-2 text-[13px]";
+  const cell = "h-9 w-full rounded border border-line-strong bg-surface px-2 text-[13px]";
   return (
     <Dialog
       open
@@ -105,7 +105,7 @@ function JournalDialog({ onClose }: { onClose: (saved: boolean) => void }) {
       footer={
         <>
           <Button onClick={() => onClose(false)}>Cancel</Button>
-          <Button type="submit" variant="primary" loading={pending === "save"} disabled={!balanced || !f.memo.trim()}>
+          <Button type="submit" variant="primary" loading={pending === "save"} disabled={!balanced}>
             Post · {money(dr)}
           </Button>
         </>
@@ -113,25 +113,25 @@ function JournalDialog({ onClose }: { onClose: (saved: boolean) => void }) {
     >
       <div className="flex flex-col gap-4">
         <FieldGrid className="lg:grid-cols-3">
-          <TextField label="Date" type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
-          <SelectField label="Business" value={f.business} options={[{ value: "CORPORATE_GIFTS", label: "Corporate Gifts" }]} onChange={(e) => setF({ ...f, business: e.target.value })} />
+          <TextField label="Date" type="date" required value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
+          <SelectField label="Business" required value={f.business} options={[{ value: "CORPORATE_GIFTS", label: "Corporate Gifts" }]} onChange={(e) => setF({ ...f, business: e.target.value })} />
           <TextField label="Narration" required value={f.memo} onChange={(e) => setF({ ...f, memo: e.target.value })} />
         </FieldGrid>
         <LineTable
-          head={["Account", "Debit", "Credit", "Line note", ""]}
+          head={["Account *", "Debit", "Credit", "Line note", ""]}
           foot={
             <tr>
               <Td>Total</Td>
               <Td num>{money(dr)}</Td>
               <Td num>{money(cr)}</Td>
-              <Td colSpan={2} className={balanced ? "text-success" : "text-danger"}>{balanced ? "Balanced" : `Difference ${money(dr - cr)}`}</Td>
+              <Td colSpan={2} className={balanced ? "text-success" : "text-danger"}>{balanced ? "Balanced" : dr + cr === 0 ? "Enter the debit and credit amounts" : `Difference ${money(dr - cr)}`}</Td>
             </tr>
           }
         >
           {lines.map((l, i) => (
             <tr key={i}>
               <Td className="min-w-56">
-                <select aria-label={`Account of line ${i + 1}`} className={cell} value={l.account} onChange={(e) => setLine(i, { account: e.target.value })}>
+                <select aria-label={`Account of line ${i + 1}`} required={i < 2 || !!l.debit || !!l.credit} className={cell} value={l.account} onChange={(e) => setLine(i, { account: e.target.value })}>
                   <option value="">Choose an account</option>
                   {accounts.map((a) => <option key={a.id} value={a.code}>{a.code} {a.name}</option>)}
                 </select>

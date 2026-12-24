@@ -7,10 +7,11 @@ import { Activities, Attachments } from "@/components/erp/record-extras";
 import { Loaded, Panel, post, put, useAction, useApi } from "@/components/erp/kit";
 import { PageContainer, PageHead } from "@/components/layout/page";
 import { Button } from "@/components/ui/button";
-import { Checkbox, CheckboxField, TextAreaField, TextField } from "@/components/ui/form-field";
+import { Checkbox, CheckboxField, RequiredNote, TextAreaField, TextField } from "@/components/ui/form-field";
 import { FieldGrid } from "@/components/ui/section";
 import { useSaveShortcut } from "@/hooks/use-save-shortcut";
 import { useSession } from "@/lib/auth/session";
+import { formComplete } from "@/lib/form-check";
 
 interface Contact {
   name: string;
@@ -57,6 +58,7 @@ function CustomerForm({ initial }: { initial: Customer }) {
   const editable = can(initial.id ? "masters:edit" : "masters:create");
 
   async function save() {
+    if (!formComplete("customer-form")) return;
     const { id: _i, code: _c, ...body } = f;
     const saved = await act("save", () => (initial.id ? put<{ id: string }>(`/api/masters/customers/${initial.id}`, body) : post<{ id: string }>("/api/masters/customers", body)), "Customer saved");
     if (saved && !initial.id) router.replace(`/masters/customers/${saved.id}`);
@@ -76,7 +78,8 @@ function CustomerForm({ initial }: { initial: Customer }) {
           )
         }
       />
-      <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+      <form id="customer-form" className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+        <RequiredNote />
         <fieldset disabled={!editable} className="flex flex-col gap-4">
           <Panel title="Customer">
             <FieldGrid className="lg:grid-cols-3">
@@ -113,7 +116,7 @@ function CustomerForm({ initial }: { initial: Customer }) {
                     <TextField label="Designation" value={c.designation} onChange={(e) => setContact(i, { designation: e.target.value })} />
                     <TextField label="Phone" type="tel" value={c.phone} onChange={(e) => setContact(i, { phone: e.target.value })} />
                     <TextField label="Email" type="email" value={c.email} onChange={(e) => setContact(i, { email: e.target.value })} />
-                    <label className="flex h-8 items-center gap-2 text-[13px] text-ink">
+                    <label className="flex h-9 items-center gap-2 text-[13px] text-ink">
                       <Checkbox checked={c.isPrimary} onChange={(e) => setContact(i, { isPrimary: e.target.checked })} />
                       Primary
                     </label>

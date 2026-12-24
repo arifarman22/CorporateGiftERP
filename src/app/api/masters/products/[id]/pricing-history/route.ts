@@ -3,4 +3,4 @@ import { apiHandler, ok, parseId } from "@/lib/api/handler";
 
 type Ctx = { params: Promise<{ id: string }> };
 
-export const GET = apiHandler("gifts:view", async (_r, { params }: Ctx) => ok(await customerPricingHistory(parseId((await params).id, "Product"))));
+export const GET = apiHandler("profit:view", async (_r, { params }: Ctx) => ok(await customerPricingHistory(parseId((await params).id, "Product"))));

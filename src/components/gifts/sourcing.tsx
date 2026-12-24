@@ -10,6 +10,7 @@ import { SearchSelectField, TextAreaField, TextField } from "@/components/ui/for
 import { FieldGrid } from "@/components/ui/section";
 import { cn } from "@/lib/cn";
 import { COST_FIELDS, unitCost } from "./inquiry-form";
+import { NUMBER, POSITIVE } from "@/lib/form-check";
 
 export interface Offer {
   id: string;
@@ -163,10 +164,10 @@ function OfferDialog({ itemId, onClose }: { itemId: string; onClose: (saved: boo
     >
       <FieldGrid>
         <SearchSelectField label="Supplier" required value={f.supplierId} options={[{ value: "", label: "Choose a supplier" }, ...options(lookups?.suppliers)]} onChange={(e) => set({ supplierId: e.target.value })} className="md:col-span-2" />
-        <TextField label="Unit price" required inputMode="decimal" value={f.unitPrice} onChange={(e) => set({ unitPrice: e.target.value })} />
+        <TextField label="Unit price" required {...NUMBER} inputMode="decimal" value={f.unitPrice} onChange={(e) => set({ unitPrice: e.target.value })} />
         <div className="grid grid-cols-2 gap-3">
-          <TextField label="Currency" value={f.currency} maxLength={3} onChange={(e) => set({ currency: e.target.value.toUpperCase(), exchangeRate: e.target.value.toUpperCase() === "BDT" ? "1" : f.exchangeRate })} />
-          <TextField label="Rate to BDT" inputMode="decimal" value={f.exchangeRate} disabled={f.currency === "BDT"} onChange={(e) => set({ exchangeRate: e.target.value })} />
+          <TextField label="Currency" required minLength={3} value={f.currency} maxLength={3} onChange={(e) => set({ currency: e.target.value.toUpperCase(), exchangeRate: e.target.value.toUpperCase() === "BDT" ? "1" : f.exchangeRate })} />
+          <TextField label="Rate to BDT" required {...POSITIVE} inputMode="decimal" value={f.exchangeRate} disabled={f.currency === "BDT"} onChange={(e) => set({ exchangeRate: e.target.value })} />
         </div>
         <TextField label="Price from quantity (MOQ)" inputMode="decimal" value={f.moq} onChange={(e) => set({ moq: e.target.value })} />
         <TextField label="Lead time (days)" inputMode="numeric" value={f.leadTimeDays} onChange={(e) => set({ leadTimeDays: e.target.value })} />
@@ -206,7 +207,7 @@ function SelectDialog({ item, cheapest, onClose }: { item: InquiryItem; cheapest
       footer={
         <>
           <Button onClick={() => onClose(false)}>Cancel</Button>
-          <Button type="submit" variant="primary" loading={pending === "save"} disabled={Math.abs(total - item.qty) > 1e-9 || (dearer && !reason.trim())}>
+          <Button type="submit" variant="primary" loading={pending === "save"} disabled={Math.abs(total - item.qty) > 1e-9}>
             Save selection
           </Button>
         </>
@@ -223,7 +224,7 @@ function SelectDialog({ item, cheapest, onClose }: { item: InquiryItem; cheapest
                 <input
                   aria-label={`Quantity from ${o.supplier.name}`}
                   inputMode="decimal"
-                  className="h-8 w-full rounded border border-line-strong bg-surface px-2 text-right text-[13px] tabular-nums"
+                  className="h-9 w-full rounded border border-line-strong bg-surface px-2 text-right text-[13px] tabular-nums"
                   value={split[o.id]}
                   onChange={(e) => setSplit((s) => ({ ...s, [o.id]: e.target.value }))}
                 />
@@ -237,7 +238,7 @@ function SelectDialog({ item, cheapest, onClose }: { item: InquiryItem; cheapest
         <TextAreaField
           label="Reason for choice"
           required={dearer}
-          hint={dearer ? "Required: a dearer offer than the cheapest valid one is chosen." : "Optional"}
+          hint={dearer ? "Needed because a dearer offer than the cheapest valid one is chosen." : "Optional"}
           value={reason}
           onChange={(e) => setReason(e.target.value)}
           rows={2}

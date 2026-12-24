@@ -6,10 +6,11 @@ import { Activities, Attachments } from "@/components/erp/record-extras";
 import { Loaded, Panel, post, put, useAction, useApi } from "@/components/erp/kit";
 import { PageContainer, PageHead } from "@/components/layout/page";
 import { Button } from "@/components/ui/button";
-import { CheckboxField, TextAreaField, TextField } from "@/components/ui/form-field";
+import { CheckboxField, RequiredNote, TextAreaField, TextField } from "@/components/ui/form-field";
 import { FieldGrid } from "@/components/ui/section";
 import { useSaveShortcut } from "@/hooks/use-save-shortcut";
 import { useSession } from "@/lib/auth/session";
+import { formComplete } from "@/lib/form-check";
 
 interface Supplier {
   id?: string;
@@ -43,6 +44,7 @@ function SupplierForm({ initial }: { initial: Supplier }) {
   const editable = can(initial.id ? "masters:edit" : "masters:create");
 
   async function save() {
+    if (!formComplete("supplier-form")) return;
     const body = { name: f.name, contactPerson: f.contactPerson, phone: f.phone, email: f.email, address: f.address, country: f.country, paymentTerms: f.paymentTerms, notes: f.notes, isActive: f.isActive };
     const saved = await act("save", () => (initial.id ? put<{ id: string }>(`/api/masters/suppliers/${initial.id}`, body) : post<{ id: string }>("/api/masters/suppliers", body)), "Supplier saved");
     if (saved && !initial.id) router.replace(`/masters/suppliers/${saved.id}`);
@@ -62,7 +64,8 @@ function SupplierForm({ initial }: { initial: Supplier }) {
           )
         }
       />
-      <form onSubmit={(e) => { e.preventDefault(); void save(); }}>
+      <form id="supplier-form" className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+        <RequiredNote />
         <fieldset disabled={!editable}>
           <Panel title="Supplier">
             <FieldGrid className="lg:grid-cols-3">

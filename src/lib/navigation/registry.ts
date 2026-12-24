@@ -1,4 +1,6 @@
 import { Boxes, Building2, Gift, Landmark, Settings, ShoppingBag, ShoppingCart, Truck, Users, Warehouse, Gavel, Ship } from "lucide-react";
+import type { Business } from "@/generated/prisma/client";
+import { businessInfo } from "@/lib/business";
 import { can } from "@/lib/permissions";
 import type { Breadcrumb, NavLink, NavRoute, Workspace } from "./types";
 
@@ -39,6 +41,9 @@ const giftsWorkspace: Workspace = {
     {
       label: "Reports",
       links: [
+        { label: "Daily Quotation Report", href: "/gifts/reports/daily", description: "Inquiries received and quotations sent on a day", keywords: ["today", "rfq", "submitted"] },
+        { label: "Inquiry Results", href: "/gifts/reports/inquiries", description: "Won, lost and pending per employee and customer, and why inquiries are lost", keywords: ["rfq", "lost", "conversion", "win rate", "employee"] },
+        { label: "Targets & Condition", href: "/gifts/reports/targets", description: "Monthly targets and how the business stands", keywords: ["goal", "good", "bad", "score"], permission: "profit:view" },
         { label: "Order Profitability", href: "/gifts/reports/profitability", description: "Weekly, monthly and PO-wise cost and profit or loss", keywords: ["weekly", "monthly", "loss"], permission: "profit:view" },
         { label: "Best & Lost Items", href: "/gifts/reports/items", description: "What sells best, what was lost and why", keywords: ["lost", "reason", "top"], permission: "profit:view" },
         { label: "Customer Pricing History", href: "/gifts/reports/pricing", description: "What each customer was quoted and sold", permission: "profit:view" },
@@ -65,10 +70,15 @@ const purchaseWorkspace: Workspace = {
   permission: "purchase:view",
   cards: [
     {
-      label: "Purchasing",
+      label: "Orders & Receipts",
       links: [
         { label: "Purchase Orders", href: "/purchase/orders", keywords: ["po"] },
         { label: "Goods Receipts", href: "/purchase/receipts", keywords: ["grn"] },
+      ],
+    },
+    {
+      label: "Supplier Accounts",
+      links: [
         { label: "Supplier Payments", href: "/purchase/payments", permission: "finance:view" },
       ],
     },
@@ -107,7 +117,7 @@ const mastersWorkspace: Workspace = {
   permission: "masters:view",
   cards: [
     {
-      label: "Masters",
+      label: "Shared Records",
       links: [
         { label: "Customers", href: "/masters/customers", keywords: ["crm", "client"] },
         { label: "Suppliers", href: "/masters/suppliers", keywords: ["vendor"] },
@@ -173,7 +183,7 @@ const adminWorkspace: Workspace = {
   permission: "admin:view",
   cards: [
     {
-      label: "Administration",
+      label: "Users & Controls",
       links: [
         { label: "Users & Roles", href: "/admin/users" },
         { label: "Settings & Approval Limits", href: "/admin/settings", keywords: ["margin", "company"] },
@@ -204,12 +214,17 @@ export const workspaces: readonly Workspace[] = [
 /** Listed under "Setup" in the sidebar. */
 export const SETUP_WORKSPACES: ReadonlySet<string> = new Set(["masters", "admin"]);
 
-/** The menus as a role may see them: modules and links it holds the permission for. */
-export function workspacesFor(role: string | undefined): Workspace[] {
+/**
+ * The menus as a role may see them in a business: modules and links it holds the permission
+ * for. A business that is not built yet has only its own "Soon" entry and the shared setup.
+ */
+export function workspacesFor(role: string | undefined, business: Business): Workspace[] {
   if (!role) return [];
+  const { workspace: own, ready } = businessInfo(business);
+  const inBusiness = (ws: Workspace) => SETUP_WORKSPACES.has(ws.id) || (ready ? ws.id === own || (ws.status === "active" && ws.id !== "gifts") : ws.id === own);
   const allowed = (link: NavLink, ws: Workspace) => can(role, link.permission ?? ws.permission ?? "authenticated");
   return workspaces
-    .filter((ws) => ws.status === "planned" || can(role, ws.permission ?? "authenticated"))
+    .filter((ws) => inBusiness(ws) && (ws.status === "planned" || can(role, ws.permission ?? "authenticated")))
     .map((ws) => ({
       ...ws,
       shortcuts: ws.shortcuts?.filter((l) => allowed(l, ws)),
@@ -226,6 +241,7 @@ export function searchEntries(list: readonly Workspace[] = workspaces): SearchEn
   entries.set("/", { label: "Dashboard", href: "/", group: "Workspaces", description: "Management dashboard", keywords: ["home"] });
   entries.set("/approvals", { label: "Approvals", href: "/approvals", group: "Workspaces", description: "Quotations and purchase orders waiting for approval", keywords: ["approve", "pending"] });
   entries.set("/notifications", { label: "Notifications", href: "/notifications", group: "Workspaces", description: "Everything that concerns you", keywords: ["alerts", "bell"] });
+  entries.set("/profile", { label: "My profile", href: "/profile", group: "Workspaces", description: "Your name, contact details and password", keywords: ["account", "password", "phone", "email"] });
   for (const workspace of list) {
     if (workspace.status !== "active") continue;
     entries.set(workspace.href, { label: workspace.label, href: workspace.href, description: workspace.description, group: "Workspaces" });
@@ -263,3 +279,8 @@ export function resolveBreadcrumbs(pathname: string, list: readonly Workspace[] 
   const parent = route.parent ? links.find((item) => item.href === route.parent) : undefined;
   return [...crumbs, ...(parent ? [{ label: parent.label, href: parent.href }] : []), { label: route.label, href: pathname }];
 }
+
+/** Is this the page of the link, or one below it? Module landing pages match only themselves. */
+export const isWithin = (pathname: string | null, href: string) => pathname === href || !!pathname?.startsWith(`${href}/`);
+export const isPageActive = (pathname: string | null, href: string, exact = false) =>
+  exact || workspaces.some((workspace) => workspace.href === href) ? pathname === href : isWithin(pathname, href);

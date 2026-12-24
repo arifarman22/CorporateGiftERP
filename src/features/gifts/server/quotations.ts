@@ -12,6 +12,10 @@ import { ROLE_LABELS } from "@/lib/permissions";
 import { db, transaction, type Tx } from "@/lib/prisma/client";
 import { amount, dateField, optionalDate, optionalText, uuid } from "@/lib/validation";
 import { unitCostOf } from "./inquiries";
+import { assertNewPo } from "./orders";
+
+/** Written on a quotation when it goes to the customer; the daily report counts these. */
+export const SENT_EVENT = "Sent to customer";
 
 const today = () => new Date(new Date().toISOString().slice(0, 10));
 
@@ -167,7 +171,7 @@ export async function decideQuotation(id: string, input: z.infer<typeof decision
   });
 }
 
-export async function sendQuotation(id: string) {
+export async function sendQuotation(id: string, actor: Actor) {
   return transaction(async (tx) => {
     const q = await tx.giftQuotation.findUnique({ where: { id } });
     if (!q) throw notFound("Quotation");
@@ -175,6 +179,7 @@ export async function sendQuotation(id: string) {
     if (q.status === "PENDING_APPROVAL") throw badRequest("The low margin is still waiting for approval.");
     if (q.status !== "APPROVED") throw badRequest("Only an approved quotation can be sent.");
     await tx.giftInquiry.update({ where: { id: q.inquiryId }, data: { status: "QUOTED" } });
+    await recordApproval(tx, actor, { entityType: "GIFT_QUOTATION", entityId: id, action: SENT_EVENT, decision: "DONE" });
     return tx.giftQuotation.update({ where: { id }, data: { status: "SENT" } });
   });
 }
@@ -281,6 +286,7 @@ export async function acceptQuotation(id: string, input: z.infer<typeof acceptSc
     if (!q) throw notFound("Quotation");
     if (q.status !== "SENT") throw badRequest(q.status === "EXPIRED" ? "This quotation has expired; make a new revision." : "Only a sent quotation can be accepted.");
     if (q.order) throw badRequest(`Order ${q.order.no} already exists for this quotation.`);
+    await assertNewPo(tx, q.customerId, input.customerPoNo);
     const date = today();
     const items = [];
     for (const item of await confirmedLines(tx, q, input.items, actor)) {

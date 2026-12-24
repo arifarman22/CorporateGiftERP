@@ -10,6 +10,7 @@ import { SearchSelectField, SelectField, TextAreaField, TextField } from "@/comp
 import { FieldGrid } from "@/components/ui/section";
 import { useSession } from "@/lib/auth/session";
 import { todayIso } from "@/lib/validation";
+import { POSITIVE, SIGNED } from "@/lib/form-check";
 
 interface Row {
   id: string;
@@ -84,7 +85,7 @@ function AdjustDialog({ kind, onClose }: { kind: "ADJUST" | "TRANSFER"; onClose:
       footer={
         <>
           <Button onClick={() => onClose(false)}>Cancel</Button>
-          <Button type="submit" variant="primary" loading={pending === "save"} disabled={!f.reason.trim()}>
+          <Button type="submit" variant="primary" loading={pending === "save"}>
             {kind === "TRANSFER" ? "Transfer" : "Post adjustment"}
           </Button>
         </>
@@ -93,10 +94,10 @@ function AdjustDialog({ kind, onClose }: { kind: "ADJUST" | "TRANSFER"; onClose:
       <FieldGrid>
         <SearchSelectField label="Product" required value={f.productId} options={[{ value: "", label: "Choose a product" }, ...options(lookups?.products)]} onChange={(e) => set({ productId: e.target.value })} className="md:col-span-2" />
         <SelectField label={kind === "TRANSFER" ? "From warehouse" : "Warehouse"} required value={f.warehouseId} options={wh} onChange={(e) => set({ warehouseId: e.target.value })} />
-        {kind === "TRANSFER" ? <SelectField label="To warehouse" required value={f.toWarehouseId} options={wh} onChange={(e) => set({ toWarehouseId: e.target.value })} /> : <TextField label="Date" type="date" value={f.date} onChange={(e) => set({ date: e.target.value })} />}
-        <TextField label={kind === "TRANSFER" ? "Quantity" : "Quantity (+ / −)"} required inputMode="decimal" value={f.qty} onChange={(e) => set({ qty: e.target.value })} />
+        {kind === "TRANSFER" ? <SelectField label="To warehouse" required value={f.toWarehouseId} options={wh} onChange={(e) => set({ toWarehouseId: e.target.value })} /> : <TextField label="Date" type="date" required value={f.date} onChange={(e) => set({ date: e.target.value })} />}
+        <TextField label={kind === "TRANSFER" ? "Quantity" : "Quantity (+ / −)"} required {...(kind === "TRANSFER" ? POSITIVE : SIGNED)} inputMode="decimal" value={f.qty} onChange={(e) => set({ qty: e.target.value })} />
         {kind === "ADJUST" && Number(f.qty) > 0 && <TextField label="Unit cost" inputMode="decimal" value={f.unitCost} onChange={(e) => set({ unitCost: e.target.value })} hint="Empty = current average cost" />}
-        {kind === "TRANSFER" && <TextField label="Date" type="date" value={f.date} onChange={(e) => set({ date: e.target.value })} />}
+        {kind === "TRANSFER" && <TextField label="Date" type="date" required value={f.date} onChange={(e) => set({ date: e.target.value })} />}
         <TextAreaField label="Reason" required value={f.reason} onChange={(e) => set({ reason: e.target.value })} rows={2} className="md:col-span-2" />
       </FieldGrid>
     </Dialog>

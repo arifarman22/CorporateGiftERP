@@ -3,6 +3,8 @@ import { db } from "@/lib/prisma/client";
 import { todayIso } from "@/lib/validation";
 
 const DAY = 86_400_000;
+/** An order without a delivery date is due this many days after the customer's PO. */
+const NO_DATE_DAYS = 45;
 
 export interface ReminderFilter {
   customerId?: string;
@@ -51,6 +53,8 @@ export async function listReminders({ customerId, ownerId, days }: ReminderFilte
         no: true,
         status: true,
         customerPoNo: true,
+        customerPoDate: true,
+        date: true,
         deliveryDate: true,
         billSubmissionDate: true,
         customer,
@@ -93,7 +97,14 @@ export async function listReminders({ customerId, ownerId, days }: ReminderFilte
       }),
     ]),
     quotations: sorted(inquiries.filter((i) => i.status !== "QUOTED" && soon(i.dueDate)).map((i) => fromInquiry(i, i.dueDate))),
-    deliveries: sorted(orders.filter((o) => o.status !== "DELIVERED" && soon(o.deliveryDate)).map((o) => fromOrder(o, o.deliveryDate))),
+    deliveries: sorted(
+      orders.flatMap((o) => {
+        const due = o.deliveryDate ?? new Date((o.customerPoDate ?? o.date).getTime() + NO_DATE_DAYS * DAY);
+        if (o.status === "DELIVERED" || !soon(due)) return [];
+        const row = fromOrder(o, due);
+        return [o.deliveryDate ? row : { ...row, note: [row.note, `no delivery date set, ${NO_DATE_DAYS} days after the PO`].filter(Boolean).join(" · ") }];
+      }),
+    ),
     // Not fully billed and the submission date has come, or goods delivered with no date agreed.
     bills: sorted(
       orders.flatMap((o) => {

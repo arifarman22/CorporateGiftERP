@@ -9,6 +9,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { SearchSelectField, SelectField, TextAreaField, TextField } from "@/components/ui/form-field";
 import { FieldGrid } from "@/components/ui/section";
 import { todayIso } from "@/lib/validation";
+import { POSITIVE } from "@/lib/form-check";
 
 export interface Sample {
   id: string;
@@ -104,12 +105,12 @@ function NewSample({ inquiryId, onClose }: { inquiryId: string; onClose: (saved:
     >
       <FieldGrid>
         <TextField label="Description" required value={f.description} onChange={(e) => set({ description: e.target.value })} className="md:col-span-2" />
-        <SearchSelectField label="Supplier" value={f.supplierId} options={[{ value: "", label: "None" }, ...options(lookups?.suppliers)]} onChange={(e) => set({ supplierId: e.target.value })} />
+        <SearchSelectField label="Supplier" required={f.paidFrom === "PAYABLE" && Number(f.cost) > 0} value={f.supplierId} options={[{ value: "", label: "None" }, ...options(lookups?.suppliers)]} onChange={(e) => set({ supplierId: e.target.value })} />
         <TextField label="Requested on" type="date" required value={f.requestedAt} onChange={(e) => set({ requestedAt: e.target.value })} />
-        <TextField label="Quantity" inputMode="decimal" value={f.qty} onChange={(e) => set({ qty: e.target.value })} />
+        <TextField label="Quantity" required {...POSITIVE} inputMode="decimal" value={f.qty} onChange={(e) => set({ qty: e.target.value })} />
         <TextField label="Cost (BDT)" inputMode="decimal" value={f.cost} onChange={(e) => set({ cost: e.target.value })} hint="Posted to sample costs when the sample is received" />
         <SelectField
-          label="Paid from"
+          label="Paid from" required
           value={f.paidFrom}
           options={[
             { value: "PAYABLE", label: "Owed to supplier" },
@@ -148,12 +149,12 @@ function UpdateSample({ sample, onClose }: { sample: Sample; onClose: (saved: bo
     >
       <div className="flex flex-col gap-4">
         <SelectField
-          label="Status"
+          label="Status" required
           value={f.status}
           options={["REQUESTED", "RECEIVED", "APPROVED", "REJECTED"].map((s) => ({ value: s, label: s.charAt(0) + s.slice(1).toLowerCase() }))}
           onChange={(e) => set({ status: e.target.value })}
         />
-        <TextField label="Date" type="date" value={f.date} onChange={(e) => set({ date: e.target.value })} />
+        <TextField label="Date" type="date" required value={f.date} onChange={(e) => set({ date: e.target.value })} />
         <TextField label="Final cost (BDT)" inputMode="decimal" value={f.cost} disabled={sample.status !== "REQUESTED"} hint={sample.status !== "REQUESTED" ? "Cost is posted and locked" : undefined} onChange={(e) => set({ cost: e.target.value })} />
         <TextAreaField label="Customer feedback" value={f.customerFeedback} onChange={(e) => set({ customerFeedback: e.target.value })} rows={3} />
         <TextAreaField label="Notes" value={f.notes} onChange={(e) => set({ notes: e.target.value })} rows={2} />

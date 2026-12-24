@@ -40,9 +40,9 @@ export function PrintDoc({
   const company = useCompany()?.company;
   return (
     <div className="hidden bg-white text-[12px] text-black print:block">
-      <header className="flex items-start justify-between border-b-2 border-teal-700 pb-3">
+      <header className="flex items-start justify-between border-b-2 border-[#12468a] pb-3">
         <div>
-          <p className="text-xl font-bold text-teal-800">{company?.name ?? "Pharma Logics"}</p>
+          <p className="text-xl font-bold text-[#0b2b5c]">{company?.name ?? "Pharma Logics"}</p>
           {company?.address && <p className="whitespace-pre-line">{company.address}</p>}
           <p>{[company?.phone, company?.email].filter(Boolean).join(" · ")}</p>
           {company?.binNo && <p>BIN: {company.binNo}</p>}

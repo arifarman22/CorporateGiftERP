@@ -2,6 +2,7 @@ import { unstable_rethrow } from "next/navigation";
 import { z, ZodError, type ZodType } from "zod";
 import { Prisma } from "@/generated/prisma/client";
 import { auditPayload, auditRequest } from "@/lib/audit";
+import { auditSnapshot } from "@/lib/audit-changes";
 import { requireActor, type Actor, type Permission } from "@/lib/auth/actor";
 import { AppError, badRequest, notFound, type ApiErrorBody } from "./errors";
 
@@ -18,8 +19,9 @@ export function apiHandler<C>(permission: Permission, handler: Handler<C>) {
     try {
       actor = await requireActor(request, permission);
       payload = await auditPayload(request);
+      const before = await auditSnapshot(request, actor.id);
       const response = await handler(request, context, actor);
-      await auditRequest(request, response, actor, payload);
+      await auditRequest(request, response, actor, payload, before);
       return response;
     } catch (error) {
       unstable_rethrow(error);

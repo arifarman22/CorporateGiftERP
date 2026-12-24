@@ -3,19 +3,22 @@
 import { ShieldAlert, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Suspense, useEffect, useState, type ReactNode } from "react";
+import { Suspense, useCallback, useEffect, useState, type ReactNode } from "react";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { PageLoader } from "@/components/ui/spinner";
 import { ToastProvider } from "@/components/ui/toast";
 import { SessionProvider, useSession } from "@/lib/auth/session";
+import { businessInfo } from "@/lib/business";
 import { cn } from "@/lib/cn";
-import { findWorkspace, workspaceLinks } from "@/lib/navigation/registry";
+import { findWorkspace, SETUP_WORKSPACES, workspaceLinks } from "@/lib/navigation/registry";
 import { watchPinnedColumns } from "@/lib/pinned-columns";
 import { Awesomebar } from "./awesomebar";
 import { BackButton } from "./back-button";
+import { BusinessNotReady } from "./business-not-ready";
 import { Navbar } from "./navbar";
 import { PageContainer } from "./page";
 import { Sidebar, SidebarNav } from "./sidebar";
+import { SidebarRail } from "./sidebar-rail";
 
 export function AppShell({ children }: { children: ReactNode }) {
   return (
@@ -29,10 +32,32 @@ export function AppShell({ children }: { children: ReactNode }) {
   );
 }
 
+const MENU_KEY = "pl_menu_collapsed";
+
+/** Whether the menu shows icons only; remembered in this browser. */
+function useCollapsedMenu() {
+  const [collapsed, setCollapsed] = useState(() => {
+    try {
+      return typeof window !== "undefined" && localStorage.getItem(MENU_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const toggle = useCallback(() => setCollapsed((v) => !v), []);
+  useEffect(() => {
+    try {
+      localStorage.setItem(MENU_KEY, collapsed ? "1" : "0");
+    } catch {
+      // Private windows may refuse storage; the menu still works.
+    }
+  }, [collapsed]);
+  return [collapsed, toggle] as const;
+}
+
 function ShellInner({ children }: { children: ReactNode }) {
   const { user, loading } = useSession();
   const router = useRouter();
-  const [sidebarHidden, setSidebarHidden] = useState(false);
+  const [collapsed, toggleCollapsed] = useCollapsedMenu();
   const [searchOpen, setSearchOpen] = useState(false);
   const pathname = usePathname();
   const [drawerPath, setDrawerPath] = useState<string | null>(null);
@@ -72,12 +97,12 @@ function ShellInner({ children }: { children: ReactNode }) {
         setSearchOpen(true);
       } else if (key === "b") {
         event.preventDefault();
-        setSidebarHidden((v) => !v);
+        toggleCollapsed();
       }
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [toggleCollapsed]);
 
   if (loading || user === null) return <PageLoader label={loading ? "Loading Pharma Logics ERP…" : "Redirecting to sign in…"} />;
 
@@ -89,21 +114,24 @@ function ShellInner({ children }: { children: ReactNode }) {
 
       <div className="sticky top-0 z-30 print:hidden">
         <Navbar
-          sidebarHidden={sidebarHidden}
+          collapsed={collapsed}
           drawerOpen={drawerOpen}
-          onToggleSidebar={() => {
-            if (window.matchMedia("(min-width: 1024px)").matches) setSidebarHidden((v) => !v);
-            else setDrawerOpen((v) => !v);
-          }}
+          onToggleSidebar={toggleCollapsed}
+          onToggleDrawer={() => setDrawerOpen((v) => !v)}
           onOpenSearch={() => setSearchOpen(true)}
         />
       </div>
 
       <div className="flex">
-        <aside className={cn("sticky top-14 hidden h-[calc(100dvh-3.5rem)] w-64 shrink-0 overflow-y-auto border-r border-line bg-surface print:hidden", !sidebarHidden && "lg:block")}>
-          <Suspense fallback={<SidebarNav pathname={null} />}>
-            <Sidebar />
-          </Suspense>
+        {/* Above the sticky page headers (z-20), so the pages of an icon open over them. */}
+        <aside className={cn("sticky top-14 z-25 hidden h-[calc(100dvh-3.5rem)] shrink-0 overflow-y-auto border-r border-line bg-surface lg:block print:hidden", collapsed ? "w-16 [scrollbar-width:none]" : "w-64")}>
+          {collapsed ? (
+            <SidebarRail />
+          ) : (
+            <Suspense fallback={<SidebarNav pathname={null} />}>
+              <Sidebar />
+            </Suspense>
+          )}
         </aside>
 
         {drawerOpen && (
@@ -143,9 +171,10 @@ function ShellInner({ children }: { children: ReactNode }) {
  * refuses the same requests, so this is only the friendly face of the server rule.
  */
 function PageGuard({ pathname, children }: { pathname: string; children: ReactNode }) {
-  const { workspaces } = useSession();
+  const { workspaces, business } = useSession();
   const area = findWorkspace(pathname);
   if (!area) return <>{children}</>;
+  if (!SETUP_WORKSPACES.has(area.id) && !businessInfo(business).ready) return <BusinessNotReady page={area.label} />;
   const mine = workspaces.find((w) => w.id === area.id);
   const listed = workspaceLinks(area).find((l) => l.href === pathname);
   const allowed = mine && (!listed || workspaceLinks(mine).some((l) => l.href === pathname));

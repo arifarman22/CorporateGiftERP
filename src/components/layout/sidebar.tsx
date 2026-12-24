@@ -6,12 +6,9 @@ import { usePathname } from "next/navigation";
 import { useId, useState, type ReactNode } from "react";
 import { cn } from "@/lib/cn";
 import { useSession } from "@/lib/auth/session";
-import { findWorkspace, SETUP_WORKSPACES, workspaces as allWorkspaces } from "@/lib/navigation/registry";
+import { businessInfo } from "@/lib/business";
+import { findWorkspace, isPageActive, isWithin, SETUP_WORKSPACES } from "@/lib/navigation/registry";
 import type { NavLink, Workspace } from "@/lib/navigation/types";
-
-const isWithin = (pathname: string | null, href: string) => pathname === href || !!pathname?.startsWith(`${href}/`);
-const isPageActive = (pathname: string | null, href: string, exact = false) =>
-  exact || allWorkspaces.some((workspace) => workspace.href === href) ? pathname === href : isWithin(pathname, href);
 
 export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   return <SidebarNav pathname={usePathname()} onNavigate={onNavigate} />;
@@ -19,23 +16,22 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
 
 /**
  * Three-level menu: module (icon) › group (● bullet) › page (○ bullet). Only modules and
- * pages the user may open are listed; planned business modules show as "Soon".
+ * pages the user may open are listed; the menus are those of the business picked in the navbar.
  */
 export function SidebarNav({ pathname, onNavigate }: { pathname: string | null; onNavigate?: () => void }) {
   const current = pathname === null ? undefined : findWorkspace(pathname);
-  const { workspaces: visible, can } = useSession();
+  const { workspaces: visible, business, can } = useSession();
   const setup = visible.filter((w) => SETUP_WORKSPACES.has(w.id));
-  const active = visible.filter((w) => !SETUP_WORKSPACES.has(w.id) && w.status === "active");
-  const planned = visible.filter((w) => w.status === "planned");
+  const modules = visible.filter((w) => !SETUP_WORKSPACES.has(w.id));
 
   return (
     <nav aria-label="Modules" className="flex flex-col bg-surface px-2 py-2.5 text-[13.5px]">
       <TopLink href="/" label="Dashboard" icon={<House />} active={pathname === "/"} onNavigate={onNavigate} />
       {can("gifts:view") && <TopLink href="/approvals" label="Approvals" icon={<Stamp />} active={pathname === "/approvals"} onNavigate={onNavigate} />}
 
-      <SectionLabel>Corporate Gifts</SectionLabel>
+      <SectionLabel>{businessInfo(business).label}</SectionLabel>
       <ul className="flex flex-col gap-0.5">
-        {active.map((workspace) => (
+        {modules.map((workspace) => (
           <WorkspaceItem key={workspace.id} workspace={workspace} active={current?.id === workspace.id} pathname={pathname} onNavigate={onNavigate} />
         ))}
       </ul>
@@ -46,17 +42,6 @@ export function SidebarNav({ pathname, onNavigate }: { pathname: string | null; 
           <ul className="flex flex-col gap-0.5">
             {setup.map((workspace) => (
               <WorkspaceItem key={workspace.id} workspace={workspace} active={current?.id === workspace.id} pathname={pathname} onNavigate={onNavigate} />
-            ))}
-          </ul>
-        </>
-      )}
-
-      {planned.length > 0 && (
-        <>
-          <SectionLabel>Later releases</SectionLabel>
-          <ul className="flex flex-col gap-0.5">
-            {planned.map((workspace) => (
-              <WorkspaceItem key={workspace.id} workspace={workspace} active={false} pathname={pathname} onNavigate={onNavigate} />
             ))}
           </ul>
         </>
@@ -72,7 +57,7 @@ function TopLink({ href, label, icon, active, onNavigate }: { href: string; labe
       aria-current={active ? "page" : undefined}
       onClick={onNavigate}
       className={cn(
-        "flex min-h-7.5 items-center gap-2.5 rounded-md px-2 py-1 transition-colors focus-visible:outline-2",
+        "flex min-h-9 items-center gap-2.5 rounded-md px-2 py-1 transition-colors focus-visible:outline-2",
         active ? "nav-current bg-accent-soft font-semibold text-accent-strong dark:text-accent" : "text-ink-muted hover:bg-control hover:text-ink",
       )}
     >
@@ -97,7 +82,7 @@ function WorkspaceItem({ workspace, active, pathname, onNavigate }: { workspace:
   if (workspace.status === "planned") {
     return (
       <li>
-        <span aria-disabled="true" title={`${workspace.label} is coming soon`} className="flex min-h-7.5 py-1 cursor-default items-center gap-2 rounded-md px-1.5 text-ink-faint">
+        <span aria-disabled="true" title={`${workspace.label} is coming soon`} className="flex min-h-9 py-1 cursor-default items-center gap-2 rounded-md px-1.5 text-ink-faint">
           <IconTile muted>
             <Icon />
           </IconTile>
@@ -109,8 +94,8 @@ function WorkspaceItem({ workspace, active, pathname, onNavigate }: { workspace:
   }
 
   const cards = workspace.cards ?? [];
-  // Flat page lists (Sales) and unnamed cards sit directly under the module.
-  const flat: readonly NavLink[] | null = workspace.sidebarLinks ?? null;
+  // A module with a single group lists its pages directly: the group name would only repeat the module's.
+  const flat: readonly NavLink[] | null = workspace.sidebarLinks ?? (cards.length === 1 ? cards[0].links : null);
   if (cards.length === 0 && (!flat || flat.length === 0)) {
     const external = workspace.href.startsWith("http");
     return (
@@ -121,7 +106,7 @@ function WorkspaceItem({ workspace, active, pathname, onNavigate }: { workspace:
           rel={external ? "noopener noreferrer" : undefined}
           onClick={onNavigate}
           className={cn(
-            "flex min-h-7.5 py-1 w-full items-center gap-2.5 rounded-md px-2 transition-colors focus-visible:outline-2",
+            "flex min-h-9 py-1 w-full items-center gap-2.5 rounded-md px-2 transition-colors focus-visible:outline-2",
             active ? "text-ink" : "text-ink-muted hover:bg-control hover:text-ink",
           )}
         >
@@ -147,7 +132,7 @@ function WorkspaceItem({ workspace, active, pathname, onNavigate }: { workspace:
             <Chevron open={open} />
           </>
         )}
-        triggerClass={cn("min-h-7.5 py-1 gap-2.5 px-2", active ? "text-ink" : "text-ink-muted hover:bg-control hover:text-ink")}
+        triggerClass={cn("min-h-9 py-1 gap-2.5 px-2", active ? "text-ink" : "text-ink-muted hover:bg-control hover:text-ink")}
       >
         {/* Guide line runs from the module icon down through its groups. */}
         <ul className="mt-0.5 mb-1 ml-[1.25rem] flex flex-col gap-px border-l border-line pl-1.5">
@@ -235,7 +220,7 @@ function GroupItem({ label, links, groupHref, pathname, onNavigate }: { label: s
     <li>
       <Collapsible
         active={active}
-        triggerClass={cn("min-h-7 py-1 gap-2 pr-2 pl-1.5 text-[13.5px]", active ? "text-ink" : "text-ink-muted hover:bg-control hover:text-ink")}
+        triggerClass={cn("min-h-8 py-1 gap-2 pr-2 pl-1.5 text-[13.5px]", active ? "text-ink" : "text-ink-muted hover:bg-control hover:text-ink")}
         trigger={(open) => (
           <>
             <FirstLine>
@@ -270,7 +255,7 @@ function PageLink({ link, pathname, onNavigate, level }: { link: NavLink; pathna
         title={link.description}
         className={cn(
           "flex items-center gap-2 rounded-md pr-2 transition-colors focus-visible:outline-2",
-          level === 1 ? "min-h-7 py-1 pl-1.5 text-[13.5px]" : "min-h-6.5 py-1 pl-1.5 text-[13px]",
+          level === 1 ? "min-h-8 py-1 pl-1.5 text-[13.5px]" : "min-h-8 py-1 pl-1.5 text-[13px]",
           active ? "nav-current bg-accent-soft font-semibold text-accent-strong dark:text-accent" : "text-ink-muted hover:bg-control hover:text-ink",
         )}
       >

@@ -35,7 +35,7 @@ export function PageHead({ title, indicator, subtitle, actions, breadcrumbs, cla
             <h1 className="line-clamp-2 text-lg font-bold tracking-tight break-words text-ink sm:truncate sm:text-xl">{title}</h1>
             {indicator}
           </div>
-          {subtitle && <p className="mt-0.5 line-clamp-2 text-[13px] text-ink-muted sm:truncate">{subtitle}</p>}
+          {subtitle && <p className="mt-0.5 line-clamp-2 text-[13px] text-ink-muted">{subtitle}</p>}
         </div>
         {actions && (
           <div data-page-actions className="flex flex-wrap items-center gap-2 max-sm:w-full max-sm:border-t max-sm:border-line max-sm:pt-2.5">

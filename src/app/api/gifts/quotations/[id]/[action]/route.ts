@@ -31,7 +31,7 @@ export const POST = apiHandler("gifts:edit", async (request, { params }: Ctx, ac
       await requireActor(request, "gifts:approve");
       return ok(await decideQuotation(id, await parseJson(request, decisionSchema), actor));
     case "send":
-      return ok(await sendQuotation(id));
+      return ok(await sendQuotation(id, actor));
     case "revise":
       return ok(await reviseQuotation(id, actor), 201);
     case "reject":

@@ -1,11 +1,12 @@
 "use client";
 
-import { ArrowDownNarrowWide, ArrowUpNarrowWide, ChevronDown, Search } from "lucide-react";
+import { ArrowDownNarrowWide, ArrowUpNarrowWide, ChevronDown, ChevronsUpDown, Search } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState, type MouseEvent, type ReactNode } from "react";
 import { cn } from "@/lib/cn";
 import { formatDateTime, shortTimeAgo } from "@/lib/format";
-import { Button, buttonClasses } from "./button";
+import { buttonClasses } from "./button";
 import { DropdownMenu, type MenuItem } from "./dropdown-menu";
 import { CONTROL, Checkbox } from "./form-field";
 import { InfiniteScrollFooter, SCROLL_BATCH, useGrowingList } from "./infinite-scroll";
@@ -44,8 +45,7 @@ interface DataTableProps<T> {
   /** Rows added per scroll step; the first entry is used (kept for callers that once chose page sizes). */
   pages?: readonly number[];
   /**
-   * Report grid (Managerium-style lists): no selection column and no sort bar — a sortable
-   * column sorts from its header — with sentence-case headings and a ruled total row.
+   * Report grid (Managerium-style lists): sentence-case headings and a ruled total row.
    */
   sheet?: boolean;
 }
@@ -67,9 +67,9 @@ const HIDE: Record<NonNullable<Column<unknown>["hideBelow"]>, string> = {
 };
 
 /**
- * ERPNext list view body: search, sort, selection with bulk actions and
- * infinite scroll (the next rows load as the user nears the bottom). Data is
- * filtered client-side.
+ * List view body: search, sorting from the column headings and infinite scroll (the next
+ * rows load as the user nears the bottom). Rows can be ticked only when there are bulk
+ * actions for them. Data is filtered client-side.
  */
 export function DataTable<T>({
   rows,
@@ -87,6 +87,9 @@ export function DataTable<T>({
   sheet = false,
 }: DataTableProps<T>) {
   const router = useRouter();
+  const selectable = !!bulkActions;
+  // Always on screen, so it carries the link that opens the record.
+  const linkColumn = columns.find((column) => !column.hideBelow)?.id;
   const [query, setQuery] = useState("");
   const sortable = useMemo(() => columns.filter((column) => column.sortValue), [columns]);
   const [sortBy, setSortBy] = useState<string>(modifiedAt ? MODIFIED : (sortable[0]?.id ?? ""));
@@ -142,60 +145,29 @@ export function DataTable<T>({
     router.push(rowHref(row));
   }
 
-  /** Sheet headers: the active column flips direction, another column becomes the sort. */
-  const sortFromHeader = (id: string) => {
-    if (sortBy === id) setDescending((value) => !value);
-    else setSortBy(id);
+  /** The active column flips direction; another starts at A (text) or the largest (numbers). */
+  const sortFromHeader = (column: Column<T>) => {
+    if (sortBy === column.id) return setDescending((value) => !value);
+    setSortBy(column.id);
+    setDescending(rows.length > 0 && typeof column.sortValue?.(rows[0]) === "number");
   };
-
-  const sortOptions = [
-    ...(modifiedAt ? [{ id: MODIFIED, label: "Last Updated On" }] : []),
-    ...sortable.map((column) => ({ id: column.id, label: column.header })),
-  ];
 
   return (
     <div className="flex flex-col">
-      {(search || (!sheet && sortOptions.length > 0)) && (
-        <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2.5">
+      {search && rows.length > 0 && (
+        <div className="flex flex-wrap items-center gap-3 border-b border-line p-3">
           {search && (
-            <label className="relative w-full sm:w-56">
+            <label className="relative w-full sm:w-80">
               <span className="sr-only">{search.placeholder}</span>
-              <Search aria-hidden="true" className="pointer-events-none absolute top-1.5 left-2 size-4 text-ink-faint" />
+              <Search aria-hidden="true" className="pointer-events-none absolute top-2.5 left-2.5 size-4 text-ink-faint" />
               <input
                 type="search"
                 value={query}
                 placeholder={search.placeholder}
                 onChange={(event) => setQuery(event.target.value)}
-                className={cn(CONTROL, "h-7 pl-7")}
+                className={cn(CONTROL, "h-9 pl-8")}
               />
             </label>
-          )}
-          {!sheet && sortOptions.length > 0 && (
-            <div className="ml-auto flex items-center">
-              <Button
-                size="icon"
-                className="rounded-r-none"
-                aria-label={descending ? "Sorted descending, switch to ascending" : "Sorted ascending, switch to descending"}
-                onClick={() => setDescending((value) => !value)}
-              >
-                {descending ? <ArrowDownNarrowWide /> : <ArrowUpNarrowWide />}
-              </Button>
-              <label className="relative">
-                <span className="sr-only">Sort by</span>
-                <select
-                  value={sortBy}
-                  onChange={(event) => setSortBy(event.target.value)}
-                  className="h-7 appearance-none rounded-l-none rounded-r border border-l-0 border-line-strong bg-surface pr-7 pl-2 text-xs font-medium text-ink hover:bg-hover focus-visible:outline-2"
-                >
-                  {sortOptions.map((option) => (
-                    <option key={option.id} value={option.id}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown aria-hidden="true" className="pointer-events-none absolute top-1.5 right-2 size-4 text-ink-faint" />
-              </label>
-            </div>
           )}
         </div>
       )}
@@ -204,14 +176,18 @@ export function DataTable<T>({
         rows.length === 0 ? (
           (emptyState ?? <EmptyState title="Nothing here yet" />)
         ) : (
-          <EmptyState title="No matching records">Try a different search.</EmptyState>
+          <EmptyState title={`Nothing matches “${query.trim()}”`}>
+            <button type="button" onClick={() => setQuery("")} className="font-semibold text-accent-strong underline underline-offset-2 dark:text-accent">
+              Clear the search
+            </button>
+          </EmptyState>
         )
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-left text-[13px]">
-            <thead className={cn("bg-grid-head text-grid-head-ink", sheet ? "text-xs" : "text-[12px]")}>
+          <table className="w-full border-collapse text-left text-[13px] [&_.font-mono]:whitespace-nowrap">
+            <thead className={cn("bg-grid-head text-grid-head-ink", sheet ? "text-xs" : "text-[13px]")}>
               <tr className={sheet ? "border-y border-grid-head-line" : "border-b-2 border-grid-head-rule"}>
-                {!sheet && (
+                {selectable && (
                   <th scope="col" className="w-10 border-r border-grid-head-line px-2.5 py-2">
                     <Checkbox
                       aria-label="Select all rows"
@@ -224,20 +200,15 @@ export function DataTable<T>({
                   <th
                     key={column.id}
                     scope="col"
-                    aria-sort={sheet && column.sortValue && sortBy === column.id ? (descending ? "descending" : "ascending") : undefined}
+                    aria-sort={column.sortValue && sortBy === column.id ? (descending ? "descending" : "ascending") : undefined}
                     className={cn(
-                      "border-r border-grid-head-line px-2.5 py-2 font-semibold whitespace-nowrap",
+                      "border-r border-grid-head-line px-2.5 py-2.5 font-semibold whitespace-nowrap last:border-r-0",
                       sheet && "first:border-l last:border-r",
                       column.hideBelow && HIDE[column.hideBelow],
                       column.className,
                     )}
                   >
-                    {sheet && column.sortValue ? (
-                      <button type="button" onClick={() => sortFromHeader(column.id)} className="inline-flex items-center gap-1 font-bold hover:underline focus-visible:outline-2">
-                        {column.header}
-                        {sortBy === column.id && (descending ? <ArrowDownNarrowWide aria-hidden="true" className="size-3.5" /> : <ArrowUpNarrowWide aria-hidden="true" className="size-3.5" />)}
-                      </button>
-                    ) : index === 0 && selectedCount > 0 ? (
+                    {index === 0 && selectedCount > 0 ? (
                       <span className="flex items-center gap-3">
                         <span className="font-bold normal-case">{selectedCount} selected</span>
                         {bulkActions && (
@@ -253,6 +224,17 @@ export function DataTable<T>({
                           />
                         )}
                       </span>
+                    ) : column.sortValue ? (
+                      <button type="button" title={`Sort by ${column.header.toLowerCase()}`} onClick={() => sortFromHeader(column)} className="group inline-flex items-center gap-1 rounded-sm hover:underline focus-visible:outline-2">
+                        {column.header}
+                        {sortBy !== column.id ? (
+                          <ChevronsUpDown aria-hidden="true" className="size-3 text-ink-faint opacity-50 group-hover:opacity-100" />
+                        ) : descending ? (
+                          <ArrowDownNarrowWide aria-hidden="true" className="size-3.5" />
+                        ) : (
+                          <ArrowUpNarrowWide aria-hidden="true" className="size-3.5" />
+                        )}
+                      </button>
                     ) : (
                       column.header
                     )}
@@ -279,7 +261,7 @@ export function DataTable<T>({
                       isSelected && "bg-accent-soft",
                     )}
                   >
-                    {!sheet && (
+                    {selectable && (
                       <td className="border-r border-grid-line px-2.5 py-2 align-top">
                         <Checkbox
                           aria-label={`Select ${getRowLabel(row)}`}
@@ -292,13 +274,19 @@ export function DataTable<T>({
                       <td
                         key={column.id}
                         className={cn(
-                          "border-r border-grid-line px-2.5 py-2 align-top text-ink",
+                          "border-r border-grid-line px-2.5 py-2.5 align-top text-ink last:border-r-0",
                           sheet && "first:border-l",
                           column.hideBelow && HIDE[column.hideBelow],
                           column.className,
                         )}
                       >
-                        {column.cell(row, rowIndex)}
+                        {rowHref && column.id === linkColumn ? (
+                          <Link href={rowHref(row)} aria-label={`Open ${getRowLabel(row)}`} className="block rounded-sm text-accent-strong hover:underline focus-visible:outline-2 dark:text-accent">
+                            {column.cell(row, rowIndex)}
+                          </Link>
+                        ) : (
+                          column.cell(row, rowIndex)
+                        )}
                       </td>
                     ))}
                     {modifiedAt && (
@@ -315,11 +303,11 @@ export function DataTable<T>({
             {footerCells && (
               <tfoot className={cn("bg-canvas text-ink", sheet ? "border-y border-grid-line font-bold" : "border-t border-line-strong font-medium")}>
                 <tr>
-                  {!sheet && <td className="py-2.5 pl-4" />}
+                  {selectable && <td className="py-2.5 pl-4" />}
                   {columns.map((column) => (
                     <td
                       key={column.id}
-                      className={cn(sheet ? "border-r border-grid-line px-2.5 py-1.5 first:border-l" : "py-2.5 pr-4", column.hideBelow && HIDE[column.hideBelow], column.className)}
+                      className={cn(sheet ? "border-r border-grid-line px-2.5 py-1.5 first:border-l" : "px-2.5 py-2.5", column.hideBelow && HIDE[column.hideBelow], column.className)}
                     >
                       {footerCells[column.id]}
                     </td>
