@@ -5,8 +5,7 @@ export function PageLoader({ label = "Loading…" }: { label?: string }) {
   return (
     <div role="status" aria-live="polite" className="flex min-h-dvh flex-col items-center justify-center gap-4 bg-canvas">
       <div className="inline-flex items-center justify-center rounded-xl border border-slate-200/80 bg-white px-4 py-2 shadow-xs dark:border-slate-700">
-        {/* eslint-disable-next-line @next/next/no-img-element -- same static logo as the login card */}
-        <img src="/logo.png" alt="BridgeOne ERP" className="h-8 w-auto object-contain" />
+        <span className="text-lg font-bold text-teal-800">Pharma Logics</span>
       </div>
       <span className="flex items-center gap-2 text-sm text-ink-muted">
         <svg className="size-4 animate-spin text-current" viewBox="0 0 24 24" fill="none" aria-hidden="true">

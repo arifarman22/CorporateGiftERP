@@ -10,7 +10,7 @@ import { useSaveShortcut } from "@/hooks/use-save-shortcut";
 
 interface Settings {
   company: { name: string; address: string | null; phone: string | null; email: string | null; binNo: string | null };
-  gifts: { minMarginPct: number; defaultMarginPct: number; defaultVatPct: number; quotationValidityDays: number; poApprovalLimit: number; defaultTerms: string | null };
+  gifts: { minMarginPct: number; gmMarginPct: number | null; ownerMarginPct: number | null; poGmLimit: number; poOwnerLimit: number; defaultMarginPct: number; defaultVatPct: number; quotationValidityDays: number; poApprovalLimit: number; defaultTerms: string | null };
 }
 
 export default function SettingsPage() {
@@ -47,13 +47,28 @@ function SettingsForm({ initial }: { initial: Settings }) {
         </Panel>
         <Panel title="Corporate Gifts rules">
           <FieldGrid className="lg:grid-cols-3">
-            <TextField label="Minimum margin %" inputMode="decimal" value={g.minMarginPct} onChange={(e) => setG({ ...g, minMarginPct: e.target.value })} hint="Quotations with any line below this need owner / GM approval" />
             <TextField label="Default margin %" inputMode="decimal" value={g.defaultMarginPct} onChange={(e) => setG({ ...g, defaultMarginPct: e.target.value })} hint="Used when pricing a new quotation" />
             <TextField label="Default VAT %" inputMode="decimal" value={g.defaultVatPct} onChange={(e) => setG({ ...g, defaultVatPct: e.target.value })} />
             <TextField label="Quotation validity (days)" inputMode="numeric" value={g.quotationValidityDays} onChange={(e) => setG({ ...g, quotationValidityDays: e.target.value })} />
-            <TextField label="PO approval limit (BDT)" inputMode="decimal" value={g.poApprovalLimit} onChange={(e) => setG({ ...g, poApprovalLimit: e.target.value })} hint="POs above this wait for approval. 0 = no approval" />
             <TextAreaField label="Default quotation terms" value={g.defaultTerms} onChange={(e) => setG({ ...g, defaultTerms: e.target.value })} rows={3} className="lg:col-span-3" />
           </FieldGrid>
+        </Panel>
+        <Panel title="Approval levels">
+          <p className="mb-3 max-w-3xl text-[13px] text-ink-muted">
+            Each level whose limit is crossed must approve, in this order: Business Manager, General Manager, Owner. A higher level may approve for the ones below it. Only the Owner can approve a request of their own.
+          </p>
+          <div className="flex flex-col gap-4">
+            <FieldGrid className="lg:grid-cols-3">
+              <TextField label="Quotation: Business Manager below margin %" inputMode="decimal" value={g.minMarginPct} onChange={(e) => setG({ ...g, minMarginPct: e.target.value })} hint="The minimum margin. At or above it no approval is needed" />
+              <TextField label="Quotation: General Manager below margin %" inputMode="decimal" value={g.gmMarginPct} onChange={(e) => setG({ ...g, gmMarginPct: e.target.value })} hint="Empty = this level is not used" />
+              <TextField label="Quotation: Owner below margin %" inputMode="decimal" value={g.ownerMarginPct} onChange={(e) => setG({ ...g, ownerMarginPct: e.target.value })} hint="Empty = this level is not used" />
+            </FieldGrid>
+            <FieldGrid className="lg:grid-cols-3">
+              <TextField label="PO: Business Manager above (BDT)" inputMode="decimal" value={g.poApprovalLimit} onChange={(e) => setG({ ...g, poApprovalLimit: e.target.value })} hint="0 = this level is not used" />
+              <TextField label="PO: General Manager above (BDT)" inputMode="decimal" value={g.poGmLimit} onChange={(e) => setG({ ...g, poGmLimit: e.target.value })} hint="0 = this level is not used" />
+              <TextField label="PO: Owner above (BDT)" inputMode="decimal" value={g.poOwnerLimit} onChange={(e) => setG({ ...g, poOwnerLimit: e.target.value })} hint="0 = this level is not used" />
+            </FieldGrid>
+          </div>
         </Panel>
       </form>
     </PageContainer>

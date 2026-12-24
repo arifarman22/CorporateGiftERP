@@ -4,8 +4,10 @@ import Link from "next/link";
 import { useState } from "react";
 import { LineTable, money, Panel, pct, Profit, Stat, Status, Td } from "@/components/erp/kit";
 import { ReportPage } from "@/components/erp/report";
-import { SelectField } from "@/components/ui/form-field";
+import { options, useLookups } from "@/components/erp/lookups";
+import { SearchSelectField, SelectField } from "@/components/ui/form-field";
 import { MONEY_FMT } from "@/lib/export";
+import { formatDate } from "@/lib/format";
 import { marginOf } from "@/lib/money";
 
 interface P {
@@ -24,6 +26,8 @@ interface Row {
   no: string;
   date: string;
   status: string;
+  customerPoNo: string | null;
+  owner: { id: string; name: string | null } | null;
   customer: { id: string; name: string };
   total: number;
   profit: P;
@@ -34,27 +38,58 @@ const KEYS: (keyof P)[] = ["estRevenue", "estCost", "estProfit", "revenue", "cog
 const add = (a: P, b: P) => Object.fromEntries(KEYS.map((k) => [k, a[k] + b[k]])) as unknown as P;
 const zero = Object.fromEntries(KEYS.map((k) => [k, 0])) as unknown as P;
 
-function group(rows: Row[], by: "order" | "customer"): Line[] {
-  if (by === "order") return rows.filter((r) => r.status !== "CANCELLED").map((r) => ({ key: r.id, label: `${r.no} · ${r.customer.name}`, href: `/gifts/orders/${r.id}`, status: r.status, orders: 1, ...r.profit }));
+const GROUPS = { order: "Order / PO", week: "Week", month: "Month", customer: "Customer", employee: "Employee" } as const;
+type GroupBy = keyof typeof GROUPS;
+
+/** Weeks run Sunday to Saturday (Bangladesh working week). */
+function weekStart(iso: string) {
+  const d = new Date(`${iso.slice(0, 10)}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - d.getUTCDay());
+  return d.toISOString().slice(0, 10);
+}
+const plusDays = (iso: string, n: number) => new Date(Date.parse(iso) + n * 86_400_000).toISOString().slice(0, 10);
+
+/** What a row is grouped under. */
+function bucketOf(r: Row, by: Exclude<GroupBy, "order">): { key: string; label: string; href?: string } {
+  if (by === "customer") return { key: r.customer.id, label: r.customer.name, href: `/masters/customers/${r.customer.id}` };
+  if (by === "employee") return { key: r.owner?.id ?? "none", label: r.owner?.name ?? "Not assigned" };
+  if (by === "month") return { key: r.date.slice(0, 7), label: new Date(`${r.date.slice(0, 7)}-01T00:00:00Z`).toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" }) };
+  const start = weekStart(r.date);
+  return { key: start, label: `${formatDate(start)} – ${formatDate(plusDays(start, 6))}` };
+}
+
+function group(rows: Row[], by: GroupBy): Line[] {
+  if (by === "order") return rows.filter((r) => r.status !== "CANCELLED").map((r) => ({ key: r.id, label: `${r.no} · ${r.customer.name}${r.customerPoNo ? ` · PO ${r.customerPoNo}` : ""}`, href: `/gifts/orders/${r.id}`, status: r.status, orders: 1, ...r.profit }));
   const map = new Map<string, Line>();
   for (const r of rows.filter((x) => x.status !== "CANCELLED")) {
-    const cur = map.get(r.customer.id) ?? { key: r.customer.id, label: r.customer.name, href: `/masters/customers/${r.customer.id}`, orders: 0, ...zero };
-    map.set(r.customer.id, { ...cur, ...add(cur, r.profit), orders: cur.orders + 1 });
+    const bucket = bucketOf(r, by);
+    const cur = map.get(bucket.key) ?? { ...bucket, orders: 0, ...zero };
+    map.set(bucket.key, { ...cur, ...add(cur, r.profit), orders: cur.orders + 1 });
   }
-  return [...map.values()].sort((a, b) => b.grossProfit - a.grossProfit);
+  // Periods in date order, people and customers by profit.
+  return [...map.values()].sort((a, b) => (by === "week" || by === "month" ? a.key.localeCompare(b.key) : b.grossProfit - a.grossProfit));
 }
 
 export default function ProfitabilityPage() {
-  const [by, setBy] = useState<"order" | "customer">("order");
+  const lookups = useLookups();
+  const [by, setBy] = useState<GroupBy>("order");
+  const [who, setWho] = useState({ customerId: "", ownerId: "" });
+  const shown = (rows: Row[]) => rows.filter((r) => (!who.customerId || r.customer.id === who.customerId) && (!who.ownerId || r.owner?.id === who.ownerId));
   return (
     <ReportPage<Row[], Line>
       title="Order profitability"
       endpoint="/api/gifts/reports/profitability"
-      extraFilters={<SelectField label="Group by" value={by} options={[{ value: "order", label: "Order" }, { value: "customer", label: "Customer" }]} onChange={(e) => setBy(e.target.value as "order" | "customer")} className="w-40" />}
+      extraFilters={
+        <>
+          <SelectField label="Group by" value={by} options={Object.entries(GROUPS).map(([value, label]) => ({ value, label }))} onChange={(e) => setBy(e.target.value as GroupBy)} className="w-40" />
+          <SearchSelectField label="Customer" value={who.customerId} options={[{ value: "", label: "All customers" }, ...options(lookups?.customers)]} onChange={(e) => setWho({ ...who, customerId: e.target.value })} className="w-56" />
+          <SearchSelectField label="Employee" value={who.ownerId} options={[{ value: "", label: "Everyone" }, ...options(lookups?.users)]} onChange={(e) => setWho({ ...who, ownerId: e.target.value })} className="w-48" />
+        </>
+      }
       exportRows={(rows) => ({
-        rows: group(rows, by),
+        rows: group(shown(rows), by),
         columns: [
-          { header: by === "order" ? "Order" : "Customer", value: (l) => l.label },
+          { header: GROUPS[by], value: (l) => l.label },
           { header: "Orders", value: (l) => l.orders },
           { header: "Est. revenue", value: (l) => l.estRevenue, numFmt: MONEY_FMT },
           { header: "Est. gross profit", value: (l) => l.estProfit, numFmt: MONEY_FMT },
@@ -69,19 +104,19 @@ export default function ProfitabilityPage() {
       })}
     >
       {(rows) => {
-        const lines = group(rows, by);
-        const t = lines.reduce((s, l) => add(s, l), zero);
+        const lines = group(shown(rows), by);
+        const t = lines.reduce((s, l) => ({ ...add(s, l), orders: s.orders + l.orders }), { ...zero, orders: 0 });
         return (
           <div className="flex flex-col gap-4">
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <Stat label="Recognised revenue" value={money(t.revenue)} hint={`${rows.length} orders`} />
+              <Stat label="Recognised revenue" value={money(t.revenue)} hint={`${t.orders} orders`} />
               <Stat label="Actual gross profit" value={money(t.grossProfit)} tone={t.grossProfit < 0 ? "bad" : "good"} hint={`Margin ${pct(marginOf(t.revenue, t.cogs))}`} />
               <Stat label="Order contribution" value={money(t.contribution)} hint="After samples and other order costs" />
               <Stat label="Estimated gross profit" value={money(t.estProfit)} hint={`Variance ${money(t.variance)}`} />
             </div>
             <Panel flush>
               <LineTable
-                head={[by === "order" ? "Order" : "Customer", "Est. GP", "Revenue", "COGS", "Gross profit", "Margin", "Other costs", "Contribution", "Variance"]}
+                head={[GROUPS[by], "Est. GP", "Revenue", "COGS", "Gross profit", "Margin", "Other costs", "Contribution", "Variance"]}
                 foot={
                   <tr>
                     <Td>Total</Td>
@@ -107,7 +142,7 @@ export default function ProfitabilityPage() {
                         <span className="flex flex-wrap items-center gap-2">
                           {l.href ? <Link href={l.href} className="text-accent-strong hover:underline">{l.label}</Link> : l.label}
                           {l.status && <Status status={l.status} />}
-                          {by === "customer" && <span className="text-xs text-ink-faint">{l.orders} orders</span>}
+                          {by !== "order" && <span className="text-xs text-ink-faint">{l.orders} order{l.orders === 1 ? "" : "s"}</span>}
                         </span>
                       </Td>
                       <Td num>{money(l.estProfit)}</Td>

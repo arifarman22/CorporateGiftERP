@@ -147,6 +147,7 @@ export function ListPage<T extends { id: string }>({
   footer,
   empty,
   above,
+  rowFilter,
 }: {
   title: string;
   subtitle?: ReactNode;
@@ -159,6 +160,8 @@ export function ListPage<T extends { id: string }>({
   footer?: (rows: readonly T[]) => Partial<Record<string, ReactNode>>;
   empty?: string;
   above?: (rows: T[]) => ReactNode;
+  /** Shows only these rows (`above` still gets all of them). */
+  rowFilter?: (row: T) => boolean;
 }) {
   const state = useApi<T[]>(endpoint);
   return (
@@ -169,7 +172,7 @@ export function ListPage<T extends { id: string }>({
           <div className="flex flex-col gap-3">
             {above?.(rows)}
             <DataTable
-              rows={rows}
+              rows={rowFilter ? rows.filter(rowFilter) : rows}
               columns={columns}
               getRowId={(r) => r.id}
               rowHref={rowHref}

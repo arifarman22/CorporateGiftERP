@@ -1,7 +1,10 @@
 "use client";
 
+import { useState } from "react";
 import { Bar, date, ListPage, money, Num, Profit, Status } from "@/components/erp/kit";
+import { SelectField } from "@/components/ui/form-field";
 import { useSession } from "@/lib/auth/session";
+import { todayIso } from "@/lib/validation";
 
 interface Row {
   id: string;
@@ -20,21 +23,46 @@ interface Row {
   profit?: { estProfit: number; grossProfit: number; contribution: number };
 }
 
+const PENDING = ["CONFIRMED", "IN_PROCUREMENT", "PARTIALLY_DELIVERED"];
+const VIEWS: Record<string, (r: Row) => boolean> = {
+  all: () => true,
+  pending: (r) => PENDING.includes(r.status),
+  unbilled: (r) => r.status !== "CANCELLED" && r.deliveredPct > 0 && r.invoicedPct < r.deliveredPct,
+  unpaid: (r) => r.outstanding > 0,
+};
+
 export default function OrdersPage() {
   const { can } = useSession();
   const profit = can("profit:view");
+  const [view, setView] = useState("all");
+  const today = todayIso();
   return (
     <ListPage<Row>
       title="Sales orders"
       subtitle="Confirmed customer orders: procurement, delivery, billing and profit per order."
       endpoint="/api/gifts/orders"
+      rowFilter={VIEWS[view]}
+      above={(rows) => (
+        <SelectField
+          label="Show"
+          value={view}
+          options={[
+            { value: "all", label: "All orders" },
+            { value: "pending", label: `Pending orders (${rows.filter(VIEWS.pending).length})` },
+            { value: "unbilled", label: `Delivered, not billed (${rows.filter(VIEWS.unbilled).length})` },
+            { value: "unpaid", label: `Payment outstanding (${rows.filter(VIEWS.unpaid).length})` },
+          ]}
+          onChange={(e) => setView(e.target.value)}
+          className="w-64"
+        />
+      )}
       rowHref={(r) => `/gifts/orders/${r.id}`}
       rowLabel={(r) => r.no}
       searchText={(r) => `${r.no} ${r.customer.name} ${r.customerPoNo ?? ""} ${r.status}`}
       columns={[
         { id: "no", header: "Order", cell: (r) => <span className="font-mono text-xs font-semibold">{r.no}</span>, sortValue: (r) => r.no },
         { id: "customer", header: "Customer", cell: (r) => <span className="flex flex-col"><span>{r.customer.name}</span>{r.customerPoNo && <span className="text-xs text-ink-faint">PO {r.customerPoNo}</span>}</span>, sortValue: (r) => r.customer.name },
-        { id: "delivery", header: "Delivery by", cell: (r) => (r.deliveryDate ? date(r.deliveryDate) : "—"), sortValue: (r) => r.deliveryDate ?? "", hideBelow: "md" },
+        { id: "delivery", header: "Delivery by", cell: (r) => (r.deliveryDate ? <span className={PENDING.includes(r.status) && r.deliveryDate.slice(0, 10) < today ? "font-medium text-danger" : ""}>{date(r.deliveryDate)}</span> : "—"), sortValue: (r) => r.deliveryDate ?? "", hideBelow: "md" },
         { id: "total", header: "Value", cell: (r) => <Num>{money(r.total)}</Num>, sortValue: (r) => r.total, className: "text-right" },
         { id: "delivered", header: "Delivered", cell: (r) => <Bar value={r.deliveredPct} label={`Purchased ${r.purchasedPct}%, received ${r.receivedPct}%, delivered ${r.deliveredPct}%`} />, sortValue: (r) => r.deliveredPct, hideBelow: "md" },
         { id: "invoiced", header: "Invoiced", cell: (r) => <Bar value={r.invoicedPct} />, sortValue: (r) => r.invoicedPct, hideBelow: "lg" },

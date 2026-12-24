@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { apiRequest } from "@/lib/api/client";
-import { LineTable, money, post, qty, Td, useAction } from "@/components/erp/kit";
+import { LineTable, money, post, put, qty, Td, useAction } from "@/components/erp/kit";
 import { options, useLookups } from "@/components/erp/lookups";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -10,7 +10,7 @@ import { SearchSelectField, SelectField, TextAreaField, TextField } from "@/comp
 import { FieldGrid } from "@/components/ui/section";
 import { discountLeft, invoiceDiscount } from "@/lib/money";
 import { useSession } from "@/lib/auth/session";
-import { todayIso } from "@/lib/validation";
+import { toDateInput, todayIso } from "@/lib/validation";
 
 export interface OrderLine {
   id: string;
@@ -315,6 +315,59 @@ export function InvoiceDialog({ orderId, lines, creditDays, vatPct, orderDiscoun
           Subtotal {money(subtotal)} · VAT {vatPct}% · Total <span className="font-semibold text-ink">{money(net + (net * vatPct) / 100)}</span>
         </p>
       </div>
+    </Dialog>
+  );
+}
+
+export interface OrderDetails {
+  id: string;
+  customerPoNo: string | null;
+  customerPoDate: string | null;
+  deliveryDate: string | null;
+  billSubmissionDate: string | null;
+  creditDays: number;
+  deliveryAddress: string | null;
+  paymentTerms: string | null;
+  notes: string | null;
+}
+
+/** Customer PO, dates, credit and address of an open order. */
+export function OrderDetailsDialog({ order: o, onClose }: { order: OrderDetails; onClose: Close }) {
+  const { pending, act } = useAction();
+  const [f, setF] = useState({
+    customerPoNo: o.customerPoNo ?? "",
+    customerPoDate: toDateInput(o.customerPoDate),
+    deliveryDate: toDateInput(o.deliveryDate),
+    billSubmissionDate: toDateInput(o.billSubmissionDate),
+    creditDays: String(o.creditDays),
+    deliveryAddress: o.deliveryAddress ?? "",
+    paymentTerms: o.paymentTerms ?? "",
+    notes: o.notes ?? "",
+  });
+  const set = (p: Partial<typeof f>) => setF((x) => ({ ...x, ...p }));
+  return (
+    <Dialog
+      open
+      size="lg"
+      title="Order details"
+      description="These dates drive the reminders for delivery, bill submission and payment."
+      onClose={() => onClose(false)}
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (await act("save", () => put(`/api/gifts/orders/${o.id}`, { ...f, creditDays: f.creditDays === "" ? null : f.creditDays }), "Order saved")) onClose(true);
+      }}
+      footer={<Footer onClose={onClose} busy={pending === "save"} label="Save" />}
+    >
+      <FieldGrid>
+        <TextField label="Customer PO / work order no." value={f.customerPoNo} onChange={(e) => set({ customerPoNo: e.target.value })} />
+        <TextField label="Customer PO date" type="date" value={f.customerPoDate} onChange={(e) => set({ customerPoDate: e.target.value })} />
+        <TextField label="Delivery date" type="date" value={f.deliveryDate} onChange={(e) => set({ deliveryDate: e.target.value })} />
+        <TextField label="Bill submission date" type="date" value={f.billSubmissionDate} onChange={(e) => set({ billSubmissionDate: e.target.value })} />
+        <TextField label="Credit days" inputMode="numeric" value={f.creditDays} onChange={(e) => set({ creditDays: e.target.value })} hint="Empty = the customer's. Used for new invoices." />
+        <TextField label="Payment terms" value={f.paymentTerms} onChange={(e) => set({ paymentTerms: e.target.value })} />
+        <TextAreaField label="Delivery address" value={f.deliveryAddress} onChange={(e) => set({ deliveryAddress: e.target.value })} rows={2} />
+        <TextAreaField label="Notes" value={f.notes} onChange={(e) => set({ notes: e.target.value })} rows={2} />
+      </FieldGrid>
     </Dialog>
   );
 }

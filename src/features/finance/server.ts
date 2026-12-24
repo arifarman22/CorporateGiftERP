@@ -1,13 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Business } from "@/generated/prisma/client";
+import { notify } from "@/features/notifications/server";
 import { ACC, cashAccountFor, post, reverse } from "@/lib/accounting";
 import { badRequest, notFound } from "@/lib/api/errors";
 import { recordApproval } from "@/lib/approvals";
 import type { Actor } from "@/lib/auth/actor";
 import { BUSINESSES } from "@/lib/business";
 import { DOC, nextDocNo } from "@/lib/doc-no";
-import { num, round2, round4 } from "@/lib/money";
+import { formatMoney, num, round2, round4 } from "@/lib/money";
 import { db, transaction, type Tx } from "@/lib/prisma/client";
 import { stockIn } from "@/lib/stock";
 import { dateField, optionalText, optionalUuid, requiredText, uuid } from "@/lib/validation";
@@ -130,6 +131,11 @@ export function createReceipt(input: z.infer<typeof receiptSchema>, actor: Actor
       ],
     });
     for (const a of allocations) await refreshInvoice(tx, a.invoiceId);
+    const paid = await tx.giftInvoice.findMany({ where: { id: { in: allocations.map((a) => a.invoiceId) } }, select: { id: true, no: true, customer: { select: { name: true } }, order: { select: { id: true, inquiry: { select: { ownerId: true } } } } } });
+    for (const inv of paid) {
+      const amount = allocations.find((a) => a.invoiceId === inv.id)!.amount;
+      await notify(tx, actor, { users: [inv.order.inquiry?.ownerId] }, { type: "PAYMENT", title: `${inv.customer.name} paid BDT ${formatMoney(amount)}`, body: `Receipt ${no} on invoice ${inv.no}`, href: `/gifts/orders/${inv.order.id}` });
+    }
     return receipt;
   });
 }
@@ -173,6 +179,20 @@ export async function listReceipts(business?: Business) {
     const applied = round2(allocations.reduce((t, a) => t + num(a.amount), 0));
     return { ...r, applied, unapplied: round2(num(r.amount) - applied), invoices: allocations.map((a) => a.invoice) };
   });
+}
+
+/** One receipt with what it was applied to (money receipt). */
+export async function getReceipt(id: string) {
+  const receipt = await db().customerReceipt.findUnique({
+    where: { id },
+    include: {
+      customer: { select: { id: true, name: true, billingAddress: true, phone: true } },
+      allocations: { orderBy: { date: "asc" }, select: { id: true, date: true, amount: true, invoice: { select: { id: true, no: true, total: true, order: { select: { no: true, customerPoNo: true } } } } } },
+    },
+  });
+  if (!receipt) throw notFound("Receipt");
+  const applied = round2(receipt.allocations.reduce((t, a) => t + num(a.amount), 0));
+  return { ...receipt, applied, unapplied: round2(num(receipt.amount) - applied) };
 }
 
 /** Open invoices and unapplied advances of a customer, for the receipt form. */

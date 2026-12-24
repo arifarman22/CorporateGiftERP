@@ -1,12 +1,14 @@
 import { z } from "zod";
 import type { Business } from "@/generated/prisma/client";
 import { getGiftsSettings } from "@/features/admin/settings";
+import { approvalOf, cancelApproval, decideApproval, openApproval } from "@/features/approvals/server";
+import { notify } from "@/features/notifications/server";
 import { ACC, cashAccountFor, post } from "@/lib/accounting";
 import { badRequest, notFound } from "@/lib/api/errors";
-import { recordApproval } from "@/lib/approvals";
+import { purchaseLevels } from "@/lib/approval-levels";
 import type { Actor } from "@/lib/auth/actor";
 import { DOC, nextDocNo } from "@/lib/doc-no";
-import { num, round2, round4 } from "@/lib/money";
+import { formatMoney, num, round2, round4 } from "@/lib/money";
 import { db, transaction, type Tx } from "@/lib/prisma/client";
 import { reserve, stockIn } from "@/lib/stock";
 import { amount, dateField, optionalDate, optionalText, optionalUuid, positiveQty, requiredText, uuid } from "@/lib/validation";
@@ -36,14 +38,15 @@ export async function listPurchaseOrders(business?: Business) {
     include: {
       supplier: { select: { id: true, name: true } },
       giftOrder: { select: { id: true, no: true } },
-      items: { select: { qty: true, unitCost: true, receiptItems: { select: { qty: true } } } },
+      items: { select: { qty: true, unitCost: true, receiptItems: { select: { qty: true, unitCost: true } } } },
       payments: { select: { amount: true } },
     },
   });
   return rows.map(({ items, payments, ...po }) => {
     const ordered = items.reduce((t, i) => t + num(i.qty), 0);
     const received = items.reduce((t, i) => t + i.receiptItems.reduce((s, r) => s + num(r.qty), 0), 0);
-    return { ...po, total: poTotal(items), paid: round2(payments.reduce((t, p) => t + num(p.amount), 0)), receivedPct: ordered ? Math.round((received / ordered) * 100) : 0 };
+    const paid = round2(payments.reduce((t, p) => t + num(p.amount), 0));
+    return { ...po, total: poTotal(items), paid, due: round2(poTotal(items.flatMap((i) => i.receiptItems)) - paid), receivedPct: ordered ? Math.round((received / ordered) * 100) : 0 };
   });
 }
 
@@ -62,7 +65,7 @@ export async function getPurchaseOrder(id: string) {
     },
   });
   if (!po) throw notFound("Purchase order");
-  const approvals = await db().approvalEvent.findMany({ where: { entityType: "PURCHASE_ORDER", entityId: id }, orderBy: { at: "asc" } });
+  const [approvals, approval] = await Promise.all([db().approvalEvent.findMany({ where: { entityType: "PURCHASE_ORDER", entityId: id }, orderBy: { at: "asc" } }), approvalOf({ entityType: "PURCHASE_ORDER", entityId: id })]);
   const items = po.items.map(({ receiptItems, ...item }) => {
     const receivedQty = receiptItems.reduce((t, r) => t + num(r.qty), 0);
     return {
@@ -75,17 +78,16 @@ export async function getPurchaseOrder(id: string) {
   });
   const receivedValue = round2(po.receipts.reduce((t, r) => t + r.items.reduce((s, i) => s + num(i.qty) * num(i.unitCost), 0), 0));
   const paid = round2(po.payments.reduce((t, p) => t + num(p.amount), 0));
-  return { ...po, items, approvals, total: poTotal(po.items), receivedValue, paid };
+  return { ...po, items, approvals, approval, total: poTotal(po.items), receivedValue, paid };
 }
 
 /**
  * Creates a PO in the caller's transaction (also used by Corporate Gifts orders). Above the
- * approval limit in Settings it waits for approval before goods can be received.
+ * approval limits in Settings it waits for each level's approval before goods can be received.
  */
 export async function createPurchaseOrderTx(tx: Tx, input: PoInput, actor: Actor) {
-  const { poApprovalLimit } = await getGiftsSettings(tx);
   const total = poTotal(input.items);
-  const needsApproval = poApprovalLimit > 0 && total > poApprovalLimit;
+  const levels = purchaseLevels(await getGiftsSettings(tx), total);
   const po = await tx.purchaseOrder.create({
     data: {
       no: await nextDocNo(tx, DOC.PURCHASE_ORDER, input.date),
@@ -95,13 +97,14 @@ export async function createPurchaseOrderTx(tx: Tx, input: PoInput, actor: Actor
       giftOrderId: input.giftOrderId,
       expectedDate: input.expectedDate,
       notes: input.notes,
-      status: needsApproval ? "PENDING_APPROVAL" : "ORDERED",
+      status: levels.length ? "PENDING_APPROVAL" : "ORDERED",
       createdBy: actor.id,
       items: { create: input.items.map((item, i) => ({ ...item, lineNo: i + 1 })) },
     },
+    include: { supplier: { select: { name: true } } },
   });
-  if (needsApproval) {
-    await recordApproval(tx, actor, { entityType: "PURCHASE_ORDER", entityId: po.id, action: "Purchase value", decision: "REQUESTED", reason: `Total ${total} is above the ${poApprovalLimit} limit` });
+  if (levels.length) {
+    await openApproval(tx, actor, { entityType: "PURCHASE_ORDER", entityId: po.id, docNo: po.no, party: po.supplier.name, action: "Purchase value", reason: `Total ${formatMoney(total)} is above the approval limit`, levels });
   }
   return po;
 }
@@ -118,7 +121,8 @@ export function decidePurchaseOrder(id: string, input: z.infer<typeof poDecision
     const po = await tx.purchaseOrder.findUnique({ where: { id }, select: { status: true } });
     if (!po) throw notFound("Purchase order");
     if (po.status !== "PENDING_APPROVAL") throw badRequest("This purchase order is not waiting for approval.");
-    await recordApproval(tx, actor, { entityType: "PURCHASE_ORDER", entityId: id, action: "Purchase value", decision: input.approve ? "APPROVED" : "REJECTED", reason: input.reason });
+    const result = await decideApproval(tx, actor, { entityType: "PURCHASE_ORDER", entityId: id }, { ...input, action: "Purchase value" });
+    if (result === "PENDING") return { id, status: po.status };
     return tx.purchaseOrder.update({
       where: { id },
       data: input.approve ? { status: "ORDERED", approvedBy: actor.name } : { status: "CANCELLED", cancelReason: `Not approved: ${input.reason}` },
@@ -128,11 +132,14 @@ export function decidePurchaseOrder(id: string, input: z.infer<typeof poDecision
 
 export const cancelSchema = z.object({ reason: requiredText("Reason") });
 
-export async function cancelPurchaseOrder(id: string, reason: string) {
-  const po = await db().purchaseOrder.findUnique({ where: { id }, include: { _count: { select: { receipts: true } } } });
-  if (!po) throw notFound("Purchase order");
-  if (po._count.receipts > 0) throw badRequest("Goods were already received on this order; it cannot be cancelled.");
-  return db().purchaseOrder.update({ where: { id }, data: { status: "CANCELLED", cancelReason: reason } });
+export function cancelPurchaseOrder(id: string, reason: string) {
+  return transaction(async (tx) => {
+    const po = await tx.purchaseOrder.findUnique({ where: { id }, include: { _count: { select: { receipts: true } } } });
+    if (!po) throw notFound("Purchase order");
+    if (po._count.receipts > 0) throw badRequest("Goods were already received on this order; it cannot be cancelled.");
+    await cancelApproval(tx, { entityType: "PURCHASE_ORDER", entityId: id });
+    return tx.purchaseOrder.update({ where: { id }, data: { status: "CANCELLED", cancelReason: reason } });
+  });
 }
 
 export const receiveSchema = z.object({
@@ -161,7 +168,7 @@ export const receiveSchema = z.object({
  */
 export function receiveGoods(poId: string, input: z.infer<typeof receiveSchema>, actor: Actor) {
   return transaction(async (tx) => {
-    const po = await tx.purchaseOrder.findUnique({ where: { id: poId }, include: { items: { include: { receiptItems: { select: { qty: true } } } } } });
+    const po = await tx.purchaseOrder.findUnique({ where: { id: poId }, include: { items: { include: { receiptItems: { select: { qty: true } } } }, giftOrder: { select: { id: true, no: true, inquiry: { select: { ownerId: true } } } } } });
     if (!po) throw notFound("Purchase order");
     if (po.status === "PENDING_APPROVAL") throw badRequest("This purchase order is waiting for approval.");
     if (po.status === "CANCELLED" || po.status === "RECEIVED") throw badRequest("Nothing is left to receive on this order.");
@@ -201,6 +208,12 @@ export function receiveGoods(poId: string, input: z.infer<typeof receiveSchema>,
     });
     const fully = po.items.every((i) => i.receiptItems.reduce((t, r) => t + num(r.qty), 0) + 1e-9 >= num(i.qty));
     await tx.purchaseOrder.update({ where: { id: poId }, data: { status: fully ? "RECEIVED" : "PARTIALLY_RECEIVED" } });
+    const refused = lines.reduce((t, l) => t + l.rejectedQty + l.damagedQty, 0);
+    const body = `${fully ? "All goods received" : "Part of the goods received"}${refused ? `, ${refused} rejected or damaged` : ""} (${no})`;
+    await notify(tx, actor, { users: [po.createdBy] }, { type: "PURCHASE", title: `Goods received on ${po.no}`, body, href: `/purchase/orders/${po.id}` });
+    if (po.giftOrder && po.giftOrder.inquiry?.ownerId !== po.createdBy) {
+      await notify(tx, actor, { users: [po.giftOrder.inquiry?.ownerId] }, { type: "PURCHASE", title: `Goods received for order ${po.giftOrder.no}`, body, href: `/gifts/orders/${po.giftOrder.id}` });
+    }
     return receipt;
   });
 }

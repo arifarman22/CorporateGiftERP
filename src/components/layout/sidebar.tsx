@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronRight, House } from "lucide-react";
+import { ChevronRight, House, Stamp } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useId, useState, type ReactNode } from "react";
@@ -24,26 +24,14 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
  */
 export function SidebarNav({ pathname, onNavigate }: { pathname: string | null; onNavigate?: () => void }) {
   const current = pathname === null ? undefined : findWorkspace(pathname);
-  const { workspaces: visible, business } = useSession();
+  const { workspaces: visible, business, can } = useSession();
   const setup = visible.filter((w) => SETUP_WORKSPACES.has(w.id));
   const modules = visible.filter((w) => !SETUP_WORKSPACES.has(w.id));
 
   return (
     <nav aria-label="Modules" className="flex flex-col bg-surface px-2 py-2.5 text-[13.5px]">
-      <Link
-        href="/"
-        aria-current={pathname === "/" ? "page" : undefined}
-        onClick={onNavigate}
-        className={cn(
-          "flex min-h-7.5 items-center gap-2.5 rounded-md px-2 py-1 transition-colors focus-visible:outline-2",
-          pathname === "/" ? "nav-current bg-accent-soft font-semibold text-accent-strong dark:text-accent" : "text-ink-muted hover:bg-control hover:text-ink",
-        )}
-      >
-        <IconTile active={pathname === "/"}>
-          <House />
-        </IconTile>
-        <span className="leading-tight break-words">Dashboard</span>
-      </Link>
+      <TopLink href="/" label="Dashboard" icon={<House />} active={pathname === "/"} onNavigate={onNavigate} />
+      {can("gifts:view") && <TopLink href="/approvals" label="Approvals" icon={<Stamp />} active={pathname === "/approvals"} onNavigate={onNavigate} />}
 
       <SectionLabel>{businessInfo(business).label}</SectionLabel>
       <ul className="flex flex-col gap-0.5">
@@ -63,6 +51,23 @@ export function SidebarNav({ pathname, onNavigate }: { pathname: string | null; 
         </>
       )}
     </nav>
+  );
+}
+
+function TopLink({ href, label, icon, active, onNavigate }: { href: string; label: string; icon: ReactNode; active: boolean; onNavigate?: () => void }) {
+  return (
+    <Link
+      href={href}
+      aria-current={active ? "page" : undefined}
+      onClick={onNavigate}
+      className={cn(
+        "flex min-h-7.5 items-center gap-2.5 rounded-md px-2 py-1 transition-colors focus-visible:outline-2",
+        active ? "nav-current bg-accent-soft font-semibold text-accent-strong dark:text-accent" : "text-ink-muted hover:bg-control hover:text-ink",
+      )}
+    >
+      <IconTile active={active}>{icon}</IconTile>
+      <span className="leading-tight break-words">{label}</span>
+    </Link>
   );
 }
 

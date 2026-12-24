@@ -1,13 +1,13 @@
 "use client";
 
-import { AlertTriangle, Archive, Ban, Boxes, FileText, PackageCheck, Plus, RotateCcw, ShoppingBag, Truck } from "lucide-react";
+import { AlertTriangle, Archive, Ban, Boxes, FileText, PackageCheck, Pencil, Plus, RotateCcw, ShoppingBag, Truck } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
 import { ReasonDialog } from "@/components/erp/reason-dialog";
 import { Activities, Attachments } from "@/components/erp/record-extras";
 import { date, Facts, LineTable, Loaded, money, Panel, pct, post, Profit, qty, Stat, Status, Td, useAction, useApi } from "@/components/erp/kit";
-import { DeliveryDialog, ExpenseDialog, InvoiceDialog, PurchaseDialog, ReserveDialog, type OrderLine } from "@/components/gifts/order-dialogs";
+import { DeliveryDialog, ExpenseDialog, InvoiceDialog, OrderDetailsDialog, PurchaseDialog, ReserveDialog, type OrderLine } from "@/components/gifts/order-dialogs";
 import { PageContainer, PageHead } from "@/components/layout/page";
 import { Button } from "@/components/ui/button";
 import { Tabs } from "@/components/ui/tabs";
@@ -37,7 +37,10 @@ interface Order {
   status: string;
   statusReason: string | null;
   customerPoNo: string | null;
+  customerPoDate: string | null;
   deliveryDate: string | null;
+  billSubmissionDate: string | null;
+  creditDays: number;
   deliveryAddress: string | null;
   paymentTerms: string | null;
   vatPct: number;
@@ -46,7 +49,7 @@ interface Order {
   inquiry: { id: string; no: string } | null;
   quotation: { id: string; no: string; revision: number } | null;
   items: OrderLine[];
-  purchaseOrders?: { id: string; no: string; date: string; status: string; supplier: { name: string }; total: number }[];
+  purchaseOrders?: { id: string; no: string; date: string; status: string; supplier: { name: string }; total: number; received: number; paid: number; due: number }[];
   expenses?: { id: string; no: string; date: string; type: string; description: string | null; amount: number; paidFrom: string; supplier: { name: string } | null; orderItem: { description: string } | null; allocationBasis: string }[];
   deliveries: { id: string; no: string; date: string; warehouse: { name: string }; qty: number; receivedBy: string | null }[];
   invoices: { id: string; no: string; date: string; dueDate: string | null; status: string; discount: number; total: number; paid: number; credited: number; outstanding: number }[];
@@ -60,7 +63,7 @@ interface Order {
 
 const OPEN = ["CONFIRMED", "IN_PROCUREMENT", "PARTIALLY_DELIVERED", "DELIVERED"];
 type Tab = "lines" | "purchasing" | "deliveries" | "billing" | "profit" | "notes";
-type DialogName = null | "purchase" | "reserve" | "deliver" | "invoice" | "expense" | "close" | "cancel" | "reopen";
+type DialogName = null | "details" | "purchase" | "reserve" | "deliver" | "invoice" | "expense" | "close" | "cancel" | "reopen";
 
 export default function OrderPage() {
   const { id } = useParams<{ id: string }>();
@@ -100,6 +103,12 @@ function OrderView({ order: o, reload }: { order: Order; reload: () => void }) {
         actions={
           open ? (
             <>
+              {can("gifts:edit") && (
+                <Button onClick={() => setDialog("details")}>
+                  <Pencil aria-hidden="true" className="size-3.5" />
+                  Edit
+                </Button>
+              )}
               {can("purchase:create") && (
                 <Button onClick={() => setDialog("purchase")}>
                   <ShoppingBag aria-hidden="true" className="size-3.5" />
@@ -182,7 +191,10 @@ function OrderView({ order: o, reload }: { order: Order; reload: () => void }) {
             items={[
               ["Customer", <Link key="c" href={`/masters/customers/${o.customer.id}`} className="text-accent-strong hover:underline">{o.customer.name}</Link>],
               ["Order date", date(o.date)],
+              ["Customer PO", o.customerPoNo && `${o.customerPoNo}${o.customerPoDate ? ` · ${date(o.customerPoDate)}` : ""}`],
               ["Delivery by", o.deliveryDate ? date(o.deliveryDate) : null],
+              ["Submit bill on", o.billSubmissionDate ? date(o.billSubmissionDate) : null],
+              ["Credit", `${o.creditDays} days`],
               ["Payment terms", o.paymentTerms],
               ["Quotation", o.quotation && <Link key="q" href={`/gifts/quotations/${o.quotation.id}`} className="text-accent-strong hover:underline">{o.quotation.no} rev {o.quotation.revision}</Link>],
               ["Inquiry", o.inquiry && <Link key="i" href={`/gifts/inquiries/${o.inquiry.id}`} className="text-accent-strong hover:underline">{o.inquiry.no}</Link>],
@@ -219,11 +231,12 @@ function OrderView({ order: o, reload }: { order: Order; reload: () => void }) {
         </Tabs>
       </div>
 
+      {dialog === "details" && <OrderDetailsDialog order={o} onClose={done} />}
       {dialog === "purchase" && <PurchaseDialog orderId={o.id} lines={o.items} onClose={done} />}
       {dialog === "reserve" && <ReserveDialog orderId={o.id} lines={o.items} onClose={done} />}
       {dialog === "expense" && <ExpenseDialog orderId={o.id} lines={o.items} onClose={done} />}
       {dialog === "deliver" && <DeliveryDialog orderId={o.id} lines={o.items} address={o.deliveryAddress} onClose={(id) => { done(id); if (id) router.push(`/gifts/deliveries/${id}`); }} />}
-      {dialog === "invoice" && <InvoiceDialog orderId={o.id} lines={o.items} creditDays={o.customer.creditDays} vatPct={o.vatPct} orderDiscount={o.totals.discount} discountGiven={o.invoices.filter((i) => i.status !== "CANCELLED").reduce((t, i) => t + i.discount, 0)} onClose={(id) => { done(id); if (id) router.push(`/gifts/invoices/${id}`); }} />}
+      {dialog === "invoice" && <InvoiceDialog orderId={o.id} lines={o.items} creditDays={o.creditDays} vatPct={o.vatPct} orderDiscount={o.totals.discount} discountGiven={o.invoices.filter((i) => i.status !== "CANCELLED").reduce((t, i) => t + i.discount, 0)} onClose={(id) => { done(id); if (id) router.push(`/gifts/invoices/${id}`); }} />}
       {dialog === "close" && (
         <ReasonDialog
           title="Close order"
@@ -278,7 +291,18 @@ function PurchasingTab({ order: o, onExpense }: { order: Order; onExpense?: () =
         {(o.purchaseOrders ?? []).length === 0 ? (
           <p className="p-4 text-[13px] text-ink-faint">No purchase orders yet. Use Purchase to buy what stock cannot cover.</p>
         ) : (
-          <LineTable head={["PO", "Date", "Supplier", "Value", "Status"]}>
+          <LineTable
+            head={["PO", "Date", "Supplier", "Value", "Received", "Paid", "Supplier due", "Status"]}
+            foot={
+              <tr>
+                <Td colSpan={3}>Total</Td>
+                {(["total", "received", "paid", "due"] as const).map((k) => (
+                  <Td key={k} num>{money(o.purchaseOrders!.filter((p) => p.status !== "CANCELLED").reduce((t, p) => t + p[k], 0))}</Td>
+                ))}
+                <Td />
+              </tr>
+            }
+          >
             {o.purchaseOrders!.map((p) => (
               <tr key={p.id}>
                 <Td>
@@ -289,6 +313,9 @@ function PurchasingTab({ order: o, onExpense }: { order: Order; onExpense?: () =
                 <Td>{date(p.date)}</Td>
                 <Td>{p.supplier.name}</Td>
                 <Td num>{money(p.total)}</Td>
+                <Td num>{money(p.received)}</Td>
+                <Td num>{money(p.paid)}</Td>
+                <Td num className={cn(p.due > 0 && "font-semibold text-warning")}>{money(p.due)}</Td>
                 <Td>
                   <Status status={p.status} />
                 </Td>

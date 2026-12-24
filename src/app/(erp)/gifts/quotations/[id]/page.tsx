@@ -4,6 +4,7 @@ import { AlertTriangle, Check, CopyPlus, Printer, Send, ShoppingCart, ThumbsDown
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
+import { ApprovalSteps } from "@/components/approvals/approval-steps";
 import { PrintDoc, PrintTable } from "@/components/erp/print-doc";
 import { ReasonDialog } from "@/components/erp/reason-dialog";
 import { Activities, Attachments } from "@/components/erp/record-extras";
@@ -13,10 +14,12 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { SelectField, TextAreaField, TextField } from "@/components/ui/form-field";
 import { FieldGrid } from "@/components/ui/section";
+import { approvalBlock, quotationLevels, type ApprovalLimits, type ApprovalView } from "@/lib/approval-levels";
 import { useSession } from "@/lib/auth/session";
 import { cn } from "@/lib/cn";
 import { formatDateTime } from "@/lib/format";
 import { lowMarginCount, marginOf, markupOf, priceForMargin, priceForMarkup } from "@/lib/money";
+import { ROLE_LABELS } from "@/lib/permissions";
 import { toDateInput, todayIso } from "@/lib/validation";
 
 interface Item {
@@ -42,13 +45,15 @@ interface Quotation {
   terms: string | null;
   paymentTerms: string | null;
   notes: string | null;
-  customer: { id: string; name: string; billingAddress: string | null; contactPerson: string | null; phone: string | null; email: string | null; binNo: string | null; deliveryAddress: string | null; paymentTerms: string | null };
+  customer: { id: string; name: string; billingAddress: string | null; contactPerson: string | null; phone: string | null; email: string | null; binNo: string | null; deliveryAddress: string | null; paymentTerms: string | null; creditDays: number };
   inquiry: { id: string; no: string; contactPerson: string | null; occasion: string | null };
   items: Item[];
   order: { id: string; no: string } | null;
   totals: { subtotal: number; discount: number; net: number; vat: number; total: number; cost: number; profit: number; marginPct: number; markupPct: number };
   revisions: { id: string; revision: number; status: string; date: string }[];
   approvals: { id: string; action: string; decision: string; reason: string | null; userName: string; at: string }[];
+  approval: ApprovalView | null;
+  approvalLimits: Pick<ApprovalLimits, "minMarginPct" | "gmMarginPct" | "ownerMarginPct">;
   minMarginPct: number;
   lowMarginLines: number;
 }
@@ -60,7 +65,7 @@ export default function QuotationPage() {
 }
 
 function QuotationView({ q, reload }: { q: Quotation; reload: () => void }) {
-  const { can } = useSession();
+  const { can, user } = useSession();
   const router = useRouter();
   const { pending, act } = useAction();
   const draft = q.status === "DRAFT";
@@ -107,6 +112,8 @@ function QuotationView({ q, reload }: { q: Quotation; reload: () => void }) {
     if (saved) reload();
   }
 
+  const levels = quotationLevels(q.approvalLimits, q.items.map((i) => ({ ...i, unitPrice: edit.prices[i.id] })), discount);
+  const block = q.approval && user ? approvalBlock(q.approval, user) : null;
   const action = (name: string, body?: unknown, message?: string) => act(name, () => post<{ id: string }>(`/api/gifts/quotations/${q.id}/${name}`, body), message);
 
   /** Re-price every line at one margin or markup. */
@@ -147,13 +154,13 @@ function QuotationView({ q, reload }: { q: Quotation; reload: () => void }) {
                     </Button>
                   </>
                 )}
-                {q.status === "PENDING_APPROVAL" && can("gifts:approve") && (
+                {q.status === "PENDING_APPROVAL" && can("gifts:approve") && !block && (
                   <>
                     <Button onClick={() => setDialog("reject-approval")}>
                       <X aria-hidden="true" className="size-3.5" />
                       Return to draft
                     </Button>
-                    <Button variant="primary" loading={pending === "decide"} onClick={() => void action("decide", { approve: true }, "Quotation approved").then(reload)}>
+                    <Button variant="primary" loading={pending === "decide"} onClick={() => void action("decide", { approve: true }, "Approval saved").then(reload)}>
                       <Check aria-hidden="true" className="size-3.5" />
                       Approve
                     </Button>
@@ -192,8 +199,14 @@ function QuotationView({ q, reload }: { q: Quotation; reload: () => void }) {
             {low && (
               <p className="flex items-center gap-2 rounded border border-warning/30 bg-warning/10 px-3 py-2 text-[13px] text-warning">
                 <AlertTriangle aria-hidden="true" className="size-4 shrink-0" />
-                Some prices are below the {q.minMarginPct}% minimum margin{discount > 0 && " after the discount"}. The quotation needs owner or GM approval.
+                Some prices are below the {q.minMarginPct}% minimum margin{discount > 0 && " after the discount"}. {draft && <> Approval needed from: {levels.map((r) => ROLE_LABELS[r]).join(" → ")}.</>}
               </p>
+            )}
+            {q.status === "PENDING_APPROVAL" && q.approval && (
+              <div className="flex flex-col gap-2 rounded border border-line bg-surface p-3 text-[13px] shadow-xs">
+                <span className="font-medium text-ink">{block ?? "This is waiting for your approval."}</span>
+                <ApprovalSteps approval={q.approval} />
+              </div>
             )}
             {!draft && q.status !== "ACCEPTED" && q.status !== "SUPERSEDED" && (
               <p className="text-xs text-ink-faint">This revision is locked. Make a new revision to change prices or terms.</p>
@@ -373,17 +386,23 @@ function FootRow({ label, value, strong, muted }: { label: string; value: string
 
 function AcceptDialog({ q, onClose }: { q: Quotation; onClose: (orderId?: string) => void }) {
   const { pending, act } = useAction();
-  const [f, setF] = useState({ customerPoNo: "", deliveryDate: "", deliveryAddress: q.customer.deliveryAddress ?? q.customer.billingAddress ?? "" });
+  const [f, setF] = useState({ customerPoNo: "", customerPoDate: todayIso(), deliveryDate: "", billSubmissionDate: "", creditDays: String(q.customer.creditDays), deliveryAddress: q.customer.deliveryAddress ?? q.customer.billingAddress ?? "" });
+  const [lines, setLines] = useState(() => Object.fromEntries(q.items.map((i) => [i.id, { qty: String(i.qty), unitPrice: String(i.unitPrice) }])));
+  const setLine = (id: string, p: Partial<{ qty: string; unitPrice: string }>) => setLines((l) => ({ ...l, [id]: { ...l[id], ...p } }));
+  const amountOf = (id: string) => (Number(lines[id].qty) || 0) * (Number(lines[id].unitPrice) || 0);
+  const net = q.items.reduce((t, i) => t + amountOf(i.id), 0) - q.discount;
+  const differs = q.items.some((i) => Number(lines[i.id].qty) !== i.qty || Number(lines[i.id].unitPrice) !== i.unitPrice);
+  const cell = "h-8 w-28 rounded border border-line-strong bg-surface px-2 text-right text-[13px] tabular-nums";
   return (
     <Dialog
       open
-      size="lg"
+      size="xl"
       title="Customer accepted"
       description={`Creates the sales order from ${q.no} rev ${q.revision}. The quotation and inquiry are closed as accepted / won.`}
       onClose={() => onClose()}
       onSubmit={async (e) => {
         e.preventDefault();
-        const order = await act("accept", () => post<{ id: string }>(`/api/gifts/quotations/${q.id}/accept`, { ...f, deliveryDate: f.deliveryDate || null }), "Sales order created");
+        const order = await act("accept", () => post<{ id: string }>(`/api/gifts/quotations/${q.id}/accept`, { ...f, creditDays: f.creditDays === "" ? null : f.creditDays, items: q.items.map((i) => ({ id: i.id, ...lines[i.id] })) }), "Sales order created");
         if (order) onClose(order.id);
       }}
       footer={
@@ -395,11 +414,43 @@ function AcceptDialog({ q, onClose }: { q: Quotation; onClose: (orderId?: string
         </>
       }
     >
-      <FieldGrid>
+      <div className="flex flex-col gap-4">
+      <FieldGrid className="lg:grid-cols-3">
         <TextField label="Customer PO / work order no." value={f.customerPoNo} onChange={(e) => setF({ ...f, customerPoNo: e.target.value })} />
+        <TextField label="Customer PO date" type="date" value={f.customerPoDate} onChange={(e) => setF({ ...f, customerPoDate: e.target.value })} />
         <TextField label="Delivery date" type="date" min={todayIso()} value={f.deliveryDate} onChange={(e) => setF({ ...f, deliveryDate: e.target.value })} />
-        <TextAreaField label="Delivery address" value={f.deliveryAddress} onChange={(e) => setF({ ...f, deliveryAddress: e.target.value })} rows={3} className="md:col-span-2" />
+        <TextField label="Bill submission date" type="date" value={f.billSubmissionDate} onChange={(e) => setF({ ...f, billSubmissionDate: e.target.value })} />
+        <TextField label="Credit days" inputMode="numeric" value={f.creditDays} onChange={(e) => setF({ ...f, creditDays: e.target.value })} hint="Payment is due this many days after the invoice" />
+        <TextAreaField label="Delivery address" value={f.deliveryAddress} onChange={(e) => setF({ ...f, deliveryAddress: e.target.value })} rows={1} />
       </FieldGrid>
+      <LineTable
+        head={["#", "Item", "Quoted", "PO quantity", "PO unit price", "Amount"]}
+        foot={
+          <tr>
+            <Td colSpan={5} className="text-right">
+              {q.discount > 0 && `After discount ${money(q.discount)} · `}VAT {q.vatPct}% · Order total
+            </Td>
+            <Td num>{money(net + (net * q.vatPct) / 100)}</Td>
+          </tr>
+        }
+      >
+        {q.items.map((i) => (
+          <tr key={i.id}>
+            <Td className="text-ink-faint">{i.lineNo}</Td>
+            <Td>{i.description}</Td>
+            <Td num className="text-ink-muted">{qty(i.qty)} × {money(i.unitPrice)}</Td>
+            <Td>
+              <input aria-label={`PO quantity of ${i.description}`} inputMode="decimal" className={cell} value={lines[i.id].qty} onChange={(e) => setLine(i.id, { qty: e.target.value })} />
+            </Td>
+            <Td>
+              <input aria-label={`PO unit price of ${i.description}`} inputMode="decimal" className={cell} value={lines[i.id].unitPrice} onChange={(e) => setLine(i.id, { unitPrice: e.target.value })} />
+            </Td>
+            <Td num>{money(amountOf(i.id))}</Td>
+          </tr>
+        ))}
+      </LineTable>
+      {differs && <p className="text-[13px] text-warning">The PO differs from the quotation. The change is recorded with your name; a line with quantity 0 is left out of the order.</p>}
+      </div>
     </Dialog>
   );
 }

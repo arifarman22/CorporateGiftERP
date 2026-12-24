@@ -22,6 +22,7 @@ interface Row {
   giftOrder: { id: string; no: string } | null;
   total: number;
   paid: number;
+  due: number;
   receivedPct: number;
 }
 
@@ -53,6 +54,7 @@ export default function PurchaseOrdersPage() {
           { id: "for", header: "For", cell: (r) => (r.giftOrder ? <span className="font-mono text-xs">{r.giftOrder.no}</span> : <span className="text-ink-faint">Stock</span>), hideBelow: "md" },
           { id: "expected", header: "Expected", cell: (r) => (r.expectedDate ? <span className={["ORDERED", "PARTIALLY_RECEIVED"].includes(r.status) && r.expectedDate.slice(0, 10) < today ? "font-medium text-danger" : ""}>{date(r.expectedDate)}</span> : "—"), sortValue: (r) => r.expectedDate ?? "", hideBelow: "md" },
           { id: "total", header: "Value", cell: (r) => <Num>{money(r.total)}</Num>, sortValue: (r) => r.total, className: "text-right" },
+          { id: "due", header: "Supplier due", cell: (r) => <Num tone={r.due > 0 ? undefined : "muted"}>{money(r.due)}</Num>, sortValue: (r) => r.due, className: "text-right", hideBelow: "md" },
           { id: "received", header: "Received", cell: (r) => <Bar value={r.receivedPct} />, sortValue: (r) => r.receivedPct, hideBelow: "lg" },
           { id: "status", header: "Status", cell: (r) => <Status status={r.status} />, sortValue: (r) => r.status },
         ]}

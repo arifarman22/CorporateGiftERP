@@ -7,6 +7,7 @@ import { Kbd } from "@/components/ui/kbd";
 import { cn } from "@/lib/cn";
 import { Breadcrumbs } from "./breadcrumbs";
 import { BusinessSwitcher } from "./business-switcher";
+import { NotificationBell } from "./notification-bell";
 import { UserMenu } from "./user-menu";
 
 interface NavbarProps {
@@ -57,6 +58,7 @@ export function Navbar({ sidebarHidden, drawerOpen, onToggleSidebar, onOpenSearc
         </span>
       </button>
       <BusinessSwitcher />
+      <NotificationBell />
       <UserMenu />
     </header>
   );

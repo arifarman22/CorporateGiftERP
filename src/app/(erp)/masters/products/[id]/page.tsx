@@ -1,9 +1,10 @@
 "use client";
 
-import { Plus, Star } from "lucide-react";
+import { Plus, Star, Upload } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { ProductPhoto } from "@/components/erp/product-photo";
 import { Activities, Attachments } from "@/components/erp/record-extras";
 import { date, LineTable, Loaded, money, Panel, pct, post, put, qty, Status, Td, useAction, useApi } from "@/components/erp/kit";
 import { options, useLookups } from "@/components/erp/lookups";
@@ -13,6 +14,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { CheckboxField, SearchSelectField, TextAreaField, TextField } from "@/components/ui/form-field";
 import { FieldGrid } from "@/components/ui/section";
 import { useSaveShortcut } from "@/hooks/use-save-shortcut";
+import { apiRequest } from "@/lib/api/client";
 import { useSession } from "@/lib/auth/session";
 
 interface SupplierPrice {
@@ -74,6 +76,25 @@ function ProductForm({ initial, reload }: { initial: Product; reload: () => void
   }
   useSaveShortcut(() => void save(), editable);
 
+  /** The photo is kept as a file of the product; the catalogue shows the one linked here. */
+  const photoInput = useRef<HTMLInputElement>(null);
+  async function uploadPhoto(file: File) {
+    const form = new FormData();
+    form.set("file", file);
+    const { id: _i, supplierPrices: _s, ...rest } = f;
+    await act(
+      "photo",
+      async () => {
+        const saved = await apiRequest<{ id: string }>(`/api/common/attachments?entityType=PRODUCT&entityId=${initial.id}`, { method: "POST", body: form });
+        const imageUrl = `/api/common/attachments/${saved.id}`;
+        await put(`/api/masters/products/${initial.id}`, { ...rest, imageUrl });
+        set({ imageUrl });
+      },
+      "Photo saved",
+    );
+    if (photoInput.current) photoInput.current.value = "";
+  }
+
   return (
     <PageContainer>
       <PageHead
@@ -91,13 +112,28 @@ function ProductForm({ initial, reload }: { initial: Product; reload: () => void
         <form onSubmit={(e) => { e.preventDefault(); void save(); }}>
           <fieldset disabled={!editable}>
             <Panel title="Product">
+              <div className="mb-4 flex items-center gap-4">
+                <ProductPhoto src={f.imageUrl} name={f.name} className="size-28" />
+                {initial.id && editable ? (
+                  <div>
+                    <input ref={photoInput} type="file" className="sr-only" aria-label="Choose a product photo" accept="image/png,image/jpeg,image/webp" onChange={(e) => e.target.files?.[0] && void uploadPhoto(e.target.files[0])} />
+                    <Button loading={pending === "photo"} onClick={() => photoInput.current?.click()}>
+                      <Upload aria-hidden="true" className="size-3.5" />
+                      Upload photo
+                    </Button>
+                    <p className="mt-1 text-xs text-ink-faint">PNG, JPG or WebP, up to 8 MB. Also saves the changes on this form.</p>
+                  </div>
+                ) : (
+                  !initial.id && <p className="text-xs text-ink-faint">Save the product first to upload a photo, or paste an image link below.</p>
+                )}
+              </div>
               <FieldGrid className="lg:grid-cols-3">
                 <TextField label="Name" required value={f.name} onChange={(e) => set({ name: e.target.value })} />
                 <TextField label="SKU" value={f.sku} onChange={(e) => set({ sku: e.target.value })} hint={initial.id ? undefined : "Empty = next GFT number"} />
                 <TextField label="Unit" value={f.unit} onChange={(e) => set({ unit: e.target.value })} />
                 <TextField label="Category" value={f.category} onChange={(e) => set({ category: e.target.value })} />
                 <TextField label="Brand" value={f.brand} onChange={(e) => set({ brand: e.target.value })} />
-                <TextField label="Image link" type="url" value={f.imageUrl} onChange={(e) => set({ imageUrl: e.target.value })} />
+                <TextField label="Image link" value={f.imageUrl} onChange={(e) => set({ imageUrl: e.target.value })} />
                 <TextField label="Standard cost (BDT)" inputMode="decimal" value={String(f.standardCost)} onChange={(e) => set({ standardCost: e.target.value })} />
                 <TextField label="List price (BDT)" inputMode="decimal" value={String(f.sellingPrice)} onChange={(e) => set({ sellingPrice: e.target.value })} />
                 <CheckboxField label="Active" checked={f.isActive} onChange={(e) => set({ isActive: e.target.checked })} />

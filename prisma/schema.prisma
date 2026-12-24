@@ -60,6 +60,7 @@ model User {
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
   sessions     UserSession[]
+  notifications Notification[]
 }
 
 model UserSession {
@@ -111,6 +112,59 @@ model ApprovalEvent {
   at         DateTime @default(now())
 
   @@index([entityType, entityId])
+}
+
+/// One submission of a document for approval; its levels are signed in order.
+model ApprovalRequest {
+  id              String         @id @default(uuid())
+  entityType      String
+  entityId        String
+  docNo           String
+  party           String?
+  reason          String?
+  /// PENDING, APPROVED, REJECTED or CANCELLED (also on the steps).
+  status          String         @default("PENDING")
+  requestedById   String?
+  requestedByName String
+  createdAt       DateTime       @default(now())
+  closedAt        DateTime?
+  steps           ApprovalStep[]
+
+  @@index([entityType, entityId])
+  @@index([status])
+}
+
+model ApprovalStep {
+  id            String          @id @default(uuid())
+  requestId     String
+  level         Int
+  role          Role
+  status        String          @default("PENDING")
+  decidedById   String?
+  decidedByName String?
+  decidedAt     DateTime?
+  reason        String?
+  request       ApprovalRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+
+  @@unique([requestId, level])
+}
+
+/// In-app notifications, one row per user. dedupeKey keeps daily reminders to one a day.
+model Notification {
+  id        String    @id @default(uuid())
+  userId    String
+  type      String
+  title     String
+  body      String?
+  href      String?
+  entityId  String?
+  dedupeKey String?
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, dedupeKey])
+  @@index([userId, createdAt])
 }
 
 /// Notes and follow-up dates on any record (inquiry activity history, blueprint §03).
@@ -563,6 +617,8 @@ model GiftInquiry {
   dueDate       DateTime?         @db.Date
   /// Expected delivery date asked by the customer.
   requiredBy    DateTime?         @db.Date
+  /// Next date to contact the customer; shown under Reminders while the inquiry is open.
+  followUpDate  DateTime?         @db.Date
   occasion      String?
   budget        Decimal?          @db.Decimal(18, 2)
   status        GiftInquiryStatus @default(NEW)
@@ -736,36 +792,41 @@ enum GiftOrderStatus {
   CANCELLED
 }
 
-/// Sales order: a snapshot of the accepted quotation. Invoice and payment status are
+/// Sales order: the accepted quotation as confirmed by the customer's PO. Invoice and payment status are
 /// tracked separately from this fulfilment status (blueprint §02).
 model GiftOrder {
-  id              String             @id @default(uuid())
-  no              String             @unique
-  date            DateTime           @db.Date
-  customerId      String
-  inquiryId       String?
-  quotationId     String?            @unique
-  customerPoNo    String?
-  deliveryDate    DateTime?          @db.Date
-  deliveryAddress String?
-  paymentTerms    String?
-  discount        Decimal            @default(0) @db.Decimal(18, 2)
-  vatPct          Decimal            @default(0) @db.Decimal(5, 2)
-  status          GiftOrderStatus    @default(CONFIRMED)
-  statusReason    String?
-  notes           String?
-  createdBy       String?
-  createdAt       DateTime           @default(now())
-  updatedAt       DateTime           @updatedAt
-  customer        Customer           @relation(fields: [customerId], references: [id])
-  inquiry         GiftInquiry?       @relation(fields: [inquiryId], references: [id])
-  quotation       GiftQuotation?     @relation(fields: [quotationId], references: [id])
-  items           GiftOrderItem[]
-  purchaseOrders  PurchaseOrder[]
-  expenses        GiftOrderExpense[]
-  deliveries      GiftDelivery[]
-  invoices        GiftInvoice[]
-  creditNotes     GiftCreditNote[]
+  id                 String             @id @default(uuid())
+  no                 String             @unique
+  date               DateTime           @db.Date
+  customerId         String
+  inquiryId          String?
+  quotationId        String?            @unique
+  customerPoNo       String?
+  customerPoDate     DateTime?          @db.Date
+  deliveryDate       DateTime?          @db.Date
+  /// When the bill is to be submitted to the customer.
+  billSubmissionDate DateTime?          @db.Date
+  /// Credit agreed on this order; empty = the customer's credit days.
+  creditDays         Int?
+  deliveryAddress    String?
+  paymentTerms       String?
+  discount           Decimal            @default(0) @db.Decimal(18, 2)
+  vatPct             Decimal            @default(0) @db.Decimal(5, 2)
+  status             GiftOrderStatus    @default(CONFIRMED)
+  statusReason       String?
+  notes              String?
+  createdBy          String?
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+  customer           Customer           @relation(fields: [customerId], references: [id])
+  inquiry            GiftInquiry?       @relation(fields: [inquiryId], references: [id])
+  quotation          GiftQuotation?     @relation(fields: [quotationId], references: [id])
+  items              GiftOrderItem[]
+  purchaseOrders     PurchaseOrder[]
+  expenses           GiftOrderExpense[]
+  deliveries         GiftDelivery[]
+  invoices           GiftInvoice[]
+  creditNotes        GiftCreditNote[]
 }
 
 /// Line quantities are tracked separately: ordered (qty), purchased, received, reserved,

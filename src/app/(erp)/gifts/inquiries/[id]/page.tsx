@@ -25,6 +25,7 @@ interface Inquiry {
   ownerName: string | null;
   dueDate: string | null;
   requiredBy: string | null;
+  followUpDate: string | null;
   occasion: string | null;
   budget: number | null;
   notes: string | null;
@@ -106,10 +107,11 @@ function InquiryView({ inq, reload, onEdit }: { inq: Inquiry; reload: () => void
             items={[
               ["Customer", <Link key="c" href={`/masters/customers/${inq.customer.id}`} className="text-accent-strong hover:underline">{inq.customer.name}</Link>],
               ["Contact", inq.contactPerson],
-              ["Owner", inq.ownerName],
+              ["Assigned employee", inq.ownerName],
               ["Inquiry date", date(inq.date)],
               ["Quotation due", inq.dueDate ? date(inq.dueDate) : null],
               ["Required delivery", inq.requiredBy ? date(inq.requiredBy) : null],
+              ["Next follow-up", inq.followUpDate ? date(inq.followUpDate) : null],
               ["Customer budget", inq.budget !== null ? money(inq.budget) : null],
               ["Estimated cost", money(estCost)],
             ]}

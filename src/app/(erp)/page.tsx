@@ -10,11 +10,21 @@ import { PageContainer, PageHead } from "@/components/layout/page";
 import { SearchSelectField, TextField } from "@/components/ui/form-field";
 import { useSession } from "@/lib/auth/session";
 import { businessInfo } from "@/lib/business";
+import { cn } from "@/lib/cn";
 import { todayIso } from "@/lib/validation";
 
+interface RfqCount {
+  received: number;
+  pending: number;
+  submitted: number;
+  won: number;
+  lost: number;
+  winRate: number | null;
+}
 interface Dashboard {
-  pipeline: { openInquiries: number; newInPeriod: number; openQuotationValue: number; openQuotations: number; pendingApproval: number; conversionRate: number | null; followUpsDue: number; quotesOverdue: number };
+  pipeline: { received: number; pending: number; submitted: number; won: number; lost: number; byEmployee: ({ id: string; name: string } & RfqCount)[]; openInquiries: number; openQuotationValue: number; openQuotations: number; pendingApproval: number; conversionRate: number | null; followUpsDue: number; quotesOverdue: number };
   fulfilment: { confirmed: number; inProcurement: number; partiallyDelivered: number; deliveredNotClosed: number; lateDeliveries: number; overduePurchaseOrders: number; pendingApprovalPos: number };
+  reminders: Record<"deliveries" | "bills" | "payments" | "followUps", { count: number; late: number }>;
   profitability: null | {
     orders: number;
     orderValue: number;
@@ -30,7 +40,7 @@ interface Dashboard {
   inventory: { stockValue: number | null; unitsOnHand: number; unitsReserved: number; movementsInPeriod: number };
 }
 
-function Group({ title, children, href }: { title: string; children: ReactNode; href?: string }) {
+function Group({ title, children, href, className }: { title: string; children: ReactNode; href?: string; className?: string }) {
   return (
     <section className="flex flex-col gap-2" aria-label={title}>
       <h2 className="flex items-center justify-between text-sm font-semibold text-ink">
@@ -41,9 +51,13 @@ function Group({ title, children, href }: { title: string; children: ReactNode; 
           </Link>
         )}
       </h2>
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">{children}</div>
+      <div className={cn("grid gap-3 sm:grid-cols-2 lg:grid-cols-4", className)}>{children}</div>
     </section>
   );
+}
+
+function DueStat({ label, value }: { label: string; value: { count: number; late: number } }) {
+  return <Stat label={label} value={value.count} tone={value.late > 0 ? "bad" : value.count > 0 ? "warn" : "good"} hint={value.late > 0 ? `${value.late} already late` : "None late"} />;
 }
 
 const month = (m: string) => new Date(`${m}-01T00:00:00Z`).toLocaleDateString("en-GB", { month: "short", year: "numeric", timeZone: "UTC" });
@@ -55,7 +69,7 @@ export default function DashboardPage() {
 }
 
 function GiftsDashboard() {
-  const { user } = useSession();
+  const { user, can } = useSession();
   const lookups = useLookups();
   const [f, setF] = useState({ from: yearStart(), to: todayIso(), customerId: "", ownerId: "" });
   const state = useApi<Dashboard>(`/api/dashboard?from=${f.from}&to=${f.to}&customerId=${f.customerId}&ownerId=${f.ownerId}`);
@@ -67,13 +81,52 @@ function GiftsDashboard() {
         <TextField label="From" type="date" value={f.from} onChange={(e) => setF({ ...f, from: e.target.value || f.from })} className="w-40" />
         <TextField label="To" type="date" value={f.to} onChange={(e) => setF({ ...f, to: e.target.value || f.to })} className="w-40" />
         <SearchSelectField label="Customer" value={f.customerId} options={[{ value: "", label: "All customers" }, ...options(lookups?.customers)]} onChange={(e) => setF({ ...f, customerId: e.target.value })} className="w-56" />
-        <SearchSelectField label="Owner" value={f.ownerId} options={[{ value: "", label: "Everyone" }, ...options(lookups?.users)]} onChange={(e) => setF({ ...f, ownerId: e.target.value })} className="w-48" />
+        <SearchSelectField label="Employee" value={f.ownerId} options={[{ value: "", label: "Everyone" }, ...options(lookups?.users)]} onChange={(e) => setF({ ...f, ownerId: e.target.value })} className="w-48" />
       </div>
       <Loaded state={state}>
         {(d) => (
           <div className="flex flex-col gap-6">
-            <Group title="Sales pipeline" href="/gifts/inquiries">
-              <Stat label="Open inquiries" value={d.pipeline.openInquiries} hint={`${d.pipeline.newInPeriod} new in period`} />
+            <Group title="Inquiries (RFQ) in period" href="/gifts/inquiries" className="lg:grid-cols-5">
+              <Stat label="Total received" value={d.pipeline.received} />
+              <Stat label="Pending" value={d.pipeline.pending} hint="Not quoted yet" tone={d.pipeline.pending > 0 ? "warn" : undefined} />
+              <Stat label="Quotation submitted" value={d.pipeline.submitted} hint="Waiting for the customer" />
+              <Stat label="Won" value={d.pipeline.won} tone={d.pipeline.won > 0 ? "good" : undefined} />
+              <Stat label="Lost" value={d.pipeline.lost} tone={d.pipeline.lost > 0 ? "bad" : undefined} />
+            </Group>
+
+            <Panel title="By employee" flush>
+              <LineTable head={["Employee", "Received", "Pending", "Submitted", "Won", "Lost", "Win rate"]}>
+                {d.pipeline.byEmployee.length === 0 ? (
+                  <tr>
+                    <Td colSpan={7} className="text-ink-faint">No inquiries in this period.</Td>
+                  </tr>
+                ) : (
+                  d.pipeline.byEmployee.map((e) => (
+                    <tr key={e.id}>
+                      <Td>{e.name}</Td>
+                      <Td num>{e.received}</Td>
+                      <Td num>{e.pending}</Td>
+                      <Td num>{e.submitted}</Td>
+                      <Td num className={e.won ? "text-success" : ""}>{e.won}</Td>
+                      <Td num className={e.lost ? "text-danger" : ""}>{e.lost}</Td>
+                      <Td num>{e.winRate === null ? "—" : `${e.winRate}%`}</Td>
+                    </tr>
+                  ))
+                )}
+              </LineTable>
+            </Panel>
+
+            {can("gifts:view") && (
+              <Group title="Due in the next 7 days" href="/gifts/reminders">
+                <DueStat label="Due for delivery" value={d.reminders.deliveries} />
+                <DueStat label="Bills to submit" value={d.reminders.bills} />
+                <DueStat label="Customer payments due" value={d.reminders.payments} />
+                <DueStat label="Follow-ups" value={d.reminders.followUps} />
+              </Group>
+            )}
+
+            <Group title="Sales pipeline" href="/gifts/quotations">
+              <Stat label="Open inquiries" value={d.pipeline.openInquiries} hint="Pending or quoted, any date" />
               <Stat label="Open quotations" value={money(d.pipeline.openQuotationValue)} hint={`${d.pipeline.openQuotations} quotations · ${d.pipeline.pendingApproval} awaiting approval`} tone={d.pipeline.pendingApproval > 0 ? "warn" : undefined} />
               <Stat label="Win rate" value={d.pipeline.conversionRate === null ? "—" : `${d.pipeline.conversionRate}%`} hint="Won ÷ (won + lost), inquiries in period" />
               <Stat label="Needs attention" value={d.pipeline.followUpsDue + d.pipeline.quotesOverdue} tone={d.pipeline.followUpsDue + d.pipeline.quotesOverdue > 0 ? "bad" : "good"} hint={`${d.pipeline.followUpsDue} follow-ups due · ${d.pipeline.quotesOverdue} quotes overdue`} />
