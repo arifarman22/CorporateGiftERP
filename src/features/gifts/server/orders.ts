@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { cancelApproval } from "@/features/approvals/server";
+import { notify } from "@/features/notifications/server";
 import { createPurchaseOrderTx } from "@/features/purchase/server";
 import { ACC, post } from "@/lib/accounting";
 import { badRequest, notFound } from "@/lib/api/errors";
@@ -16,7 +18,7 @@ const isDirect = (type: string) => (DIRECT_COST_TYPES as readonly string[]).incl
 
 const ORDER_INCLUDE = {
   customer: { select: { id: true, code: true, name: true, billingAddress: true, deliveryAddress: true, phone: true, creditDays: true } },
-  inquiry: { select: { id: true, no: true } },
+  inquiry: { select: { id: true, no: true, ownerId: true, ownerName: true } },
   quotation: { select: { id: true, no: true, revision: true } },
   items: {
     orderBy: { lineNo: "asc" as const },
@@ -28,7 +30,7 @@ const ORDER_INCLUDE = {
       reservations: { select: { qty: true, warehouseId: true, warehouse: { select: { name: true } } } },
     },
   },
-  purchaseOrders: { orderBy: { createdAt: "asc" as const }, include: { supplier: { select: { id: true, name: true } }, items: { select: { qty: true, unitCost: true } } } },
+  purchaseOrders: { orderBy: { createdAt: "asc" as const }, include: { supplier: { select: { id: true, name: true } }, items: { select: { qty: true, unitCost: true } }, receipts: { select: { items: { select: { qty: true, unitCost: true } } } }, payments: { select: { amount: true } } } },
   expenses: { orderBy: { date: "asc" as const }, include: { supplier: { select: { name: true } }, orderItem: { select: { description: true } } } },
   deliveries: { orderBy: { date: "asc" as const }, include: { warehouse: { select: { name: true } }, items: { select: { qty: true } } } },
   invoices: { orderBy: { date: "asc" as const }, include: { allocations: { select: { amount: true } }, creditNotes: { select: { total: true } } } },
@@ -214,6 +216,7 @@ export async function listOrders() {
         status: order.status,
         customer: order.customer,
         customerPoNo: order.customerPoNo,
+        owner: order.inquiry?.ownerId ? { id: order.inquiry.ownerId, name: order.inquiry.ownerName } : null,
         deliveryDate: order.deliveryDate,
         updatedAt: order.updatedAt,
         ...orderTotals(order),
@@ -226,6 +229,34 @@ export async function listOrders() {
       };
     }),
   );
+}
+
+/** What was sold in a period, per product, with its actual profit (best items report). */
+export async function soldItems(filter: { from: Date; to: Date; customerId?: string; ownerId?: string }) {
+  const orders = await db().giftOrder.findMany({
+    where: { date: { gte: filter.from, lte: filter.to }, status: { not: "CANCELLED" }, customerId: filter.customerId, ...(filter.ownerId ? { inquiry: { ownerId: filter.ownerId } } : {}) },
+    include: ORDER_INCLUDE,
+  });
+  const rows = new Map<string, { productId: string; orders: number; qty: number; orderValue: number; revenue: number; cost: number; profit: number }>();
+  for (const order of orders) {
+    const profit = profitOf(order, await sampleCostFor(order.inquiryId));
+    const counted = new Set<string>();
+    for (const [i, item] of order.items.entries()) {
+      const p = profit.items[i];
+      const row = rows.get(item.productId) ?? { productId: item.productId, orders: 0, qty: 0, orderValue: 0, revenue: 0, cost: 0, profit: 0 };
+      if (!counted.has(item.productId)) row.orders += 1;
+      counted.add(item.productId);
+      row.qty = round4(row.qty + num(item.qty));
+      row.orderValue = round2(row.orderValue + p.estRevenue);
+      row.revenue = round2(row.revenue + p.revenue);
+      row.cost = round2(row.cost + p.cogs + p.otherCost);
+      row.profit = round2(row.profit + p.contribution);
+      rows.set(item.productId, row);
+    }
+  }
+  const products = await db().product.findMany({ where: { id: { in: [...rows.keys()] } }, select: { id: true, name: true, sku: true, unit: true } });
+  const byId = new Map(products.map((p) => [p.id, p]));
+  return [...rows.values()].map((r) => ({ ...r, product: byId.get(r.productId)! }));
 }
 
 export async function getOrder(id: string) {
@@ -245,6 +276,7 @@ export async function getOrder(id: string) {
   const plan = new Map(sourced.filter((s) => s.productId).map((s) => [s.productId!, s.offers]));
   return {
     ...order,
+    creditDays: order.creditDays ?? order.customer.creditDays,
     items: order.items.map((item) => {
       const { poItems: _p, deliveryItems: _d, invoiceItems: _i, creditNoteItems: _c, ...rest } = item;
       return {
@@ -258,7 +290,13 @@ export async function getOrder(id: string) {
         })),
       };
     }),
-    purchaseOrders: order.purchaseOrders.map(({ items, ...po }) => ({ ...po, total: round2(items.reduce((t, i) => t + num(i.qty) * num(i.unitCost), 0)) })),
+    purchaseOrders: order.purchaseOrders.map(({ items, receipts, payments, ...po }) => {
+      const value = (rows: { qty: unknown; unitCost: unknown }[]) => round2(rows.reduce((t, i) => t + num(i.qty) * num(i.unitCost), 0));
+      const received = value(receipts.flatMap((r) => r.items));
+      const paid = round2(payments.reduce((t, p) => t + num(p.amount), 0));
+      // Below zero: paid ahead of the goods.
+      return { ...po, total: value(items), received, paid, due: round2(received - paid) };
+    }),
     deliveries: order.deliveries.map(({ items, ...d }) => ({ ...d, qty: items.reduce((t, i) => t + num(i.qty), 0) })),
     invoices: order.invoices.map(({ allocations, creditNotes, ...inv }) => {
       const paid = round2(allocations.reduce((t, a) => t + num(a.amount), 0));
@@ -275,7 +313,10 @@ export async function getOrder(id: string) {
 
 export const orderUpdateSchema = z.object({
   customerPoNo: optionalText,
+  customerPoDate: optionalDate,
   deliveryDate: optionalDate,
+  billSubmissionDate: optionalDate,
+  creditDays: z.coerce.number().int().min(0).max(365).nullish(),
   deliveryAddress: optionalText,
   paymentTerms: optionalText,
   notes: optionalText,
@@ -315,7 +356,11 @@ export function setOrderStatus(id: string, input: z.infer<typeof orderStatusSche
       });
       if (started) throw badRequest("Goods were received, delivered or billed on this order; it cannot be cancelled. Close it instead.");
       const openPos = order.purchaseOrders.filter((p) => p.status === "ORDERED" || p.status === "PENDING_APPROVAL");
-      for (const po of openPos) await tx.purchaseOrder.update({ where: { id: po.id }, data: { status: "CANCELLED", cancelReason: `Order ${order.no} cancelled: ${input.reason}` } });
+      for (const po of openPos) {
+        await tx.purchaseOrder.update({ where: { id: po.id }, data: { status: "CANCELLED", cancelReason: `Order ${order.no} cancelled: ${input.reason}` } });
+        await cancelApproval(tx, { entityType: "PURCHASE_ORDER", entityId: po.id });
+      }
+      await notify(tx, actor, { users: [order.inquiry?.ownerId], roles: ["PROCUREMENT_OFFICER"] }, { type: "ORDER", title: `Order ${order.no} was cancelled`, body: input.reason, href: `/gifts/orders/${id}` });
     } else {
       const checks = closeChecks(order);
       if (checks.length && !input.reason) throw badRequest(`Open points remain (${checks.length}). Give the reason for closing anyway.`);
@@ -472,6 +517,8 @@ export function createDelivery(orderId: string, input: z.infer<typeof deliverySc
     const order = await tx.giftOrder.findUnique({
       where: { id: orderId },
       include: {
+        customer: { select: { name: true } },
+        inquiry: { select: { ownerId: true } },
         items: {
           include: {
             deliveryItems: { select: { qty: true } },
@@ -524,6 +571,7 @@ export function createDelivery(orderId: string, input: z.infer<typeof deliverySc
       ],
     });
     await refreshStatus(tx, orderId);
+    await notify(tx, actor, { users: [order.inquiry?.ownerId], roles: ["ACCOUNTS_OFFICER"] }, { type: "DELIVERY", title: `Order ${order.no} delivered to ${order.customer.name}`, body: `Challan ${no}. The delivered quantity can be invoiced.`, href: `/gifts/orders/${orderId}` });
     return delivery;
   });
 }
@@ -597,7 +645,7 @@ export function createInvoice(orderId: string, input: z.infer<typeof invoiceSche
     const vatPct = num(order.vatPct);
     const vatAmount = round2((net * vatPct) / 100);
     const total = round2(net + vatAmount);
-    const dueDate = input.dueDate ?? new Date(input.date.getTime() + order.customer.creditDays * 86_400_000);
+    const dueDate = input.dueDate ?? new Date(input.date.getTime() + (order.creditDays ?? order.customer.creditDays) * 86_400_000);
     const no = await nextDocNo(tx, DOC.INVOICE, input.date);
     const invoice = await tx.giftInvoice.create({
       data: { no, date: input.date, dueDate, orderId, customerId: order.customerId, subtotal, discount, vatPct, vatAmount, total, notes: input.notes, createdBy: actor.id, items: { create: items } },

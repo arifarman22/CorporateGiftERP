@@ -18,7 +18,14 @@ import * as ord from "@/features/gifts/server/orders";
 import * as pur from "@/features/purchase/server";
 import * as stk from "@/features/inventory/server";
 import * as fin from "@/features/finance/server";
+import { listApprovals } from "@/features/approvals/server";
+import { getGiftsSettings, giftsSettingsSchema, saveSettings, getCompany } from "@/features/admin/settings";
+import { addDueNotices, listNotifications, markRead } from "@/features/notifications/server";
+import { listReminders } from "@/features/gifts/server/reminders";
+import { itemReport } from "@/features/gifts/server/item-report";
+import { dashboard } from "@/features/dashboard/server";
 import { forOrderViewer } from "@/lib/redact";
+import { todayIso } from "@/lib/validation";
 
 const today = new Date().toISOString().slice(0, 10);
 let step = 0;
@@ -171,6 +178,186 @@ async function main() {
   assert.equal(Number(rest.discount), 670);
   assert.equal(Number(part.total) + Number(rest.total), (await ord.getOrder(order2.id)).totals.total);
   ok("agreed discount is shared over partial invoices, skipping cancelled ones; invoices add up to the order");
+
+  // ── Customer PO, dates and reminders
+  const day = (n: number) => new Date(Date.parse(todayIso()) + n * 86_400_000).toISOString().slice(0, 10);
+  const quoted = async (qty: number) => {
+    const i = await inq.createInquiry(inq.inquirySchema.parse({ customerId: customer.id, date: today, followUpDate: day(-2), items: [{ productId: mug.id, description: "Mug", qty, purchaseCost: 100 }, { description: "Pen", qty: 10, purchaseCost: 10 }] }), actor);
+    const draft = await qt.createQuotationFromInquiry(i.id, { pricingMethod: "MARGIN", pct: 50 }, actor);
+    await qt.submitQuotation(draft.id, sales);
+    await qt.sendQuotation(draft.id);
+    return { inquiry: i, quotation: await qt.getQuotation(draft.id) };
+  };
+  const third = await quoted(100);
+  let due = await listReminders({ days: 7 });
+  assert.deepEqual(due.followUps.filter((r) => r.recordId === third.inquiry.id).map((r) => r.daysLate), [2]);
+  ok("inquiry follow-up date shows in the reminders, 2 days late");
+
+  const [mugQ, penQ] = third.quotation.items;
+  const accept = (unitPrice: number, who: Actor) =>
+    qt.acceptQuotation(third.quotation.id, qt.acceptSchema.parse({ customerPoNo: "PO-3", customerPoDate: today, deliveryDate: day(-3), billSubmissionDate: day(5), creditDays: 10, items: [{ id: mugQ.id, qty: 80, unitPrice }, { id: penQ.id, qty: 0, unitPrice: 20 }] }), who);
+  await rejects("sales accepting a PO under the minimum margin", () => accept(101, sales), /minimum margin/i);
+  const order3 = await accept(190, sales);
+  const full3 = await ord.getOrder(order3.id);
+  assert.deepEqual(full3.items.map((i) => [i.description, i.orderedQty, Number(i.unitPrice)]), [["Mug", 80, 190]]);
+  assert.equal(full3.creditDays, 10);
+  assert.equal(Number((await qt.getQuotation(third.quotation.id)).items[0].unitPrice), 200);
+  ok("order follows the customer's PO (80 × 190, pen dropped); the quotation keeps what was quoted");
+
+  due = await listReminders({ days: 7 });
+  assert.equal(due.deliveries.find((r) => r.recordId === order3.id)?.daysLate, 3);
+  assert.equal(due.bills.find((r) => r.recordId === order3.id)?.daysLate, -5);
+  assert.equal((await listReminders({ days: 2 })).bills.some((r) => r.recordId === order3.id), false);
+  assert.equal(due.followUps.some((r) => r.recordId === third.inquiry.id), false);
+  ok("delivery 3 days late and bill due in 5 days are listed; the won inquiry needs no follow-up");
+
+  await stk.createAdjustment(stk.adjustmentSchema.parse({ kind: "ADJUST", date: today, productId: mug.id, warehouseId: wh.id, qty: 80, unitCost: 100, reason: "Stock" }), actor);
+  await ord.createDelivery(order3.id, ord.deliverySchema.parse({ date: today, warehouseId: wh.id, items: [{ orderItemId: full3.items[0].id, qty: 80 }] }), actor);
+  const inv3 = await ord.createInvoice(order3.id, ord.invoiceSchema.parse({ date: day(-15), items: [{ orderItemId: full3.items[0].id, qty: 80 }] }), actor);
+  assert.equal(inv3.dueDate?.toISOString().slice(0, 10), day(-5));
+  due = await listReminders({ days: 7 });
+  const late = due.payments.find((r) => r.recordId === inv3.id);
+  assert.deepEqual([late?.daysLate, late?.amount], [5, 15200]);
+  assert.equal([...due.deliveries, ...due.bills].some((r) => r.recordId === order3.id), false);
+  ok("the order's 10 credit days set the due date; bill is 5 days late; delivery and bill reminders are gone");
+
+  const paidPo = await ord.getOrder(order2.id);
+  await pur.createSupplierPayment(pur.supplierPaymentSchema.parse({ supplierId: supB.id, date: today, amount: 5000, method: "BANK", poId: po2.id }), actor);
+  assert.equal(paidPo.purchaseOrders[0].due, 15000);
+  assert.equal((await ord.getOrder(order2.id)).purchaseOrders[0].due, 10000);
+  ok("supplier due per PO: received 15,000 less paid 5,000 = 10,000");
+
+  const money3 = await fin.getReceipt(advanceReceipt);
+  assert.deepEqual([money3.applied, money3.unapplied, money3.allocations.length], [34000, 6000, 2]);
+  ok("money receipt: 34,000 against invoices, 6,000 advance");
+
+  // ── Results: dashboard, best and lost items
+  const fourth = await quoted(7);
+  await inq.setInquiryStatus(fourth.inquiry.id, { status: "LOST", reason: "Price too high" });
+  const period = { from: new Date(day(-1)), to: new Date(day(1)) };
+  const { pipeline } = await dashboard(period, "OWNER");
+  assert.deepEqual([pipeline.received, pipeline.pending, pipeline.submitted, pipeline.won, pipeline.lost], [4, 0, 0, 3, 1]);
+  assert.deepEqual(pipeline.byEmployee.map((e) => [e.name, e.received, e.won, e.lost, e.winRate]), [[owner.name, 4, 3, 1, 75]]);
+  ok("dashboard: 4 RFQs received, 3 won, 1 lost, counted per employee");
+  const items = await itemReport(period);
+  const mugRow = items.best.find((b) => b.productId === mug.id)!;
+  assert.deepEqual([mugRow.orders, mugRow.qty, mugRow.revenue, mugRow.cost], [2, 180, 34200, 28000]);
+  assert.deepEqual(items.lost.map((l) => [l.description, l.qty, l.quotedPrice, l.reason]), [["Mug", 7, 200, "Price too high"], ["Pen", 10, 20, "Price too high"]]);
+  const orderProfit = (await ord.listOrders()).reduce((t, o) => t + o.profit.contribution, 0);
+  assert.equal(Math.round(items.best.reduce((t, b) => t + b.profit, 0) * 100), Math.round(orderProfit * 100));
+  ok("best items add up to the profit of the orders; lost items carry the quoted price and the reason");
+
+  // ── Approval levels and notifications, with a different person per role
+  const person = async (name: string, role: "SALES_OFFICER" | "PROCUREMENT_OFFICER" | "ACCOUNTS_OFFICER" | "BUSINESS_MANAGER" | "GENERAL_MANAGER") =>
+    ({ ...(await prisma.user.create({ data: { name, phone: `018${Math.random().toString().slice(2, 10)}`, role, passwordHash: "-" }, select: { id: true, name: true, role: true } })) }) as Actor;
+  const seller = await person("Seller", "SALES_OFFICER");
+  const buyer = await person("Buyer", "PROCUREMENT_OFFICER");
+  const accountant = await person("Accountant", "ACCOUNTS_OFFICER");
+  const bm = await person("Business manager", "BUSINESS_MANAGER");
+  const gm = await person("General manager", "GENERAL_MANAGER");
+  const inbox = async (who: Actor) => (await prisma.notification.findMany({ where: { userId: who.id, readAt: null, type: { not: "REMINDER" } }, orderBy: { createdAt: "asc" } })).map((n) => n.title);
+  const clearAll = async () => { for (const who of [seller, buyer, accountant, bm, gm, actor]) await markRead(who); };
+  const lowQuote = async (unitPrice: number) => {
+    const i = await inq.createInquiry(inq.inquirySchema.parse({ customerId: customer.id, date: today, ownerId: seller.id, items: [{ productId: mug.id, description: "Mug", qty: 10, purchaseCost: 100 }] }), bm);
+    const d = await qt.createQuotationFromInquiry(i.id, { pricingMethod: "MARGIN", pct: 50 }, seller);
+    const line = (await qt.getQuotation(d.id)).items[0];
+    await qt.updateQuotation(d.id, qt.quotationUpdateSchema.parse({ date: today, pricingMethod: "MARGIN", items: [{ id: line.id, unitPrice, description: "Mug" }] }));
+    await qt.submitQuotation(d.id, seller);
+    return { inquiry: i, id: d.id };
+  };
+  const steps = async (id: string) => (await qt.getQuotation(id)).approval!.steps.map((s) => `${s.role}:${s.status}`);
+  const yes = { approve: true, reason: null };
+
+  await clearAll();
+  const deep = await lowQuote(102); // 2% margin: under all three limits (15, 10, 5)
+  assert.deepEqual(await inbox(seller), [`Inquiry ${deep.inquiry.no} is assigned to you`]);
+  assert.equal((await inbox(bm)).length, 1);
+  assert.deepEqual([await inbox(gm), await inbox(actor)], [[], []]);
+  ok("2% margin quotation: three levels; only the business manager is asked first; the inquiry's employee was told");
+  await rejects("sales approving", () => qt.decideQuotation(deep.id, yes, seller), /Waiting for the Business Manager/);
+  await qt.decideQuotation(deep.id, yes, bm);
+  assert.equal((await qt.getQuotation(deep.id)).status, "PENDING_APPROVAL");
+  assert.deepEqual(await steps(deep.id), ["BUSINESS_MANAGER:APPROVED", "GENERAL_MANAGER:PENDING", "OWNER:PENDING"]);
+  assert.deepEqual([(await inbox(bm)).length, (await inbox(gm)).length, (await inbox(actor)).length], [0, 1, 0]);
+  await rejects("sending before the last level signed", () => qt.sendQuotation(deep.id), /waiting for approval/i);
+  await rejects("business manager deciding the next level", () => qt.decideQuotation(deep.id, yes, bm), /Waiting for the General Manager/);
+  assert.deepEqual([(await listApprovals(gm)).waiting.length, (await listApprovals(bm)).others.length, (await listApprovals(seller)).others.length], [1, 1, 1]);
+  await qt.decideQuotation(deep.id, yes, gm);
+  assert.equal((await inbox(actor)).length, 1);
+  await qt.decideQuotation(deep.id, yes, actor);
+  assert.equal((await qt.getQuotation(deep.id)).status, "APPROVED");
+  assert.equal((await inbox(seller)).at(-1), `Quotation ${(await qt.getQuotation(deep.id)).no} rev 0 was approved`);
+  ok("each level signs in turn, the next one is notified, and the requester hears the result");
+
+  await clearAll();
+  const middle = await lowQuote(114); // 12.3%: business manager only
+  assert.deepEqual(await steps(middle.id), ["BUSINESS_MANAGER:PENDING"]);
+  await qt.decideQuotation(middle.id, { approve: false, reason: "Raise the price" }, bm);
+  assert.equal((await qt.getQuotation(middle.id)).status, "DRAFT");
+  assert.match((await inbox(seller)).at(-1)!, /was rejected/);
+  await qt.submitQuotation(middle.id, bm);
+  await rejects("approving your own request", () => qt.decideQuotation(middle.id, yes, bm), /someone else/);
+  assert.equal((await inbox(gm)).length, 1);
+  ok("12% margin needs one level; rejection returns to draft; own request goes to the next manager up");
+  await qt.reviseQuotation(middle.id, seller);
+  assert.equal((await listApprovals(gm)).waiting.length, 0);
+  assert.equal((await inbox(gm)).length, 0);
+  ok("a new revision withdraws the waiting approval and its notification");
+
+  const both = await lowQuote(102);
+  await qt.decideQuotation(both.id, yes, actor);
+  assert.deepEqual([(await qt.getQuotation(both.id)).status, ...(await steps(both.id))], ["APPROVED", "BUSINESS_MANAGER:APPROVED", "GENERAL_MANAGER:APPROVED", "OWNER:APPROVED"]);
+  ok("the owner's approval covers the levels below");
+  await qt.sendQuotation(both.id);
+  const bothLine = (await qt.getQuotation(both.id)).items[0];
+  await rejects("business manager accepting a PO that needs the owner", () => qt.acceptQuotation(both.id, qt.acceptSchema.parse({ items: [{ id: bothLine.id, qty: 10, unitPrice: 101 }] }), bm), /Owner/);
+
+  const settings = await getGiftsSettings();
+  assert.equal(giftsSettingsSchema.safeParse({ ...settings, gmMarginPct: 40 }).success, false);
+  assert.equal(giftsSettingsSchema.parse({ ...settings, ownerMarginPct: "" }).ownerMarginPct, null);
+  await saveSettings({ company: await getCompany(), gifts: giftsSettingsSchema.parse({ ...settings, poApprovalLimit: 1000, poGmLimit: 5000, poOwnerLimit: 20000 }) });
+  await clearAll();
+  const buy = (qty: number) => pur.createPurchaseOrder(pur.poSchema.parse({ supplierId: supA.id, date: today, items: [{ productId: mug.id, description: "Mug", qty, unitCost: 100 }] }), buyer);
+  assert.equal((await buy(10)).status, "ORDERED");
+  const po8 = await buy(80);
+  assert.equal(po8.status, "PENDING_APPROVAL");
+  await rejects("receiving goods before approval", () => pur.receiveGoods(po8.id, pur.receiveSchema.parse({ date: today, warehouseId: wh.id, items: [{ poItemId: (po8 as never as { id: string }).id, qty: 1 }] }), buyer), /waiting for approval/i);
+  const race = await Promise.allSettled([pur.decidePurchaseOrder(po8.id, yes, bm), pur.decidePurchaseOrder(po8.id, yes, bm)]);
+  assert.deepEqual(race.map((r) => r.status).sort(), ["fulfilled", "rejected"]);
+  assert.equal((await pur.getPurchaseOrder(po8.id)).status, "PENDING_APPROVAL");
+  await pur.decidePurchaseOrder(po8.id, yes, gm);
+  assert.equal((await pur.getPurchaseOrder(po8.id)).status, "ORDERED");
+  assert.match((await inbox(buyer)).at(-1)!, /was approved/);
+  ok("PO 1,000 needs nobody; 8,000 needs two levels; a double click cannot sign twice");
+  const po9 = await buy(300);
+  assert.equal((await pur.getPurchaseOrder(po9.id)).approval!.steps.length, 3);
+  await pur.cancelPurchaseOrder(po9.id, "Not needed");
+  assert.equal((await listApprovals(actor)).waiting.length, 0);
+  ok("30,000 needs three levels; cancelling the PO withdraws the approval");
+
+  await clearAll();
+  const won = await qt.acceptQuotation(both.id, qt.acceptSchema.parse({ customerPoNo: "PO-N", deliveryDate: day(-1) }), gm);
+  assert.match((await inbox(buyer))[0], /^New order/);
+  assert.match((await inbox(seller))[0], /^New order/);
+  assert.deepEqual([(await inbox(gm)).length, (await inbox(accountant)).length], [0, 0]);
+  const wonLine = (await ord.getOrder(won.id)).items[0];
+  await stk.createAdjustment(stk.adjustmentSchema.parse({ kind: "ADJUST", date: today, productId: mug.id, warehouseId: wh.id, qty: 10, unitCost: 100, reason: "Stock" }), actor);
+  await addDueNotices(seller);
+  await addDueNotices(seller);
+  const reminders = await prisma.notification.findMany({ where: { userId: seller.id, type: "REMINDER" } });
+  assert.deepEqual(reminders.map((r) => r.title), ["1 delivery is due, 1 late"]);
+  ok("new order tells sales and purchasing, not the person who did it; a late delivery is reminded once a day");
+  await ord.createDelivery(won.id, ord.deliverySchema.parse({ date: today, warehouseId: wh.id, items: [{ orderItemId: wonLine.id, qty: 10 }] }), buyer);
+  assert.match((await inbox(accountant))[0], /delivered/);
+  const wonInv = await ord.createInvoice(won.id, ord.invoiceSchema.parse({ date: today, items: [{ orderItemId: wonLine.id, qty: 10 }] }), accountant);
+  await fin.createReceipt(fin.receiptSchema.parse({ customerId: customer.id, date: today, amount: Number(wonInv.total), method: "BANK", allocations: [{ invoiceId: wonInv.id, amount: Number(wonInv.total) }] }), accountant);
+  assert.match((await inbox(seller)).at(-1)!, /paid BDT 1,020.00/);
+  const before = await listNotifications(seller, 50);
+  await markRead(gm, before.items[0].id);
+  assert.equal((await listNotifications(seller, 50)).unread, before.unread);
+  await markRead(seller, before.items[0].id);
+  assert.equal((await listNotifications(seller, 50)).unread, before.unread - 1);
+  ok("delivery tells accounts, payment tells sales; people can only mark their own notifications");
 
   // ── Ledger integrity
   const tb = await fin.trialBalance({ from: new Date("2000-01-01"), to: new Date(today) });

@@ -6,6 +6,7 @@ import { Suspense } from "react";
 import { Kbd } from "@/components/ui/kbd";
 import { cn } from "@/lib/cn";
 import { Breadcrumbs } from "./breadcrumbs";
+import { NotificationBell } from "./notification-bell";
 import { UserMenu } from "./user-menu";
 
 interface NavbarProps {
@@ -55,6 +56,7 @@ export function Navbar({ sidebarHidden, drawerOpen, onToggleSidebar, onOpenSearc
           <Kbd>Ctrl K</Kbd>
         </span>
       </button>
+      <NotificationBell />
       <UserMenu />
     </header>
   );

@@ -26,6 +26,8 @@ export async function auditPayload(request: Request): Promise<unknown> {
 /** Records a change (anything but GET) in the audit log. Failures never break the request. */
 export async function auditRequest(request: Request, response: Response, actor: Actor | null, payload?: unknown) {
   if (request.method === "GET" || request.method === "HEAD") return;
+  // Reading a notification is not a business change.
+  if (new URL(request.url).pathname.startsWith("/api/notifications")) return;
   await recordAudit({
     userId: actor?.id ?? null,
     userName: actor?.name ?? "Unknown user",

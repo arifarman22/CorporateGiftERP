@@ -4,6 +4,7 @@ import { Ban, Check, PackageOpen, Printer, Wallet, X } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState } from "react";
+import { ApprovalSteps } from "@/components/approvals/approval-steps";
 import { PrintDoc, PrintTable } from "@/components/erp/print-doc";
 import { ReasonDialog } from "@/components/erp/reason-dialog";
 import { Activities, Attachments } from "@/components/erp/record-extras";
@@ -15,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { SelectField, TextAreaField, TextField } from "@/components/ui/form-field";
 import { FieldGrid } from "@/components/ui/section";
+import { approvalBlock, type ApprovalView } from "@/lib/approval-levels";
 import { useSession } from "@/lib/auth/session";
 import { formatDateTime } from "@/lib/format";
 import { todayIso } from "@/lib/validation";
@@ -33,6 +35,7 @@ interface Po {
   receipts: { id: string; no: string; date: string; supplierRef: string | null; warehouse: { name: string }; items: { qty: number; rejectedQty: number; damagedQty: number; unitCost: number }[] }[];
   payments: { id: string; no: string; date: string; amount: number; method: string; reference: string | null }[];
   approvals: { id: string; action: string; decision: string; reason: string | null; userName: string; at: string }[];
+  approval: ApprovalView | null;
   total: number;
   receivedValue: number;
   paid: number;
@@ -45,7 +48,8 @@ export default function PurchaseOrderPage() {
 }
 
 function PoView({ po, reload }: { po: Po; reload: () => void }) {
-  const { can } = useSession();
+  const { can, user } = useSession();
+  const block = po.approval && user ? approvalBlock(po.approval, user) : null;
   const { pending, act } = useAction();
   const [dialog, setDialog] = useState<null | "receive" | "reject" | "cancel" | "pay">(null);
   const receivable = po.status === "ORDERED" || po.status === "PARTIALLY_RECEIVED";
@@ -66,13 +70,13 @@ function PoView({ po, reload }: { po: Po; reload: () => void }) {
                   <Printer aria-hidden="true" className="size-3.5" />
                   Print / PDF
                 </Button>
-                {po.status === "PENDING_APPROVAL" && can("purchase:approve") && (
+                {po.status === "PENDING_APPROVAL" && can("purchase:approve") && !block && (
                   <>
                     <Button onClick={() => setDialog("reject")}>
                       <X aria-hidden="true" className="size-3.5" />
                       Reject
                     </Button>
-                    <Button variant="primary" loading={pending === "decide"} onClick={() => void action("decide", { approve: true }, "Purchase order approved")}>
+                    <Button variant="primary" loading={pending === "decide"} onClick={() => void action("decide", { approve: true }, "Approval saved")}>
                       <Check aria-hidden="true" className="size-3.5" />
                       Approve
                     </Button>
@@ -101,10 +105,17 @@ function PoView({ po, reload }: { po: Po; reload: () => void }) {
           />
           <div className="flex flex-col gap-4">
             {po.cancelReason && <p className="rounded border border-danger/30 bg-danger/10 px-3 py-2 text-[13px] text-danger">Cancelled: {po.cancelReason}</p>}
-            <div className="grid gap-3 sm:grid-cols-3">
+            {po.status === "PENDING_APPROVAL" && po.approval && (
+              <div className="flex flex-col gap-2 rounded border border-line bg-surface p-3 text-[13px] shadow-xs">
+                <span className="font-medium text-ink">{block ?? "This is waiting for your approval."}</span>
+                <ApprovalSteps approval={po.approval} />
+              </div>
+            )}
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <Stat label="PO value" value={money(po.total)} />
-              <Stat label="Received value" value={money(po.receivedValue)} hint="Owed to the supplier" />
+              <Stat label="Received value" value={money(po.receivedValue)} hint="Accepted goods" />
               <Stat label="Paid" value={money(po.paid)} />
+              <Stat label="Supplier due" value={money(po.receivedValue - po.paid)} tone={po.receivedValue - po.paid > 0.009 ? "warn" : undefined} hint={po.paid - po.receivedValue > 0.009 ? "Paid ahead of the goods" : "Received, not paid"} />
             </div>
             <Panel>
               <Facts

@@ -68,6 +68,7 @@ export default function ReceiptsPage() {
           </>
         )
       }
+      rowHref={(r) => `/finance/receipts/${r.id}`}
       rowLabel={(r) => r.no}
       searchText={(r) => `${r.no} ${r.customer.name} ${r.reference ?? ""} ${r.invoices.map((i) => i.no).join(" ")}`}
       columns={[

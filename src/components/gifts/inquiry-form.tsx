@@ -41,6 +41,7 @@ export interface InquiryDraft {
   ownerId: string;
   dueDate: string;
   requiredBy: string;
+  followUpDate: string;
   occasion: string;
   budget: string;
   notes: string;
@@ -61,6 +62,7 @@ export function draftOf(inq: Record<string, unknown> & { items: Record<string, u
     ownerId: s(inq.ownerId),
     dueDate: toDateInput(inq.dueDate as string),
     requiredBy: toDateInput(inq.requiredBy as string),
+    followUpDate: toDateInput(inq.followUpDate as string),
     occasion: s(inq.occasion),
     budget: s(inq.budget),
     notes: s(inq.notes),
@@ -82,7 +84,7 @@ export function InquiryForm({ id, initial, title, onDone }: { id?: string; initi
   const lookups = useLookups();
   const router = useRouter();
   const { pending, act } = useAction();
-  const [form, setForm] = useState<InquiryDraft>(initial ?? { customerId: "", date: todayIso(), contactPerson: "", ownerId: "", dueDate: "", requiredBy: "", occasion: "", budget: "", notes: "", items: [blankItem()] });
+  const [form, setForm] = useState<InquiryDraft>(initial ?? { customerId: "", date: todayIso(), contactPerson: "", ownerId: "", dueDate: "", requiredBy: "", followUpDate: "", occasion: "", budget: "", notes: "", items: [blankItem()] });
   const set = (patch: Partial<InquiryDraft>) => setForm((f) => ({ ...f, ...patch }));
   const setItem = (index: number, patch: Partial<ItemDraft>) => setForm((f) => ({ ...f, items: f.items.map((it, i) => (i === index ? { ...it, ...patch } : it)) }));
 
@@ -132,10 +134,11 @@ export function InquiryForm({ id, initial, title, onDone }: { id?: string; initi
               }}
             />
             <TextField label="Contact person" value={form.contactPerson} onChange={(e) => set({ contactPerson: e.target.value })} />
-            <SearchSelectField label="Owner" hint="Sales person responsible (you, if empty)" value={form.ownerId} options={[{ value: "", label: "Me" }, ...options(lookups.users)]} onChange={(e) => set({ ownerId: e.target.value })} />
+            <SearchSelectField label="Assigned employee" hint="Responsible for the inquiry (you, if empty)" value={form.ownerId} options={[{ value: "", label: "Me" }, ...options(lookups.users)]} onChange={(e) => set({ ownerId: e.target.value })} />
             <TextField label="Inquiry date" type="date" required value={form.date} onChange={(e) => set({ date: e.target.value })} />
             <TextField label="Quotation due" type="date" value={form.dueDate} onChange={(e) => set({ dueDate: e.target.value })} />
             <TextField label="Required delivery" type="date" value={form.requiredBy} onChange={(e) => set({ requiredBy: e.target.value })} />
+            <TextField label="Next follow-up" type="date" value={form.followUpDate} onChange={(e) => set({ followUpDate: e.target.value })} hint="Shown under Reminders" />
             <TextField label="Occasion / campaign" value={form.occasion} onChange={(e) => set({ occasion: e.target.value })} placeholder="e.g. Annual conference 2027" />
             <TextField label="Customer budget (BDT)" inputMode="decimal" value={form.budget} onChange={(e) => set({ budget: e.target.value })} />
             <TextAreaField label="Notes" value={form.notes} onChange={(e) => set({ notes: e.target.value })} rows={1} />

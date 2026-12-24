@@ -10,17 +10,34 @@ export const companySchema = z.object({
   binNo: optionalText,
 });
 
+/** "" or null = not set (0 is a real limit: only sales at a loss). */
+const optionalPct = z.preprocess((v) => (v === "" || v === undefined ? null : v), z.union([z.null(), z.coerce.number().min(0).max(99)]));
+
 /** Corporate Gifts rules management decides (proposal §12.3 approval limits). */
-export const giftsSettingsSchema = z.object({
-  /** Quotations with any line below this gross margin need owner / GM approval. */
-  minMarginPct: z.coerce.number().min(0).max(99),
-  defaultMarginPct: z.coerce.number().min(0).max(99),
-  defaultVatPct: z.coerce.number().min(0).max(100),
-  quotationValidityDays: z.coerce.number().int().min(1).max(365),
-  /** Purchase orders above this amount need approval before they are sent to the supplier. 0 = never. */
-  poApprovalLimit: z.coerce.number().min(0),
-  defaultTerms: optionalText,
-});
+export const giftsSettingsSchema = z
+  .object({
+    /** Quotations with any line below this gross margin need approval, first by the business manager. */
+    minMarginPct: z.coerce.number().min(0).max(99),
+    /** Below these margins the general manager, then the owner, must approve too. Empty = level not used. */
+    gmMarginPct: optionalPct,
+    ownerMarginPct: optionalPct,
+    defaultMarginPct: z.coerce.number().min(0).max(99),
+    defaultVatPct: z.coerce.number().min(0).max(100),
+    quotationValidityDays: z.coerce.number().int().min(1).max(365),
+    /** Purchase orders above this amount need the business manager's approval. 0 = never. */
+    poApprovalLimit: z.coerce.number().min(0),
+    /** Above these amounts the general manager, then the owner, must approve too. 0 = level not used. */
+    poGmLimit: z.coerce.number().min(0).default(0),
+    poOwnerLimit: z.coerce.number().min(0).default(0),
+    defaultTerms: optionalText,
+  })
+  .superRefine((g, ctx) => {
+    const fail = (path: string, message: string) => ctx.addIssue({ code: "custom", path: [path], message });
+    if (g.gmMarginPct !== null && g.gmMarginPct > g.minMarginPct) fail("gmMarginPct", "The general manager margin cannot be above the minimum margin.");
+    if (g.ownerMarginPct !== null && g.ownerMarginPct > (g.gmMarginPct ?? g.minMarginPct)) fail("ownerMarginPct", "The owner margin cannot be above the margins of the lower levels.");
+    if (g.poGmLimit && g.poGmLimit < g.poApprovalLimit) fail("poGmLimit", "The general manager limit cannot be under the business manager limit.");
+    if (g.poOwnerLimit && g.poOwnerLimit < Math.max(g.poApprovalLimit, g.poGmLimit)) fail("poOwnerLimit", "The owner limit cannot be under the limits of the lower levels.");
+  });
 
 export type CompanySettings = z.infer<typeof companySchema>;
 export type GiftsSettings = z.infer<typeof giftsSettingsSchema>;
@@ -28,10 +45,14 @@ export type GiftsSettings = z.infer<typeof giftsSettingsSchema>;
 export const DEFAULT_COMPANY: CompanySettings = { name: "Pharma Logics", address: null, phone: null, email: null, binNo: null };
 export const DEFAULT_GIFTS: GiftsSettings = {
   minMarginPct: 15,
+  gmMarginPct: 10,
+  ownerMarginPct: 5,
   defaultMarginPct: 25,
   defaultVatPct: 0,
   quotationValidityDays: 15,
   poApprovalLimit: 0,
+  poGmLimit: 0,
+  poOwnerLimit: 0,
   defaultTerms: "Prices are in BDT. 50% advance with the order, balance on delivery. Delivery within the agreed date after artwork approval.",
 };
 

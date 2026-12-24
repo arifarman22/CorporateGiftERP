@@ -11,6 +11,7 @@ const giftsWorkspace: Workspace = {
   status: "active",
   permission: "gifts:view",
   shortcuts: [
+    { label: "Reminders", href: "/gifts/reminders" },
     { label: "Inquiries", href: "/gifts/inquiries" },
     { label: "Quotations", href: "/gifts/quotations" },
     { label: "Sales Orders", href: "/gifts/orders" },
@@ -23,6 +24,7 @@ const giftsWorkspace: Workspace = {
         { label: "Inquiries", href: "/gifts/inquiries", description: "Customer requirements, sourcing and costing", keywords: ["rfq", "request", "sourcing", "costing"] },
         { label: "Quotations", href: "/gifts/quotations", description: "Versions, approvals and PDF quotations" },
         { label: "Samples", href: "/gifts/samples", description: "Requested, received, approved or rejected" },
+        { label: "Reminders", href: "/gifts/reminders", description: "Follow-ups, deliveries, bills and payments due", keywords: ["due", "overdue", "follow-up", "late"] },
       ],
     },
     {
@@ -37,7 +39,8 @@ const giftsWorkspace: Workspace = {
     {
       label: "Reports",
       links: [
-        { label: "Order Profitability", href: "/gifts/reports/profitability", description: "Estimated vs actual by order and item", permission: "profit:view" },
+        { label: "Order Profitability", href: "/gifts/reports/profitability", description: "Weekly, monthly and PO-wise cost and profit or loss", keywords: ["weekly", "monthly", "loss"], permission: "profit:view" },
+        { label: "Best & Lost Items", href: "/gifts/reports/items", description: "What sells best, what was lost and why", keywords: ["lost", "reason", "top"], permission: "profit:view" },
         { label: "Customer Pricing History", href: "/gifts/reports/pricing", description: "What each customer was quoted and sold", permission: "profit:view" },
       ],
     },
@@ -154,7 +157,10 @@ const financeWorkspace: Workspace = {
       ],
     },
   ],
-  routes: [{ pattern: "/finance/journals/[id]", label: "Journal Entry", parent: "/finance/journals" }],
+  routes: [
+    { pattern: "/finance/journals/[id]", label: "Journal Entry", parent: "/finance/journals" },
+    { pattern: "/finance/receipts/[id]", label: "Money Receipt", parent: "/finance/receipts" },
+  ],
 };
 
 const adminWorkspace: Workspace = {
@@ -218,6 +224,8 @@ export interface SearchEntry extends NavLink {
 export function searchEntries(list: readonly Workspace[] = workspaces): SearchEntry[] {
   const entries = new Map<string, SearchEntry>();
   entries.set("/", { label: "Dashboard", href: "/", group: "Workspaces", description: "Management dashboard", keywords: ["home"] });
+  entries.set("/approvals", { label: "Approvals", href: "/approvals", group: "Workspaces", description: "Quotations and purchase orders waiting for approval", keywords: ["approve", "pending"] });
+  entries.set("/notifications", { label: "Notifications", href: "/notifications", group: "Workspaces", description: "Everything that concerns you", keywords: ["alerts", "bell"] });
   for (const workspace of list) {
     if (workspace.status !== "active") continue;
     entries.set(workspace.href, { label: workspace.label, href: workspace.href, description: workspace.description, group: "Workspaces" });

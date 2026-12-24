@@ -1,9 +1,10 @@
 import { z } from "zod";
+import { notify } from "@/features/notifications/server";
 import type { Actor } from "@/lib/auth/actor";
 import { badRequest, notFound } from "@/lib/api/errors";
 import { DOC, nextDocNo } from "@/lib/doc-no";
 import { num, round4 } from "@/lib/money";
-import { db, transaction } from "@/lib/prisma/client";
+import { db, transaction, type Tx } from "@/lib/prisma/client";
 import { amount, dateField, optionalDate, optionalText, optionalUuid, positiveQty, requiredText, uuid } from "@/lib/validation";
 
 /** Cost sheet components per unit (blueprint §04): purchase, customization, logistics, tax. */
@@ -39,6 +40,7 @@ export const inquirySchema = z.object({
   ownerId: optionalUuid,
   dueDate: optionalDate,
   requiredBy: optionalDate,
+  followUpDate: optionalDate,
   occasion: optionalText,
   budget: z.coerce.number().min(0).nullish(),
   notes: optionalText,
@@ -94,23 +96,30 @@ function itemData(item: z.infer<typeof itemSchema>, lineNo: number) {
   return { ...rest, lineNo };
 }
 
+function notifyAssigned(tx: Tx, actor: Actor, inquiry: { id: string; no: string; ownerId: string | null; customer: { name: string } }) {
+  return notify(tx, actor, { users: [inquiry.ownerId] }, { type: "ASSIGNED", title: `Inquiry ${inquiry.no} is assigned to you`, body: `${inquiry.customer.name} · by ${actor.name}`, href: `/gifts/inquiries/${inquiry.id}` });
+}
+
 export async function createInquiry(input: InquiryInput, actor: Actor) {
   const owner = input.ownerId ?? actor.id;
   const name = await ownerName(owner);
   return transaction(async (tx) => {
     const no = await nextDocNo(tx, DOC.INQUIRY, input.date);
     const { items, ...header } = input;
-    return tx.giftInquiry.create({
+    const inquiry = await tx.giftInquiry.create({
       data: { ...header, ownerId: owner, ownerName: name, no, createdBy: actor.id, items: { create: items.map((item, i) => itemData(item, i + 1)) } },
+      include: { customer: { select: { name: true } } },
     });
+    await notifyAssigned(tx, actor, inquiry);
+    return inquiry;
   });
 }
 
 /** Header and items (add, change, remove). Won and lost inquiries are read-only. */
-export async function updateInquiry(id: string, input: InquiryInput) {
+export async function updateInquiry(id: string, input: InquiryInput, actor: Actor) {
   const name = await ownerName(input.ownerId);
   return transaction(async (tx) => {
-    const current = await tx.giftInquiry.findUnique({ where: { id }, select: { status: true, items: { select: { id: true } } } });
+    const current = await tx.giftInquiry.findUnique({ where: { id }, select: { status: true, ownerId: true, items: { select: { id: true } } } });
     if (!current) throw notFound("Inquiry");
     if (!(OPEN_STATUSES as readonly string[]).includes(current.status)) throw badRequest("This inquiry is closed and can no longer be changed.");
 
@@ -129,7 +138,9 @@ export async function updateInquiry(id: string, input: InquiryInput) {
         await tx.giftInquiryItem.create({ data: { ...data, inquiryId: id } });
       }
     }
-    return tx.giftInquiry.update({ where: { id }, data: { ...header, ownerName: name ?? undefined } });
+    const inquiry = await tx.giftInquiry.update({ where: { id }, data: { ...header, ownerName: name ?? undefined }, include: { customer: { select: { name: true } } } });
+    if (inquiry.ownerId !== current.ownerId) await notifyAssigned(tx, actor, inquiry);
+    return inquiry;
   });
 }
 

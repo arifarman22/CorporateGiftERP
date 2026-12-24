@@ -6,8 +6,8 @@ import { BackButton } from "./back-button";
 import type { Breadcrumb } from "@/lib/navigation/types";
 
 /** Page content width/padding shared by workspace, list and form views. */
-export function PageContainer({ children, className, full }: { children: ReactNode; className?: string; full?: boolean }) {
-  return <div className={cn("mx-auto w-full px-4 pb-10 sm:px-6", !full && "max-w-7xl", className)}>{children}</div>;
+export function PageContainer({ children, className }: { children: ReactNode; className?: string }) {
+  return <div className={cn("w-full px-4 pb-10 sm:px-6", className)}>{children}</div>;
 }
 
 interface PageHeadProps {

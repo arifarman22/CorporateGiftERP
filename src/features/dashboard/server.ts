@@ -1,4 +1,5 @@
 import { listOrders } from "@/features/gifts/server/orders";
+import { listReminders } from "@/features/gifts/server/reminders";
 import { listQuotations } from "@/features/gifts/server/quotations";
 import { receivableAging, payableAging } from "@/features/finance/server";
 import { ACC } from "@/lib/accounting";
@@ -30,16 +31,16 @@ export async function dashboard(filter: DashboardFilter, role: string) {
 
   const inquiries = await db().giftInquiry.findMany({
     where: { customerId: filter.customerId, ownerId: filter.ownerId },
-    select: { id: true, status: true, date: true, dueDate: true, customerId: true, ownerName: true },
+    select: { id: true, status: true, date: true, dueDate: true, customerId: true, ownerId: true, ownerName: true },
   });
   const ownerInquiryIds = filter.ownerId ? new Set(inquiries.map((i) => i.id)) : null;
   const keep = (row: { customer: { id: string }; inquiryId?: string | null }) =>
     (!filter.customerId || row.customer.id === filter.customerId) && (!ownerInquiryIds || (row.inquiryId && ownerInquiryIds.has(row.inquiryId)));
 
-  const [quotationsAll, ordersAll, followUps] = await Promise.all([
+  const [quotationsAll, ordersAll, due] = await Promise.all([
     listQuotations(),
     listOrders(),
-    db().activity.count({ where: { done: false, followUpDate: { lte: today }, entityType: "GIFT_INQUIRY", ...(ownerInquiryIds ? { entityId: { in: [...ownerInquiryIds] } } : {}) } }),
+    listReminders({ customerId: filter.customerId, ownerId: filter.ownerId, days: 7 }),
   ]);
   const quotations = quotationsAll.filter((q) => keep({ customer: q.customer, inquiryId: q.inquiryId }));
   const orderIds = await db().giftOrder.findMany({ select: { id: true, inquiryId: true } });
@@ -48,19 +49,27 @@ export async function dashboard(filter: DashboardFilter, role: string) {
 
   // ── Sales pipeline
   const periodInquiries = inquiries.filter((i) => inRange(i.date, filter));
-  const won = periodInquiries.filter((i) => i.status === "WON").length;
-  const lost = periodInquiries.filter((i) => i.status === "LOST").length;
+  const { received, pending, submitted, won, lost, winRate } = countByResult(periodInquiries);
+  const owners = new Map<string, { name: string; rows: typeof inquiries }>();
+  for (const i of periodInquiries) {
+    const owner = owners.get(i.ownerId ?? "") ?? { name: i.ownerName ?? "Not assigned", rows: [] };
+    owner.rows.push(i);
+    owners.set(i.ownerId ?? "", owner);
+  }
   const openQuotes = quotations.filter((q) => q.status === "SENT" || q.status === "APPROVED" || q.status === "PENDING_APPROVAL");
   const pipeline = {
     openInquiries: inquiries.filter((i) => i.status === "NEW" || i.status === "SOURCING" || i.status === "QUOTED").length,
-    newInPeriod: periodInquiries.length,
+    received,
+    pending,
+    submitted,
+    won,
+    lost,
+    byEmployee: [...owners.entries()].map(([id, o]) => ({ id, name: o.name, ...countByResult(o.rows) })).sort((a, b) => b.received - a.received),
     openQuotationValue: round2(openQuotes.reduce((t, q) => t + q.net, 0)),
     openQuotations: openQuotes.length,
     pendingApproval: quotations.filter((q) => q.status === "PENDING_APPROVAL").length,
-    conversionRate: won + lost > 0 ? Math.round((won / (won + lost)) * 100) : null,
-    won,
-    lost,
-    followUpsDue: followUps,
+    conversionRate: winRate,
+    followUpsDue: due.followUps.filter((r) => r.daysLate !== null && r.daysLate >= 0).length,
     quotesOverdue: inquiries.filter((i) => (i.status === "NEW" || i.status === "SOURCING") && i.dueDate && i.dueDate < today).length,
   };
 
@@ -76,6 +85,10 @@ export async function dashboard(filter: DashboardFilter, role: string) {
     overduePurchaseOrders: overduePos,
     pendingApprovalPos: await db().purchaseOrder.count({ where: { status: "PENDING_APPROVAL" } }),
   };
+
+  // ── Dates coming up (next 7 days) and missed
+  const tally = (rows: { daysLate: number | null }[]) => ({ count: rows.length, late: rows.filter((r) => (r.daysLate ?? 0) > 0).length });
+  const reminders = { deliveries: tally(due.deliveries), bills: tally(due.bills), payments: tally(due.payments), followUps: tally(due.followUps) };
 
   // ── Profitability (orders dated in the period)
   const periodOrders = orders.filter((o) => inRange(o.date, filter) && o.status !== "CANCELLED");
@@ -134,7 +147,14 @@ export async function dashboard(filter: DashboardFilter, role: string) {
     movementsInPeriod: await db().stockMove.count({ where: { date: { gte: filter.from, lte: filter.to } } }),
   };
 
-  return { pipeline, fulfilment, profitability, finance, inventory, showProfit, showFinance };
+  return { pipeline, fulfilment, reminders, profitability, finance, inventory, showProfit, showFinance };
+}
+
+/** Inquiries (RFQs) by where they stand now: received = pending + submitted + won + lost. */
+function countByResult(rows: { status: string }[]) {
+  const count = (...statuses: string[]) => rows.filter((r) => statuses.includes(r.status)).length;
+  const [won, lost] = [count("WON"), count("LOST")];
+  return { received: rows.length, pending: count("NEW", "SOURCING"), submitted: count("QUOTED"), won, lost, winRate: won + lost > 0 ? Math.round((won / (won + lost)) * 100) : null };
 }
 
 /** Corporate Gifts revenue and gross profit by month from the ledger (last 6 months to `to`). */

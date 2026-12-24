@@ -1,5 +1,6 @@
 "use client";
 
+import { ProductPhoto } from "@/components/erp/product-photo";
 import { ListPage, money, NewButton, Num, qty, Status } from "@/components/erp/kit";
 
 interface Row {
@@ -13,6 +14,7 @@ interface Row {
   sellingPrice: number;
   onHand: number;
   isActive: boolean;
+  imageUrl: string | null;
 }
 
 export default function ProductsPage() {
@@ -26,6 +28,7 @@ export default function ProductsPage() {
       rowLabel={(r) => r.name}
       searchText={(r) => `${r.sku} ${r.name} ${r.category ?? ""} ${r.brand ?? ""}`}
       columns={[
+        { id: "photo", header: "Photo", cell: (r) => <ProductPhoto src={r.imageUrl} name={r.name} className="size-10" /> },
         { id: "sku", header: "SKU", cell: (r) => <span className="font-mono text-xs font-semibold">{r.sku}</span>, sortValue: (r) => r.sku, hideBelow: "sm" },
         { id: "name", header: "Product", cell: (r) => <span className="flex flex-col"><span>{r.name}</span><span className="text-xs text-ink-faint">{[r.category, r.brand].filter(Boolean).join(" · ")}</span></span>, sortValue: (r) => r.name },
         { id: "cost", header: "Std. cost", cell: (r) => <Num>{money(r.standardCost)}</Num>, sortValue: (r) => r.standardCost, className: "text-right", hideBelow: "lg" },

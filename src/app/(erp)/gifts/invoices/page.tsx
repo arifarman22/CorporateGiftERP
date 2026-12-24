@@ -16,6 +16,8 @@ interface Row {
   order: { no: string };
 }
 
+const daysLate = (r: Row, today: string) => (r.outstanding > 0 && r.dueDate ? Math.max(0, Math.round((Date.parse(today) - Date.parse(r.dueDate.slice(0, 10))) / 86_400_000)) : 0);
+
 export default function InvoicesPage() {
   const today = new Date().toISOString().slice(0, 10);
   return (
@@ -31,6 +33,7 @@ export default function InvoicesPage() {
         { id: "date", header: "Date", cell: (r) => date(r.date), sortValue: (r) => r.date, hideBelow: "sm" },
         { id: "customer", header: "Customer", cell: (r) => r.customer.name, sortValue: (r) => r.customer.name },
         { id: "due", header: "Due", cell: (r) => (r.dueDate ? <span className={r.outstanding > 0 && r.dueDate.slice(0, 10) < today ? "font-medium text-danger" : ""}>{date(r.dueDate)}</span> : "—"), sortValue: (r) => r.dueDate ?? "", hideBelow: "md" },
+        { id: "late", header: "Days late", cell: (r) => <Num tone={daysLate(r, today) ? "bad" : "muted"}>{daysLate(r, today) || "—"}</Num>, sortValue: (r) => daysLate(r, today), className: "text-right", hideBelow: "md" },
         { id: "total", header: "Total", cell: (r) => <Num>{money(r.total)}</Num>, sortValue: (r) => r.total, className: "text-right" },
         { id: "paid", header: "Received", cell: (r) => <Num>{money(r.paid)}</Num>, sortValue: (r) => r.paid, className: "text-right", hideBelow: "lg" },
         { id: "open", header: "Open", cell: (r) => <Num>{money(r.outstanding)}</Num>, sortValue: (r) => r.outstanding, className: "text-right" },
