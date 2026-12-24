@@ -3,6 +3,7 @@
 import { AlarmClock, Boxes, CalendarClock, ChevronRight, CircleCheck, FileClock, HandCoins, PhoneCall, Plus, ReceiptText, RefreshCw, ShoppingCart, Stamp, Truck, UserPlus } from "lucide-react";
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
+import { Departments } from "@/components/dashboard/departments";
 import { monthDates, PERIODS, useDashboardFilters } from "@/components/dashboard/filters";
 import { TileRecords } from "@/components/dashboard/records";
 import { TrendChart } from "@/components/dashboard/trend-chart";
@@ -44,14 +45,14 @@ interface Dashboard {
   inventory: { stockValue: number | null; unitsOnHand: number; unitsReserved: number; movementsInPeriod: number };
 }
 
-function Group({ title, children, href, className }: { title: string; children: ReactNode; href?: string; className?: string }) {
+function Group({ title, children, href, link = "View all", className }: { title: string; children: ReactNode; href?: string; link?: string; className?: string }) {
   return (
     <section className="flex flex-col gap-2" aria-label={title}>
       <h2 className="flex items-center justify-between text-base font-semibold text-ink">
         {title}
         {href && (
           <Link href={href} className="text-[13px] font-medium text-accent-strong hover:underline dark:text-accent">
-            View all
+            {link}
           </Link>
         )}
       </h2>
@@ -184,6 +185,7 @@ function GiftsDashboard() {
   return (
     <PageContainer>
       <PageHead title={`${greeting()}, ${user?.name ?? ""}`} subtitle="Corporate Gifts at a glance" actions={<QuickActions />} />
+      <Departments />
       <div className="mb-4 flex flex-wrap items-end gap-3 rounded border border-line bg-surface p-3 shadow-xs">
         <div className="flex flex-col gap-1">
           <span id="period-label" className="text-xs font-medium text-ink-muted">Period</span>
@@ -224,7 +226,7 @@ function GiftsDashboard() {
           <div aria-busy={state.loading} className={cn("flex flex-col gap-6 transition-opacity", !state.data && "opacity-60")}>
             <Attention d={d} />
 
-            <Group title="Customer inquiries in this period" href="/gifts/inquiries" className="lg:grid-cols-5">
+            <Group title="Customer inquiries in this period" href="/gifts/reports/inquiries" link="See results" className="lg:grid-cols-5">
               <Stat label="Received" value={d.pipeline.received} {...opens("received", d.pipeline.received)} />
               <Stat label="Not quoted yet" value={d.pipeline.pending} tone={d.pipeline.pending > 0 ? "warn" : undefined} {...opens("pending", d.pipeline.pending)} />
               <Stat label="Quoted" value={d.pipeline.submitted} hint="Waiting for the customer" {...opens("quoted", d.pipeline.submitted)} />

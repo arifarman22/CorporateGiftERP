@@ -27,12 +27,12 @@ export function BusinessSwitcher() {
   return (
     <DropdownMenu
       triggerLabel={`Business: ${label}`}
-      triggerClassName="flex h-9 items-center gap-1.5 rounded-md border border-line px-2 text-[13px] font-medium text-ink hover:bg-control focus-visible:outline-2"
+      triggerClassName="flex h-9 items-center gap-1.5 rounded-md border border-white/25 px-2 text-[13px] font-medium text-white hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-white"
       trigger={
         <>
-          <BusinessIcon id={business} className="size-4 shrink-0 text-accent-strong dark:text-accent" />
+          <BusinessIcon id={business} className="size-4 shrink-0" />
           <span className="hidden max-w-44 truncate md:inline">{label}</span>
-          <ChevronDown aria-hidden="true" className="size-3.5 shrink-0 text-ink-faint" />
+          <ChevronDown aria-hidden="true" className="size-3.5 shrink-0" />
         </>
       }
       menuClassName="w-60"

@@ -41,6 +41,9 @@ const giftsWorkspace: Workspace = {
     {
       label: "Reports",
       links: [
+        { label: "Daily Quotation Report", href: "/gifts/reports/daily", description: "Inquiries received and quotations sent on a day", keywords: ["today", "rfq", "submitted"] },
+        { label: "Inquiry Results", href: "/gifts/reports/inquiries", description: "Won, lost and pending per employee and customer, and why inquiries are lost", keywords: ["rfq", "lost", "conversion", "win rate", "employee"] },
+        { label: "Targets & Condition", href: "/gifts/reports/targets", description: "Monthly targets and how the business stands", keywords: ["goal", "good", "bad", "score"], permission: "profit:view" },
         { label: "Order Profitability", href: "/gifts/reports/profitability", description: "Weekly, monthly and PO-wise cost and profit or loss", keywords: ["weekly", "monthly", "loss"], permission: "profit:view" },
         { label: "Best & Lost Items", href: "/gifts/reports/items", description: "What sells best, what was lost and why", keywords: ["lost", "reason", "top"], permission: "profit:view" },
         { label: "Customer Pricing History", href: "/gifts/reports/pricing", description: "What each customer was quoted and sold", permission: "profit:view" },

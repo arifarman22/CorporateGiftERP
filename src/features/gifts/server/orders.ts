@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { getGiftsSettings } from "@/features/admin/settings";
 import { cancelApproval } from "@/features/approvals/server";
 import { notify } from "@/features/notifications/server";
 import { createPurchaseOrderTx } from "@/features/purchase/server";
@@ -202,8 +203,32 @@ function invoiceState(order: LoadedOrder) {
   return { invoicedTotal: invoiced, received, credited, outstanding: round2(invoiced - received - credited) };
 }
 
+/**
+ * What the customer will really pay, and when. Companies keep back the VAT and an advance income
+ * tax (AIT) and give certificates for them, so less than the bill arrives. This is a forecast only;
+ * the books keep the full invoice. The date is that of the oldest unpaid invoice, else the bill
+ * submission date plus the credit days.
+ */
+export function expectedPayment(order: LoadedOrder, aitPct: number) {
+  const { net, vat } = orderTotals(order);
+  const ait = round2((net * aitPct) / 100);
+  const unpaid = order.invoices.filter((i) => (i.status === "UNPAID" || i.status === "PARTIALLY_PAID") && i.dueDate).map((i) => i.dueDate!.getTime());
+  const billed = order.billSubmissionDate && order.billSubmissionDate.getTime() + (order.creditDays ?? order.customer.creditDays) * 86_400_000;
+  const paid = order.status === "CANCELLED" || (order.items.every((i) => progressOf(i).invoicedQty + 1e-9 >= num(i.qty)) && invoiceState(order).outstanding <= 0);
+  const time = unpaid.length ? Math.min(...unpaid) : billed;
+  return { vat, ait, aitPct, amount: round2(net - ait), date: paid || !time ? null : new Date(time) };
+}
+
+/** The same customer PO entered twice would bill the customer twice. */
+export async function assertNewPo(tx: Tx, customerId: string, poNo: string | null, exceptId?: string) {
+  if (!poNo) return;
+  const other = await tx.giftOrder.findFirst({ where: { customerId, customerPoNo: { equals: poNo, mode: "insensitive" }, status: { not: "CANCELLED" }, id: { not: exceptId } }, select: { no: true } });
+  if (other) throw badRequest(`This customer's PO ${poNo} is already on order ${other.no}. Check the PO number.`);
+}
+
 export async function listOrders() {
   const orders = await db().giftOrder.findMany({ orderBy: { createdAt: "desc" }, include: ORDER_INCLUDE });
+  const { aitPct } = await getGiftsSettings();
   return Promise.all(
     orders.map(async (order) => {
       const lines = order.items.map(progressOf);
@@ -226,6 +251,7 @@ export async function listOrders() {
         deliveredPct: pct((l) => l.deliveredQty),
         invoicedPct: pct((l) => l.invoicedQty),
         ...invoiceState(order),
+        expected: expectedPayment(order, aitPct),
         profit: profit.order,
       };
     }),
@@ -306,6 +332,7 @@ export async function getOrder(id: string) {
     }),
     totals: orderTotals(order),
     billing: invoiceState(order),
+    expected: expectedPayment(order, (await getGiftsSettings()).aitPct),
     profit: profitOf(order, sampleCost),
     closeChecks: isOpen(order.status) ? closeChecks(order) : [],
     approvals,
@@ -324,9 +351,10 @@ export const orderUpdateSchema = z.object({
 });
 
 export async function updateOrder(id: string, input: z.infer<typeof orderUpdateSchema>) {
-  const order = await db().giftOrder.findUnique({ where: { id }, select: { status: true } });
+  const order = await db().giftOrder.findUnique({ where: { id }, select: { status: true, customerId: true, customerPoNo: true } });
   if (!order) throw notFound("Order");
   if (!isOpen(order.status)) throw badRequest("This order is closed.");
+  if (input.customerPoNo !== order.customerPoNo) await assertNewPo(db(), order.customerId, input.customerPoNo, id);
   return db().giftOrder.update({ where: { id }, data: input });
 }
 

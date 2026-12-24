@@ -20,6 +20,7 @@ interface Row {
   deliveredPct: number;
   invoicedPct: number;
   outstanding: number;
+  expected: { amount: number; date: string | null };
   profit?: { estProfit: number; grossProfit: number; contribution: number };
 }
 
@@ -66,7 +67,7 @@ export default function OrdersPage() {
         { id: "total", header: "Value", cell: (r) => <Num>{money(r.total)}</Num>, sortValue: (r) => r.total, className: "text-right" },
         { id: "delivered", header: "Delivered", cell: (r) => <Bar value={r.deliveredPct} label={`Purchased ${r.purchasedPct}%, received ${r.receivedPct}%, delivered ${r.deliveredPct}%`} />, sortValue: (r) => r.deliveredPct, hideBelow: "md" },
         { id: "invoiced", header: "Invoiced", cell: (r) => <Bar value={r.invoicedPct} />, sortValue: (r) => r.invoicedPct, hideBelow: "lg" },
-        { id: "due", header: "Receivable", cell: (r) => <Num tone={r.outstanding > 0 ? undefined : "muted"}>{money(r.outstanding)}</Num>, sortValue: (r) => r.outstanding, className: "text-right", hideBelow: "lg" },
+        { id: "due", header: "Receivable", cell: (r) => <Num tone={r.outstanding > 0 ? undefined : "muted"}>{money(r.outstanding)}{r.expected.date && <span className={r.outstanding > 0 && r.expected.date.slice(0, 10) < today ? "block text-xs text-danger" : "block text-xs text-ink-faint"}>by {date(r.expected.date)}</span>}</Num>, sortValue: (r) => r.outstanding, className: "text-right", hideBelow: "lg" },
         ...(profit ? [{ id: "gp", header: "Gross profit", cell: (r: Row) => <Profit value={r.profit?.grossProfit ?? 0} />, sortValue: (r: Row) => r.profit?.grossProfit ?? 0, className: "text-right", hideBelow: "lg" as const }] : []),
         { id: "status", header: "Status", cell: (r) => <Status status={r.status} />, sortValue: (r) => r.status },
       ]}

@@ -11,7 +11,7 @@ import { formComplete, NUMBER, POSITIVE } from "@/lib/form-check";
 
 interface Settings {
   company: { name: string; address: string | null; phone: string | null; email: string | null; binNo: string | null };
-  gifts: { minMarginPct: number; gmMarginPct: number | null; ownerMarginPct: number | null; poGmLimit: number; poOwnerLimit: number; defaultMarginPct: number; defaultVatPct: number; quotationValidityDays: number; poApprovalLimit: number; defaultTerms: string | null };
+  gifts: { minMarginPct: number; gmMarginPct: number | null; ownerMarginPct: number | null; poGmLimit: number; poOwnerLimit: number; defaultMarginPct: number; defaultVatPct: number; quotationValidityDays: number; poApprovalLimit: number; defaultTerms: string | null; aitPct: number };
 }
 
 export default function SettingsPage() {
@@ -52,6 +52,7 @@ function SettingsForm({ initial }: { initial: Settings }) {
             <TextField label="Default margin %" required {...NUMBER} inputMode="decimal" value={g.defaultMarginPct} onChange={(e) => setG({ ...g, defaultMarginPct: e.target.value })} hint="Used when pricing a new quotation" />
             <TextField label="Default VAT %" required {...NUMBER} inputMode="decimal" value={g.defaultVatPct} onChange={(e) => setG({ ...g, defaultVatPct: e.target.value })} />
             <TextField label="Quotation validity (days)" required {...POSITIVE} inputMode="numeric" value={g.quotationValidityDays} onChange={(e) => setG({ ...g, quotationValidityDays: e.target.value })} />
+            <TextField label="Income tax customers keep back (AIT) %" required {...NUMBER} inputMode="decimal" value={g.aitPct} onChange={(e) => setG({ ...g, aitPct: e.target.value })} hint="Used to forecast what customers will really pay" />
             <TextAreaField label="Default quotation terms" value={g.defaultTerms} onChange={(e) => setG({ ...g, defaultTerms: e.target.value })} rows={3} className="lg:col-span-3" />
           </FieldGrid>
         </Panel>

@@ -11,7 +11,7 @@ interface Month {
 }
 
 const SERIES = [
-  { key: "revenue", label: "Revenue", color: "var(--viz-teal)" },
+  { key: "revenue", label: "Revenue", color: "var(--viz-blue)" },
   { key: "grossProfit", label: "Gross profit", color: "var(--viz-orange)" },
 ] as const;
 

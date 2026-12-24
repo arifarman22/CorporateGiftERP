@@ -39,7 +39,7 @@ export function UserMenu() {
         ]}
         trigger={user?.initials ?? "?"}
         triggerLabel="User menu"
-        triggerClassName="flex size-8 items-center justify-center rounded-full bg-control text-xs font-semibold text-ink-muted hover:bg-hover focus-visible:outline-2"
+        triggerClassName="flex size-8 items-center justify-center rounded-full bg-white text-xs font-semibold text-[#12468a] hover:bg-white/85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
       />
       <Dialog open={showShortcuts} title="Keyboard shortcuts" onClose={() => setShowShortcuts(false)}>
         <dl className="flex flex-col divide-y divide-line text-sm">

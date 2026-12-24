@@ -211,7 +211,7 @@ export function Facts({ items, className }: { items: [string, ReactNode][]; clas
   );
 }
 
-/** KPI tile; with `href` the whole tile opens the page behind the number, with `onClick` it is a switch (`active` = on). */
+/** KPI tile (figures inherit the ink colour, so a tone can replace it); with `href` the whole tile opens the page behind the number, with `onClick` it is a switch (`active` = on). */
 export function Stat({ label, value, hint, tone, href, onClick, active }: { label: string; value: ReactNode; hint?: ReactNode; tone?: "good" | "bad" | "warn"; href?: string; onClick?: () => void; active?: boolean }) {
   const box = "flex flex-col gap-1 rounded border border-line bg-surface p-3.5 shadow-xs";
   const body = (
@@ -221,7 +221,7 @@ export function Stat({ label, value, hint, tone, href, onClick, active }: { labe
         {href && <ArrowRight aria-hidden="true" className="size-4 shrink-0 text-ink-faint transition-colors group-hover:text-accent-strong" />}
         {onClick && <ChevronDown aria-hidden="true" className={cn("size-4 shrink-0 text-ink-faint transition-transform group-hover:text-accent-strong", active && "rotate-180")} />}
       </span>
-      <span className={cn("text-xl font-semibold tracking-tight text-ink tabular-nums", tone === "good" && "text-success", tone === "bad" && "text-danger", tone === "warn" && "text-warning")}>{value}</span>
+      <span className={cn("text-xl font-semibold tracking-tight tabular-nums", tone === "good" && "text-success", tone === "bad" && "text-danger", tone === "warn" && "text-warning")}>{value}</span>
       {hint && <span className="text-xs text-ink-faint">{hint}</span>}
     </>
   );
@@ -288,7 +288,7 @@ export function LineTable({ head, children, foot }: { head: ReactNode[]; childre
 
 export function Td({ children, className, num, colSpan }: { children?: ReactNode; className?: string; num?: boolean; colSpan?: number }) {
   return (
-    <td colSpan={colSpan} className={cn("px-3 py-2 align-top text-ink", num && "text-right whitespace-nowrap tabular-nums", className)}>
+    <td colSpan={colSpan} className={cn("px-3 py-2 align-top", num && "text-right whitespace-nowrap tabular-nums", className)}>
       {children}
     </td>
   );

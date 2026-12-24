@@ -25,6 +25,9 @@ import { listApprovals } from "@/features/approvals/server";
 import { getGiftsSettings, giftsSettingsSchema, saveSettings, getCompany } from "@/features/admin/settings";
 import { addDueNotices, listNotifications, markRead } from "@/features/notifications/server";
 import { listReminders } from "@/features/gifts/server/reminders";
+import { dailyReport, inquiryReport } from "@/features/gifts/server/inquiry-report";
+import { conditionOf, saveTarget, targetReport, targetSchema } from "@/features/gifts/server/targets";
+import { lostReasonOf } from "@/lib/lost-reasons";
 import { itemReport } from "@/features/gifts/server/item-report";
 import { dashboard } from "@/features/dashboard/server";
 import { forOrderViewer } from "@/lib/redact";
@@ -90,14 +93,14 @@ async function main() {
 
   await rejects("approved/pending versions are locked", () => qt.updateQuotation(quote.id, qt.quotationUpdateSchema.parse({ date: today, pricingMethod: "MARGIN", items: [{ id: q.items[0].id, unitPrice: 500, description: "x" }] })), /draft|revision|lock/i);
   await qt.decideQuotation(quote.id, { approve: true, reason: "Strategic account" }, actor);
-  await qt.sendQuotation(quote.id);
+  await qt.sendQuotation(quote.id, actor);
   assert.equal((await prisma.giftInquiry.findUniqueOrThrow({ where: { id: inquiry.id } })).status, "QUOTED");
   const rev2 = await qt.reviseQuotation(quote.id, actor);
   assert.equal((await qt.getQuotation(quote.id)).status, "SUPERSEDED");
   await rejects("superseded revision cannot be accepted", () => qt.acceptQuotation(quote.id, qt.acceptSchema.parse({}), actor), /./);
   await qt.updateQuotation(rev2.id, qt.quotationUpdateSchema.parse({ date: today, pricingMethod: "MARGIN", vatPct: 0, items: [{ id: (await qt.getQuotation(rev2.id)).items[0].id, unitPrice: 400, description: "Branded steel water bottle" }] }));
   await qt.submitQuotation(rev2.id, actor);
-  await qt.sendQuotation(rev2.id);
+  await qt.sendQuotation(rev2.id, actor);
   const order0 = await qt.acceptQuotation(rev2.id, qt.acceptSchema.parse({ customerPoNo: "PO-ACME-77" }), actor);
   assert.equal((await prisma.giftInquiry.findUniqueOrThrow({ where: { id: inquiry.id } })).status, "WON");
   ok(`revision 2 approved, sent, accepted → order ${order0.no}; inquiry WON`);
@@ -160,7 +163,7 @@ async function main() {
   await withDiscount(1000);
   await qt.submitQuotation(draft2.id, sales);
   assert.equal((await qt.getQuotation(draft2.id)).status, "APPROVED");
-  await qt.sendQuotation(draft2.id);
+  await qt.sendQuotation(draft2.id, actor);
   const order2 = await qt.acceptQuotation(draft2.id, qt.acceptSchema.parse({}), actor);
   const line2 = (await ord.getOrder(order2.id)).items[0];
 
@@ -188,7 +191,7 @@ async function main() {
     const i = await inq.createInquiry(inq.inquirySchema.parse({ customerId: customer.id, date: today, followUpDate: day(-2), items: [{ productId: mug.id, description: "Mug", qty, purchaseCost: 100 }, { description: "Pen", qty: 10, purchaseCost: 10 }] }), actor);
     const draft = await qt.createQuotationFromInquiry(i.id, { pricingMethod: "MARGIN", pct: 50 }, actor);
     await qt.submitQuotation(draft.id, sales);
-    await qt.sendQuotation(draft.id);
+    await qt.sendQuotation(draft.id, actor);
     return { inquiry: i, quotation: await qt.getQuotation(draft.id) };
   };
   const third = await quoted(100);
@@ -282,7 +285,7 @@ async function main() {
   assert.equal((await qt.getQuotation(deep.id)).status, "PENDING_APPROVAL");
   assert.deepEqual(await steps(deep.id), ["BUSINESS_MANAGER:APPROVED", "GENERAL_MANAGER:PENDING", "OWNER:PENDING"]);
   assert.deepEqual([(await inbox(bm)).length, (await inbox(gm)).length, (await inbox(actor)).length], [0, 1, 0]);
-  await rejects("sending before the last level signed", () => qt.sendQuotation(deep.id), /waiting for approval/i);
+  await rejects("sending before the last level signed", () => qt.sendQuotation(deep.id, actor), /waiting for approval/i);
   await rejects("business manager deciding the next level", () => qt.decideQuotation(deep.id, yes, bm), /Waiting for the General Manager/);
   assert.deepEqual([(await listApprovals(gm)).waiting.length, (await listApprovals(bm)).others.length, (await listApprovals(seller)).others.length], [1, 1, 1]);
   await qt.decideQuotation(deep.id, yes, gm);
@@ -311,7 +314,7 @@ async function main() {
   await qt.decideQuotation(both.id, yes, actor);
   assert.deepEqual([(await qt.getQuotation(both.id)).status, ...(await steps(both.id))], ["APPROVED", "BUSINESS_MANAGER:APPROVED", "GENERAL_MANAGER:APPROVED", "OWNER:APPROVED"]);
   ok("the owner's approval covers the levels below");
-  await qt.sendQuotation(both.id);
+  await qt.sendQuotation(both.id, actor);
   const bothLine = (await qt.getQuotation(both.id)).items[0];
   await rejects("business manager accepting a PO that needs the owner", () => qt.acceptQuotation(both.id, qt.acceptSchema.parse({ items: [{ id: bothLine.id, qty: 10, unitPrice: 101 }] }), bm), /Owner/);
 
@@ -384,6 +387,46 @@ async function main() {
   ok("Sales role sees the order without cost or profit (server-side redaction)");
   await rejects("close needs a reason while items are pending", () => ord.setOrderStatus(order.id, ord.orderStatusSchema.parse({ status: "CLOSED" }), actor), /reason|pending|open/i);
   ok(`close checks: ${order.closeChecks.join(" | ")}`);
+
+  // ── Inquiry results, daily report, targets, customer PO and expected payment
+  assert.equal(lostReasonOf("Price too high: 5% above"), "Price too high");
+  assert.equal(lostReasonOf("Payment terms"), "Payment terms");
+  assert.equal(lostReasonOf("customer wanted 90 days credit"), "Payment terms");
+  assert.equal(lostReasonOf("Other: price war"), "Other");
+  assert.equal(lostReasonOf(null), "No reason given");
+  const results = await inquiryReport({ from: new Date("2000-01-01"), to: new Date("2100-01-01") });
+  const { totals: rt } = results;
+  assert.equal(rt.received, await prisma.giftInquiry.count());
+  assert.equal(rt.received, rt.pending + rt.quoted + rt.won + rt.lost);
+  for (const groups of [results.employees, results.customers]) assert.equal(groups.reduce((t, g) => t + g.received, 0), rt.received);
+  assert.equal(results.reasons.reduce((t, r) => t + r.count, 0), rt.lost);
+  ok(`inquiry results add up: ${rt.received} received, ${rt.won} won, ${rt.lost} lost`);
+  const daily = await dailyReport(todayIso());
+  assert.equal(daily.totals.sent, await prisma.approvalEvent.count({ where: { entityType: "GIFT_QUOTATION", action: "Sent to customer" } }));
+  assert.equal(daily.totals.received, daily.totals.answered + daily.totals.pending + daily.received.filter((r) => r.status === "LOST" && r.value === null).length);
+  assert.equal((await dailyReport("2001-01-01")).totals.sent, 0);
+  ok(`daily report: ${daily.totals.received} received, ${daily.totals.sent} quotations sent today`);
+
+  const po77 = await prisma.giftOrder.findFirstOrThrow({ where: { customerPoNo: "PO-ACME-77" } });
+  const sibling = await prisma.giftOrder.findFirstOrThrow({ where: { customerId: po77.customerId, id: { not: po77.id }, status: { notIn: ["CLOSED", "CANCELLED"] } } });
+  await rejects("the same customer PO on a second order", () => ord.updateOrder(sibling.id, ord.orderUpdateSchema.parse({ customerPoNo: "po-acme-77" })), /already on order/);
+  const forecast = (await ord.getOrder(po77.id)).expected;
+  assert.equal(forecast.amount, 38000); // 40,000 less 5% AIT
+  assert.ok(forecast.date);
+  ok("expected payment: order value less VAT and 5% AIT, with a date");
+
+  const thisMonth = todayIso().slice(0, 7);
+  await saveTarget(targetSchema.parse({ month: null, orderValue: 100000, profit: 20000 }));
+  await saveTarget(targetSchema.parse({ month: thisMonth, orderValue: 50000, profit: 9000 }));
+  let goals = await targetReport("OWNER");
+  assert.deepEqual([goals.months[0].target.orderValue, goals.months[0].own, goals.months[1].target.orderValue], [50000, true, 100000]);
+  assert.ok(goals.condition.score! >= 0 && goals.condition.score! <= 100);
+  await saveTarget(targetSchema.parse({ month: thisMonth, remove: true }));
+  goals = await targetReport("OWNER");
+  assert.equal(goals.months[0].target.orderValue, 100000);
+  const quiet = { ...(await dashboard({ from: new Date("2001-01-01"), to: new Date("2001-01-31") }, "SALES_OFFICER")), fulfilment: { confirmed: 0, inProcurement: 0, partiallyDelivered: 0, deliveredNotClosed: 0, lateDeliveries: 0, overduePurchaseOrders: 0, pendingApprovalPos: 0 } };
+  assert.equal(conditionOf(quiet, null, { orderValue: 0, profit: 0, target: { orderValue: 0, profit: 0 }, part: 0.5 }).level, null);
+  ok("targets: usual and own month; condition is not guessed without figures");
 
   // ── Each business sees only its own records
   const all = { from: new Date("2000-01-01"), to: new Date(today) };

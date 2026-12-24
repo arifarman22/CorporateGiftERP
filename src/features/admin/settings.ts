@@ -30,6 +30,8 @@ export const giftsSettingsSchema = z
     poGmLimit: z.coerce.number().min(0).default(0),
     poOwnerLimit: z.coerce.number().min(0).default(0),
     defaultTerms: optionalText,
+    /** Advance income tax customers keep back from their payments; only forecasts use it. */
+    aitPct: z.coerce.number().min(0).max(99).default(5),
   })
   .superRefine((g, ctx) => {
     const fail = (path: string, message: string) => ctx.addIssue({ code: "custom", path: [path], message });
@@ -53,6 +55,7 @@ export const DEFAULT_GIFTS: GiftsSettings = {
   poApprovalLimit: 0,
   poGmLimit: 0,
   poOwnerLimit: 0,
+  aitPct: 5,
   defaultTerms: "Prices are in BDT. 50% advance with the order, balance on delivery. Delivery within the agreed date after artwork approval.",
 };
 

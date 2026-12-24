@@ -4,10 +4,10 @@ import { FileText, Pencil, RotateCcw, XCircle } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
-import { ReasonDialog } from "@/components/erp/reason-dialog";
 import { Activities, Attachments } from "@/components/erp/record-extras";
 import { date, Facts, Loaded, money, Panel, post, Status, useAction, useApi } from "@/components/erp/kit";
 import { draftOf, InquiryForm, unitCost } from "@/components/gifts/inquiry-form";
+import { LostDialog } from "@/components/gifts/lost-dialog";
 import { Journey } from "@/components/gifts/journey";
 import { SamplesPanel, type Sample } from "@/components/gifts/samples-panel";
 import { SourcingItem, type InquiryItem } from "@/components/gifts/sourcing";
@@ -181,10 +181,7 @@ function InquiryView({ inq, reload, onEdit }: { inq: Inquiry; reload: () => void
 
       {quoting && <QuoteDialog inquiryId={inq.id} onClose={(qid) => { setQuoting(false); if (qid) router.push(`/gifts/quotations/${qid}`); }} />}
       {losing && (
-        <ReasonDialog
-          title="Mark inquiry lost"
-          label="Why was it lost?"
-          placeholder="e.g. Price higher than competitor, budget cut, timeline"
+        <LostDialog
           onClose={async (reason) => {
             setLosing(false);
             if (reason) {

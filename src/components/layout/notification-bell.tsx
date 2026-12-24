@@ -101,7 +101,7 @@ export function NotificationBell() {
           setOpen((v) => !v);
           if (!open) reload();
         }}
-        className="relative flex size-10 items-center justify-center rounded-md text-ink-muted hover:bg-control hover:text-ink focus-visible:outline-2"
+        className="relative flex size-10 items-center justify-center rounded-md text-white/90 hover:bg-white/15 hover:text-white focus-visible:outline-2 focus-visible:outline-white"
       >
         <Bell className="size-5" />
         {unread > 0 && (

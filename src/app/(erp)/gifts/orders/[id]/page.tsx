@@ -59,6 +59,7 @@ interface Order {
   creditNotes: { id: string; no: string; date: string; total: number; reason: string; invoice: { no: string } }[];
   totals: { subtotal: number; discount: number; net: number; vat: number; total: number };
   billing: { invoicedTotal: number; received: number; credited: number; outstanding: number };
+  expected: { vat: number; ait: number; aitPct: number; amount: number; date: string | null };
   profit?: { items: ProfitLine[]; order: ProfitLine & { estMarginPct: number; sampleCost: number; variance: number } };
   closeChecks?: string[];
   approvals: { id: string; action: string; decision: string; reason: string | null; userName: string; at: string }[];
@@ -220,6 +221,8 @@ function OrderView({ order: o, reload }: { order: Order; reload: () => void }) {
               ["Delivery by", o.deliveryDate ? date(o.deliveryDate) : null],
               ["Submit bill on", o.billSubmissionDate ? date(o.billSubmissionDate) : null],
               ["Credit", `${o.creditDays} days`],
+              ["Payment expected by", o.expected.date ? date(o.expected.date) : null],
+              ["Expected after tax kept back", <span key="e">{money(o.expected.amount)}<span className="block text-xs text-ink-faint">Without VAT {money(o.expected.vat)} and {o.expected.aitPct}% AIT {money(o.expected.ait)}</span></span>],
               ["Payment terms", o.paymentTerms],
               ["Quotation", o.quotation && <Link key="q" href={`/gifts/quotations/${o.quotation.id}`} className="text-accent-strong hover:underline">{o.quotation.no} rev {o.quotation.revision}</Link>],
               ["Inquiry", o.inquiry && <Link key="i" href={`/gifts/inquiries/${o.inquiry.id}`} className="text-accent-strong hover:underline">{o.inquiry.no}</Link>],

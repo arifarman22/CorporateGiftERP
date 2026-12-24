@@ -11,32 +11,32 @@
 
 :root,
 [data-theme="light"] {
-  --canvas: #f8fafc;
+  --canvas: #eef5fd;
   --surface: #ffffff;
-  --control: #f1f5f9;
-  --hover: #e2e8f0;
-  --line: #e2e8f0;
-  --line-strong: #cbd5e1;
+  --control: #edf3fb;
+  --hover: #dce8f7;
+  --line: #d3e1f2;
+  --line-strong: #b5cbe5;
   --ink: #0f172a;
   --ink-muted: #334155;
   --ink-faint: #475569;
-  --primary: #0f766e;
-  --primary-hover: #115e59;
+  --primary: #12468a;
+  --primary-hover: #0b2b5c;
   --primary-fg: #ffffff;
-  --accent: #14b8a6;
-  --accent-strong: #0f766e;
-  --accent-soft: #f0fdfa;
-  --accent-line: #99f6e4;
+  --accent: #2563eb;
+  --accent-strong: #1d56b8;
+  --accent-soft: #e8f1fd;
+  --accent-line: #a9c9f2;
   --danger: #e11d48;
   --success: #059669;
   --warning: #d97706;
   /* Table header band: light grey with dark semibold text (Employee list style). */
-  --grid-head: #f1f5f9;
-  --grid-head-ink: #0f172a;
-  --grid-head-line: #e2e8f0;
-  --grid-head-rule: #e2e8f0;
-  --grid-line: #e2e8f0;
-  --grid-hover: #f1f5f9;
+  --grid-head: #e3eefb;
+  --grid-head-ink: #0b2b5c;
+  --grid-head-line: #d3e1f2;
+  --grid-head-rule: #c9daef;
+  --grid-line: #d3e1f2;
+  --grid-hover: #eef5fd;
   color-scheme: light;
 }
 
@@ -51,13 +51,13 @@
   --ink: #f1f5f9;
   --ink-muted: #e2e8f0;
   --ink-faint: #b6c2d2;
-  --primary: #0f766e;
-  --primary-hover: #0d9488;
+  --primary: #2563eb;
+  --primary-hover: #1d4ed8;
   --primary-fg: #ffffff;
-  --accent: #2dd4bf;
-  --accent-strong: #14b8a6;
-  --accent-soft: #042f2e;
-  --accent-line: #115e59;
+  --accent: #60a5fa;
+  --accent-strong: #3b82f6;
+  --accent-soft: #0f2547;
+  --accent-line: #1e40af;
   --danger: #fb7185;
   --success: #34d399;
   --warning: #fbbf24;
@@ -69,6 +69,14 @@
   --grid-hover: #1e293b;
   color-scheme: dark;
 }
+}
+
+/* Navy to blue band: the top bar and the button of the chosen business. */
+.brand-bar {
+  background-image: linear-gradient(120deg, #0b2b5c 0%, #12468a 55%, #2563eb 100%);
+}
+[data-theme="dark"] .brand-bar {
+  background-image: linear-gradient(120deg, #071a38 0%, #0d2f5f 55%, #1d4ed8 100%);
 }
 
 /* Current page in the sidebar: an accent bar on the left edge. */
@@ -676,11 +684,13 @@
   --viz-violet: #6a4ce2;
   --viz-orange: #e0601b;
   --viz-teal: #00a888;
+  --viz-blue: #2563eb;
 }
 [data-theme="dark"] .home-viz {
   --viz-violet: #9887ef;
   --viz-orange: #e76624;
   --viz-teal: #00a888;
+  --viz-blue: #3b82f6;
 }
 
 /* ─── Phones & touch screens ───────────────────────────────────────────────

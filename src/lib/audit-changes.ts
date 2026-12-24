@@ -12,6 +12,7 @@ const byId = (id: string) => ({ where: { id } });
 /** Records whose old and new values are kept, by API path. New documents need no "before": the request holds them. */
 const LOADERS: [RegExp, (id: string) => Promise<unknown>][] = [
   [/^\/api\/admin\/settings$/, async () => Object.fromEntries((await db().setting.findMany()).map((s) => [s.key, s.value]))],
+  [/^\/api\/gifts\/targets$/, async () => (await db().setting.findUnique({ where: { key: "giftTargets" } }))?.value],
   // No id in the path: the record is the signed-in user.
   [/^\/api\/account\/profile$/, (id) => db().user.findUnique({ ...byId(id), select: USER_FIELDS })],
   [/^\/api\/admin\/users\/([^/]+)/, (id) => db().user.findUnique({ ...byId(id), select: USER_FIELDS })],

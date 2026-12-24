@@ -12,18 +12,18 @@ export function Breadcrumbs() {
 
   return (
     <nav aria-label="Breadcrumb" className="hidden min-w-0 md:block">
-      <ol className="flex items-center gap-1 text-sm text-ink-faint">
+      <ol className="flex items-center gap-1 text-sm text-white/80">
         {crumbs.map((crumb, index) => {
           const last = index === crumbs.length - 1;
           return (
             <li key={crumb.href} className="flex min-w-0 items-center gap-1">
               <ChevronRight aria-hidden="true" className="size-4 shrink-0" />
               {last ? (
-                <span aria-current="page" className="truncate font-medium text-ink">
+                <span aria-current="page" className="truncate font-medium text-white">
                   {crumb.label}
                 </span>
               ) : (
-                <Link href={crumb.href} className="truncate hover:text-ink">
+                <Link href={crumb.href} className="truncate hover:text-white">
                   {crumb.label}
                 </Link>
               )}
