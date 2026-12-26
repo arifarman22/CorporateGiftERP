@@ -4,14 +4,14 @@ import { useState } from "react";
 import { Loaded, Panel, put, useAction, useApi } from "@/components/erp/kit";
 import { PageContainer, PageHead } from "@/components/layout/page";
 import { Button } from "@/components/ui/button";
-import { RequiredNote, TextAreaField, TextField } from "@/components/ui/form-field";
+import { RequiredNote, SelectField, TextAreaField, TextField } from "@/components/ui/form-field";
 import { FieldGrid } from "@/components/ui/section";
 import { useSaveShortcut } from "@/hooks/use-save-shortcut";
 import { formComplete, NUMBER, POSITIVE } from "@/lib/form-check";
 
 interface Settings {
   company: { name: string; address: string | null; phone: string | null; email: string | null; binNo: string | null };
-  gifts: { minMarginPct: number; gmMarginPct: number | null; ownerMarginPct: number | null; poGmLimit: number; poOwnerLimit: number; defaultMarginPct: number; defaultVatPct: number; quotationValidityDays: number; poApprovalLimit: number; defaultTerms: string | null; aitPct: number };
+  gifts: { minMarginPct: number; gmMarginPct: number | null; ownerMarginPct: number | null; quotationStages: number; poGmLimit: number; poOwnerLimit: number; defaultMarginPct: number; defaultVatPct: number; quotationValidityDays: number; poApprovalLimit: number; defaultTerms: string | null; aitPct: number };
 }
 
 export default function SettingsPage() {
@@ -53,7 +53,7 @@ function SettingsForm({ initial }: { initial: Settings }) {
             <TextField label="Default VAT %" required {...NUMBER} inputMode="decimal" value={g.defaultVatPct} onChange={(e) => setG({ ...g, defaultVatPct: e.target.value })} />
             <TextField label="Quotation validity (days)" required {...POSITIVE} inputMode="numeric" value={g.quotationValidityDays} onChange={(e) => setG({ ...g, quotationValidityDays: e.target.value })} />
             <TextField label="Income tax customers keep back (AIT) %" required {...NUMBER} inputMode="decimal" value={g.aitPct} onChange={(e) => setG({ ...g, aitPct: e.target.value })} hint="Used to forecast what customers will really pay" />
-            <TextAreaField label="Default quotation terms" value={g.defaultTerms} onChange={(e) => setG({ ...g, defaultTerms: e.target.value })} rows={3} className="lg:col-span-3" />
+            <TextAreaField label="Terms and conditions on quotations" hint="One condition per line; they are numbered when printed. Each quotation can still change them" value={g.defaultTerms} onChange={(e) => setG({ ...g, defaultTerms: e.target.value })} rows={8} className="lg:col-span-3" />
           </FieldGrid>
         </Panel>
         <Panel title="Approval levels">
@@ -62,7 +62,21 @@ function SettingsForm({ initial }: { initial: Settings }) {
           </p>
           <div className="flex flex-col gap-4">
             <FieldGrid className="lg:grid-cols-3">
-              <TextField label="Quotation: Business Manager below margin %" required {...NUMBER} inputMode="decimal" value={g.minMarginPct} onChange={(e) => setG({ ...g, minMarginPct: e.target.value })} hint="The minimum margin. At or above it no approval is needed" />
+              <SelectField
+                label="Quotation: stages for every quotation"
+                hint="A low margin can add the levels below"
+                value={g.quotationStages}
+                options={[
+                  { value: "0", label: "None, only when the margin is low" },
+                  { value: "1", label: "1: Business Manager" },
+                  { value: "2", label: "2: Business Manager → General Manager" },
+                  { value: "3", label: "3: Business Manager → General Manager → Owner" },
+                ]}
+                onChange={(e) => setG({ ...g, quotationStages: e.target.value })}
+              />
+            </FieldGrid>
+            <FieldGrid className="lg:grid-cols-3">
+              <TextField label="Quotation: Business Manager below margin %" required {...NUMBER} inputMode="decimal" value={g.minMarginPct} onChange={(e) => setG({ ...g, minMarginPct: e.target.value })} hint="The minimum margin. Prices below it are marked on the quotation" />
               <TextField label="Quotation: General Manager below margin %" inputMode="decimal" value={g.gmMarginPct} onChange={(e) => setG({ ...g, gmMarginPct: e.target.value })} hint="Empty = this level is not used" />
               <TextField label="Quotation: Owner below margin %" inputMode="decimal" value={g.ownerMarginPct} onChange={(e) => setG({ ...g, ownerMarginPct: e.target.value })} hint="Empty = this level is not used" />
             </FieldGrid>

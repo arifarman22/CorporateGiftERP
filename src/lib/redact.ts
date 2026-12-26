@@ -6,7 +6,7 @@ import { can } from "@/lib/permissions";
  * so inquiry costing and quotation margins stay visible to Corporate Gifts users; what an
  * order actually cost and earned is for roles holding `profit:view` only.
  */
-const ORDER_COST_KEYS = new Set(["profit", "estUnitCost", "sourcing", "expenses", "purchaseOrders", "closeChecks", "unitCost", "goodsCost", "receivedValue"]);
+const ORDER_COST_KEYS = new Set(["profit", "estUnitCost", "estSampleCost", "sourcing", "expenses", "purchaseOrders", "closeChecks", "unitCost", "goodsCost", "receivedValue"]);
 
 function strip(value: unknown, keys: Set<string>): unknown {
   if (Array.isArray(value)) return value.map((v) => strip(v, keys));

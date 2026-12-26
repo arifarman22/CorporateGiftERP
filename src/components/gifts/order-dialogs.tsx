@@ -3,12 +3,12 @@
 import { useEffect, useState } from "react";
 import { apiRequest } from "@/lib/api/client";
 import { LineTable, money, post, put, qty, Td, useAction } from "@/components/erp/kit";
-import { options, useLookups } from "@/components/erp/lookups";
+import { options, PAYMENT_METHODS, useLookups } from "@/components/erp/lookups";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { SearchSelectField, SelectField, TextAreaField, TextField } from "@/components/ui/form-field";
 import { FieldGrid } from "@/components/ui/section";
-import { discountLeft, invoiceDiscount } from "@/lib/money";
+import { discountLeft, invoiceDiscount, round2 } from "@/lib/money";
 import { useSession } from "@/lib/auth/session";
 import { toDateInput, todayIso } from "@/lib/validation";
 import { NUMBER, POSITIVE } from "@/lib/form-check";
@@ -188,6 +188,7 @@ export function DeliveryDialog({ orderId, lines, address, onClose }: { orderId: 
   const { lookups, warehouseId, setWarehouseId } = useWarehouse();
   const { pending, act } = useAction();
   const [f, setF] = useState({ date: todayIso(), receivedBy: "", vehicleNo: "", podRef: "", notes: "" });
+  const [files, setFiles] = useState<File[]>([]);
   const [rows, setRows] = useState<Record<string, string>>({});
   const value = (l: OrderLine) => rows[l.id] ?? String(Math.max(0, Math.min(l.orderedQty - l.deliveredQty, l.reservations.filter((r) => r.warehouseId === warehouseId).reduce((t, r) => t + r.qty, 0))));
   return (
@@ -201,7 +202,13 @@ export function DeliveryDialog({ orderId, lines, address, onClose }: { orderId: 
         e.preventDefault();
         const items = lines.map((l) => ({ orderItemId: l.id, qty: Number(value(l)) || 0 })).filter((i) => i.qty > 0);
         const d = await act("save", () => post<{ id: string }>(`/api/gifts/orders/${orderId}/deliveries`, { ...f, warehouseId, items }), "Delivery recorded");
-        if (d) onClose(d.id);
+        if (!d) return;
+        for (const file of files) {
+          const form = new FormData();
+          form.set("file", file);
+          await act("save", () => apiRequest(`/api/common/attachments?entityType=GIFT_DELIVERY&entityId=${d.id}`, { method: "POST", body: form }));
+        }
+        onClose(d.id);
       }}
       footer={
         <>
@@ -221,6 +228,11 @@ export function DeliveryDialog({ orderId, lines, address, onClose }: { orderId: 
           <TextField label="Proof of delivery ref." value={f.podRef} onChange={(e) => setF({ ...f, podRef: e.target.value })} hint="Signed challan no., photo ref." />
           <TextAreaField label="Notes" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} rows={1} />
         </FieldGrid>
+        <label className="flex flex-col gap-1 text-xs font-semibold text-ink-muted">
+          Proof of delivery files
+          <input type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.webp" className="text-[13px] font-normal text-ink file:mr-3 file:h-9 file:rounded file:border file:border-line-strong file:bg-surface file:px-3" onChange={(e) => setFiles([...(e.target.files ?? [])])} />
+          <span className="font-normal text-ink-faint">Signed challan or photo, up to 8 MB each. More can be attached later on the challan.</span>
+        </label>
         <LineTable head={["Item", "Ordered", "Delivered", "Reserved here", "Deliver now"]}>
           {lines.map((l) => (
             <tr key={l.id}>
@@ -240,7 +252,7 @@ export function DeliveryDialog({ orderId, lines, address, onClose }: { orderId: 
 }
 
 /** Invoice delivered quantities; never more than ordered (no duplicate billing). */
-export function InvoiceDialog({ orderId, lines, creditDays, vatPct, orderDiscount, discountGiven, onClose }: { orderId: string; lines: OrderLine[]; creditDays: number; vatPct: number; orderDiscount: number; discountGiven: number; onClose: (id?: string) => void }) {
+export function InvoiceDialog({ orderId, lines, creditDays, vatPct, orderDiscount, discountGiven, advance, onClose }: { orderId: string; lines: OrderLine[]; creditDays: number; vatPct: number; orderDiscount: number; discountGiven: number; advance: number; onClose: (id?: string) => void }) {
   const { pending, act } = useAction();
   const due = (d: string) => new Date(new Date(`${d}T00:00:00Z`).getTime() + creditDays * 86_400_000).toISOString().slice(0, 10);
   const [f, setF] = useState(() => ({ date: todayIso(), dueDate: due(todayIso()), discount: null as string | null, discountReason: "", notes: "" }));
@@ -314,6 +326,7 @@ export function InvoiceDialog({ orderId, lines, creditDays, vatPct, orderDiscoun
         </LineTable>
         <p className="text-right text-[13px] text-ink-muted">
           Subtotal {money(subtotal)} · VAT {vatPct}% · Total <span className="font-semibold text-ink">{money(net + (net * vatPct) / 100)}</span>
+          {advance > 0 && <span className="block">The advance of {money(advance)} is used on this invoice; {money(Math.max(0, net + (net * vatPct) / 100 - advance))} stays open.</span>}
         </p>
       </div>
     </Dialog>
@@ -330,12 +343,57 @@ export interface OrderDetails {
   deliveryAddress: string | null;
   paymentTerms: string | null;
   notes: string | null;
+  ownerId: string | null;
+  vatPct: number;
+  expected: { aitPct: number };
+  invoices: { status: string }[];
 }
 
-/** Customer PO, dates, credit and address of an open order. */
+/** Money paid ahead for the order; it pays the order's invoices by itself. */
+export function AdvanceDialog({ orderId, toPay, onClose }: { orderId: string; toPay: number; onClose: Close }) {
+  const { pending, act } = useAction();
+  const [f, setF] = useState({ date: todayIso(), amount: "", method: "BANK", reference: "", notes: "" });
+  const set = (p: Partial<typeof f>) => setF((x) => ({ ...x, ...p }));
+  return (
+    <Dialog
+      open
+      size="lg"
+      title="Receive advance"
+      description={`${money(toPay)} of this order is still to be paid. The advance is used on the order's invoices automatically.`}
+      onClose={() => onClose(false)}
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (await act("save", () => post(`/api/gifts/orders/${orderId}/advances`, f), "Advance received")) onClose(true);
+      }}
+      footer={<Footer onClose={onClose} busy={pending === "save"} label="Save advance" />}
+    >
+      <FieldGrid>
+        <TextField label="Amount (BDT)" required {...POSITIVE} inputMode="decimal" value={f.amount} onChange={(e) => set({ amount: e.target.value })} />
+        <div className="flex items-end gap-2">
+          {[30, 50, 100].map((p) => (
+            <Button key={p} onClick={() => set({ amount: String(round2((toPay * p) / 100)) })}>
+              {p}%
+            </Button>
+          ))}
+        </div>
+        <TextField label="Date" type="date" required value={f.date} onChange={(e) => set({ date: e.target.value })} />
+        <SelectField label="Received by" required value={f.method} options={PAYMENT_METHODS} onChange={(e) => set({ method: e.target.value })} />
+        <TextField label="Reference" value={f.reference} onChange={(e) => set({ reference: e.target.value })} hint="Cheque, transfer or transaction no." />
+        <TextField label="Notes" value={f.notes} onChange={(e) => set({ notes: e.target.value })} />
+      </FieldGrid>
+    </Dialog>
+  );
+}
+
+/** Customer PO, dates, tax, credit, employee and address of an open order. */
 export function OrderDetailsDialog({ order: o, onClose }: { order: OrderDetails; onClose: Close }) {
   const { pending, act } = useAction();
+  const lookups = useLookups();
+  const billed = o.invoices.some((i) => i.status !== "CANCELLED");
   const [f, setF] = useState({
+    ownerId: o.ownerId ?? "",
+    vatPct: String(o.vatPct),
+    aitPct: String(o.expected.aitPct),
     customerPoNo: o.customerPoNo ?? "",
     customerPoDate: toDateInput(o.customerPoDate),
     deliveryDate: toDateInput(o.deliveryDate),
@@ -355,7 +413,7 @@ export function OrderDetailsDialog({ order: o, onClose }: { order: OrderDetails;
       onClose={() => onClose(false)}
       onSubmit={async (e) => {
         e.preventDefault();
-        if (await act("save", () => put(`/api/gifts/orders/${o.id}`, { ...f, creditDays: f.creditDays === "" ? null : f.creditDays }), "Order saved")) onClose(true);
+        if (await act("save", () => put(`/api/gifts/orders/${o.id}`, { ...f, ownerId: f.ownerId || undefined, vatPct: f.vatPct || 0, aitPct: f.aitPct || 0, creditDays: f.creditDays === "" ? null : f.creditDays }), "Order saved")) onClose(true);
       }}
       footer={<Footer onClose={onClose} busy={pending === "save"} label="Save" />}
     >
@@ -364,6 +422,9 @@ export function OrderDetailsDialog({ order: o, onClose }: { order: OrderDetails;
         <TextField label="Customer PO date" type="date" value={f.customerPoDate} onChange={(e) => set({ customerPoDate: e.target.value })} />
         <TextField label="Delivery date" type="date" value={f.deliveryDate} onChange={(e) => set({ deliveryDate: e.target.value })} />
         <TextField label="Bill submission date" type="date" value={f.billSubmissionDate} onChange={(e) => set({ billSubmissionDate: e.target.value })} />
+        <TextField label="VAT %" {...NUMBER} inputMode="decimal" value={f.vatPct} disabled={billed} onChange={(e) => set({ vatPct: e.target.value })} hint={billed ? "Locked: the order is already invoiced" : "Used on the invoices of this order"} />
+        <TextField label="AIT %" {...NUMBER} inputMode="decimal" value={f.aitPct} onChange={(e) => set({ aitPct: e.target.value })} hint="Income tax the customer keeps back" />
+        <SearchSelectField label="Assign employee" value={f.ownerId} options={[{ value: "", label: "Not assigned" }, ...options(lookups?.users)]} onChange={(e) => set({ ownerId: e.target.value })} />
         <TextField label="Credit days" inputMode="numeric" value={f.creditDays} onChange={(e) => set({ creditDays: e.target.value })} hint="Empty = the customer's. Used for new invoices." />
         <TextField label="Payment terms" value={f.paymentTerms} onChange={(e) => set({ paymentTerms: e.target.value })} />
         <TextAreaField label="Delivery address" value={f.deliveryAddress} onChange={(e) => set({ deliveryAddress: e.target.value })} rows={2} />

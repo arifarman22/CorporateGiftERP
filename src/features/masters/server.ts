@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { notFound } from "@/lib/api/errors";
-import { DOC, nextMasterCode } from "@/lib/doc-no";
+import { DOC, nextCustomerNo, nextMasterCode } from "@/lib/doc-no";
 import { num } from "@/lib/money";
 import { db, transaction } from "@/lib/prisma/client";
 import { amount, optionalDate, optionalText, requiredText, uuid } from "@/lib/validation";
@@ -37,7 +37,7 @@ export async function getCustomer(id: string) {
 
 export function createCustomer(input: z.infer<typeof customerSchema>) {
   const { contacts, ...data } = input;
-  return transaction(async (tx) => tx.customer.create({ data: { ...data, code: await nextMasterCode(tx, DOC.CUSTOMER), contacts: { create: contacts } } }));
+  return transaction(async (tx) => tx.customer.create({ data: { ...data, code: await nextCustomerNo(tx), contacts: { create: contacts } } }));
 }
 
 export function updateCustomer(id: string, input: z.infer<typeof customerSchema>) {

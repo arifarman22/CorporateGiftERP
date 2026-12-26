@@ -13,6 +13,8 @@ export const sampleSchema = z
     description: requiredText("Description"),
     qty: positiveQty.default(1),
     cost: amount.default(0),
+    /** Put the sample price into the cost of the next quotation. */
+    addToPrice: z.boolean().default(true),
     paidFrom: z.enum(["PAYABLE", "CASH", "BANK"]).default("PAYABLE"),
     requestedAt: dateField,
     notes: optionalText,
@@ -38,6 +40,7 @@ export const sampleUpdateSchema = z.object({
   status: z.enum(["REQUESTED", "RECEIVED", "APPROVED", "REJECTED"]),
   date: dateField,
   cost: amount.optional(),
+  addToPrice: z.boolean().optional(),
   customerFeedback: optionalText,
   notes: optionalText,
 });
@@ -78,6 +81,7 @@ export function updateSample(id: string, input: z.infer<typeof sampleUpdateSchem
       data: {
         status: input.status,
         cost,
+        addToPrice: input.addToPrice,
         notes: input.notes ?? sample.notes,
         customerFeedback: input.customerFeedback ?? sample.customerFeedback,
         receivedAt: input.status === "RECEIVED" ? input.date : sample.receivedAt,

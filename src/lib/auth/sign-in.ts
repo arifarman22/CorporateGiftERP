@@ -46,7 +46,14 @@ export async function signIn(input: { phone: string; password: string; code?: st
       await db().user.update({ where: { id: user.id }, data: { totpSecret: sealSecret(secret), totpLastStep: null } });
       return { ok: false as const, status: 401, error: "Set up two-factor login to continue.", step: "setup" as const, secret, qr: await toDataURL(otpauthUri(secret, user.phone), { margin: 1, width: 200 }) };
     }
-    const step = user.totpSecret ? matchTotp(openSecret(user.totpSecret), code) : null;
+    let secret: string | null = null;
+    try {
+      secret = user.totpSecret && openSecret(user.totpSecret);
+    } catch (error) {
+      console.error("[login] the two-factor secret cannot be read", error);
+      return refuse(500, "This server uses a different JWT_PRIVATE_KEY from the one two-factor login was set up with. Use the same key, or reset two-factor login for this user.", "Sign-in failed: two-factor secret does not match JWT_PRIVATE_KEY");
+    }
+    const step = secret ? matchTotp(secret, code) : null;
     // Each code works once: the step may only move forward.
     const used =
       step !== null &&

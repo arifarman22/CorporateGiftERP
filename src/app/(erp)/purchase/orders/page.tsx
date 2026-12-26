@@ -20,7 +20,7 @@ interface Row {
   expectedDate: string | null;
   status: string;
   supplier: { name: string };
-  giftOrder: { id: string; no: string } | null;
+  giftOrder: { id: string; no: string; customerPoNo: string | null } | null;
   total: number;
   paid: number;
   due: number;
@@ -47,12 +47,13 @@ export default function PurchaseOrdersPage() {
         }
         rowHref={(r) => `/purchase/orders/${r.id}`}
         rowLabel={(r) => r.no}
-        searchText={(r) => `${r.no} ${r.supplier.name} ${r.giftOrder?.no ?? ""} ${r.status}`}
+        searchText={(r) => `${r.no} ${r.supplier.name} ${r.giftOrder?.no ?? ""} ${r.giftOrder?.customerPoNo ?? ""} ${r.status}`}
+        searchPlaceholder="Search PO, order or supplier…"
         columns={[
           { id: "no", header: "PO", cell: (r) => <span className="font-mono text-xs font-semibold">{r.no}</span>, sortValue: (r) => r.no },
           { id: "date", header: "Date", cell: (r) => date(r.date), sortValue: (r) => r.date, hideBelow: "sm" },
           { id: "supplier", header: "Supplier", cell: (r) => r.supplier.name, sortValue: (r) => r.supplier.name },
-          { id: "for", header: "For", cell: (r) => (r.giftOrder ? <span className="font-mono text-xs">{r.giftOrder.no}</span> : <span className="text-ink-faint">Stock</span>), hideBelow: "md" },
+          { id: "for", header: "For", cell: (r) => (r.giftOrder ? <span className="flex flex-col"><span className="font-mono text-xs">{r.giftOrder.no}</span>{r.giftOrder.customerPoNo && <span className="text-xs text-ink-faint">PO {r.giftOrder.customerPoNo}</span>}</span> : <span className="text-ink-faint">Stock</span>), hideBelow: "md" },
           { id: "expected", header: "Expected", cell: (r) => (r.expectedDate ? <span className={["ORDERED", "PARTIALLY_RECEIVED"].includes(r.status) && r.expectedDate.slice(0, 10) < today ? "font-medium text-danger" : ""}>{date(r.expectedDate)}</span> : "—"), sortValue: (r) => r.expectedDate ?? "", hideBelow: "md" },
           { id: "total", header: "Value", cell: (r) => <Num>{money(r.total)}</Num>, sortValue: (r) => r.total, className: "text-right" },
           { id: "due", header: "Supplier due", cell: (r) => <Num tone={r.due > 0 ? undefined : "muted"}>{money(r.due)}</Num>, sortValue: (r) => r.due, className: "text-right", hideBelow: "md" },
@@ -102,7 +103,7 @@ function StockPoDialog({ onClose }: { onClose: () => void }) {
           <TextField label="Expected" type="date" value={f.expectedDate} onChange={(e) => setF({ ...f, expectedDate: e.target.value })} />
           <TextAreaField label="Notes" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} rows={1} className="lg:col-span-3" />
         </FieldGrid>
-        <LineTable head={["Product *", "Description *", "Qty *", "Unit cost *", ""]}>
+        <LineTable head={["Material Name *", "Description *", "Qty *", "Unit cost *", ""]}>
           {items.map((it, i) => (
             <tr key={i}>
               <Td className="min-w-56">

@@ -45,6 +45,19 @@ export async function listInvoices() {
   }));
 }
 
+/** What an invoice changed: its ledger entry, how far the order is billed, and what the customer owes now. */
+async function invoiceImpact(inv: { id: string; orderId: string; customerId: string }) {
+  const [entry, order, open] = await Promise.all([
+    db().journalEntry.findUnique({ where: { sourceType_sourceId: { sourceType: "GIFT_INVOICE", sourceId: inv.id } }, select: { id: true, no: true, lines: { select: { id: true, debit: true, credit: true, account: { select: { code: true, name: true } } } } } }),
+    db().giftOrder.findUniqueOrThrow({ where: { id: inv.orderId }, select: { discount: true, vatPct: true, items: { select: { qty: true, unitPrice: true } }, invoices: { where: { status: { not: "CANCELLED" } }, select: { total: true } } } }),
+    db().giftInvoice.findMany({ where: { customerId: inv.customerId, status: { in: ["UNPAID", "PARTIALLY_PAID"] } }, include: { allocations: { select: { amount: true } }, creditNotes: { select: { total: true } } } }),
+  ]);
+  const net = round2(order.items.reduce((t, i) => t + num(i.qty) * num(i.unitPrice), 0) - num(order.discount));
+  const orderTotal = round2(net + round2((net * num(order.vatPct)) / 100));
+  const invoiced = round2(order.invoices.reduce((t, i) => t + num(i.total), 0));
+  return { entry, orderTotal, invoiced, toInvoice: Math.max(0, round2(orderTotal - invoiced)), customerDue: round2(open.reduce((t, i) => t + openAmount(i), 0)) };
+}
+
 export async function getInvoice(id: string) {
   const inv = await db().giftInvoice.findUnique({
     where: { id },
@@ -57,18 +70,34 @@ export async function getInvoice(id: string) {
     },
   });
   if (!inv) throw notFound("Invoice");
-  const approvals = await db().approvalEvent.findMany({ where: { entityType: "GIFT_INVOICE", entityId: id }, orderBy: { at: "asc" } });
+  const [approvals, impact, advances] = await Promise.all([
+    db().approvalEvent.findMany({ where: { entityType: "GIFT_INVOICE", entityId: id }, orderBy: { at: "asc" } }),
+    invoiceImpact(inv),
+    advancesUsed(db(), inv.allocations.map((a) => a.id)),
+  ]);
   const paid = round2(inv.allocations.reduce((t, a) => t + num(a.amount), 0));
-  return { ...inv, paid, credited: round2(inv.creditNotes.reduce((t, c) => t + num(c.total), 0)), outstanding: openAmount(inv), approvals };
+  const cancellable = inv.status !== "CANCELLED" && inv.creditNotes.length === 0 && advances === inv.allocations.length;
+  return { ...inv, impact, cancellable, paid, credited: round2(inv.creditNotes.reduce((t, c) => t + num(c.total), 0)), outstanding: openAmount(inv), approvals };
 }
 
-/** Invoice cancellation is an approval right; it is reversed in the ledger, never deleted. */
+/** Advances used on an invoice have their own posting; money received against the invoice itself does not. */
+async function advancesUsed(client: Tx, allocationIds: string[]) {
+  return client.journalEntry.count({ where: { sourceType: "RECEIPT_ALLOCATION", sourceId: { in: allocationIds } } });
+}
+
+/**
+ * Invoice cancellation is an approval right; it is reversed in the ledger, never deleted. An
+ * advance used on it is held for the customer again.
+ */
 export function cancelInvoice(id: string, reason: string, actor: Actor) {
   return transaction(async (tx) => {
-    const inv = await tx.giftInvoice.findUnique({ where: { id }, include: { _count: { select: { allocations: true, creditNotes: true } } } });
+    const inv = await tx.giftInvoice.findUnique({ where: { id }, include: { allocations: { select: { id: true } }, _count: { select: { creditNotes: true } } } });
     if (!inv) throw notFound("Invoice");
     if (inv.status === "CANCELLED") throw badRequest("This invoice is already cancelled.");
-    if (inv._count.allocations > 0 || inv._count.creditNotes > 0) throw badRequest("Payments or credit notes are recorded against this invoice; issue a credit note instead.");
+    const allocationIds = inv.allocations.map((a) => a.id);
+    if (inv._count.creditNotes > 0 || (await advancesUsed(tx, allocationIds)) < allocationIds.length) throw badRequest("Payments or credit notes are recorded against this invoice; issue a credit note instead.");
+    for (const allocationId of allocationIds) await reverse(tx, "RECEIPT_ALLOCATION", allocationId, today(), actor.id);
+    await tx.receiptAllocation.deleteMany({ where: { id: { in: allocationIds } } });
     await reverse(tx, "GIFT_INVOICE", id, today(), actor.id);
     await recordApproval(tx, actor, { entityType: "GIFT_INVOICE", entityId: id, action: "Cancel invoice", decision: "APPROVED", reason });
     return tx.giftInvoice.update({ where: { id }, data: { status: "CANCELLED", cancelReason: reason } });
@@ -86,6 +115,8 @@ export const receiptSchema = z.object({
   method: z.enum(PAYMENT_METHODS),
   reference: optionalText,
   notes: optionalText,
+  /** Advance for this sales order. */
+  giftOrderId: optionalUuid,
   allocations: z.array(z.object({ invoiceId: uuid, amount: z.coerce.number().min(0) })).default([]),
 });
 
@@ -110,6 +141,12 @@ export function createReceipt(input: z.infer<typeof receiptSchema>, actor: Actor
     if (new Set(allocations.map((a) => a.invoiceId)).size !== allocations.length) throw badRequest("An invoice appears twice.");
     for (const a of allocations) await checkAllocation(tx, input.customerId, a.invoiceId, a.amount);
 
+    if (input.giftOrderId) {
+      const order = await tx.giftOrder.findUnique({ where: { id: input.giftOrderId }, select: { customerId: true, status: true } });
+      if (!order || order.customerId !== input.customerId) throw badRequest("This sales order does not belong to the customer.");
+      if (order.status === "CANCELLED") throw badRequest("This order is cancelled.");
+    }
+
     const no = await nextDocNo(tx, DOC.RECEIPT, input.date);
     const { allocations: _a, ...data } = input;
     const receipt = await tx.customerReceipt.create({
@@ -131,10 +168,16 @@ export function createReceipt(input: z.infer<typeof receiptSchema>, actor: Actor
       ],
     });
     for (const a of allocations) await refreshInvoice(tx, a.invoiceId);
-    const paid = await tx.giftInvoice.findMany({ where: { id: { in: allocations.map((a) => a.invoiceId) } }, select: { id: true, no: true, customer: { select: { name: true } }, order: { select: { id: true, inquiry: { select: { ownerId: true } } } } } });
+    // An advance for an order that is already billed pays its open invoices.
+    if (input.giftOrderId && advance > 0) {
+      await applyOrderAdvances(tx, input.giftOrderId, input.date, actor);
+      const order = await tx.giftOrder.findUniqueOrThrow({ where: { id: input.giftOrderId }, select: { id: true, no: true, ownerId: true, customer: { select: { name: true } } } });
+      await notify(tx, actor, { users: [order.ownerId] }, { type: "PAYMENT", title: `${order.customer.name} paid BDT ${formatMoney(advance)} in advance`, body: `Receipt ${no} for order ${order.no}`, href: `/gifts/orders/${order.id}` });
+    }
+    const paid = await tx.giftInvoice.findMany({ where: { id: { in: allocations.map((a) => a.invoiceId) } }, select: { id: true, no: true, customer: { select: { name: true } }, order: { select: { id: true, ownerId: true } } } });
     for (const inv of paid) {
       const amount = allocations.find((a) => a.invoiceId === inv.id)!.amount;
-      await notify(tx, actor, { users: [inv.order.inquiry?.ownerId] }, { type: "PAYMENT", title: `${inv.customer.name} paid BDT ${formatMoney(amount)}`, body: `Receipt ${no} on invoice ${inv.no}`, href: `/gifts/orders/${inv.order.id}` });
+      await notify(tx, actor, { users: [inv.order.ownerId] }, { type: "PAYMENT", title: `${inv.customer.name} paid BDT ${formatMoney(amount)}`, body: `Receipt ${no} on invoice ${inv.no}`, href: `/gifts/orders/${inv.order.id}` });
     }
     return receipt;
   });
@@ -144,29 +187,50 @@ export const applyAdvanceSchema = z.object({ receiptId: uuid, invoiceId: uuid, a
 
 /** Applies an advance to an invoice: Dr Customer advances, Cr Receivable. */
 export function applyAdvance(input: z.infer<typeof applyAdvanceSchema>, actor: Actor) {
-  return transaction(async (tx) => {
-    const receipt = await tx.customerReceipt.findUnique({ where: { id: input.receiptId }, include: { allocations: { select: { amount: true } } } });
-    if (!receipt) throw notFound("Receipt");
-    const unapplied = round2(num(receipt.amount) - receipt.allocations.reduce((t, a) => t + num(a.amount), 0));
-    if (input.amount > unapplied + 0.009) throw badRequest(`Only ${unapplied.toFixed(2)} of this receipt is unapplied.`);
-    await checkAllocation(tx, receipt.customerId, input.invoiceId, input.amount);
-    const allocation = await tx.receiptAllocation.create({ data: { receiptId: receipt.id, invoiceId: input.invoiceId, amount: input.amount, date: input.date, createdBy: actor.id } });
-    await post(tx, {
-      date: input.date,
-      business: receipt.business,
-      memo: `Advance from ${receipt.no} applied`,
-      sourceType: "RECEIPT_ALLOCATION",
-      sourceId: allocation.id,
-      sourceNo: receipt.no,
-      createdBy: actor.id,
-      lines: [
-        { account: ACC.CUSTOMER_ADVANCES, debit: input.amount, partyType: "CUSTOMER", partyId: receipt.customerId },
-        { account: ACC.RECEIVABLE, credit: input.amount, partyType: "CUSTOMER", partyId: receipt.customerId },
-      ],
-    });
-    await refreshInvoice(tx, input.invoiceId);
-    return allocation;
+  return transaction((tx) => applyAdvanceTx(tx, input, actor));
+}
+
+/** Uses the advances received for an order on its open invoices, oldest first. */
+export async function applyOrderAdvances(tx: Tx, orderId: string, date: Date, actor: Actor) {
+  const receipts = await tx.customerReceipt.findMany({ where: { giftOrderId: orderId }, orderBy: [{ date: "asc" }, { no: "asc" }], include: { allocations: { select: { amount: true } } } });
+  const invoices = await tx.giftInvoice.findMany({ where: { orderId, status: { in: ["UNPAID", "PARTIALLY_PAID"] } }, orderBy: [{ date: "asc" }, { no: "asc" }], include: { allocations: { select: { amount: true } }, creditNotes: { select: { total: true } } } });
+  const open = invoices.map((i) => ({ id: i.id, left: openAmount(i) }));
+  for (const receipt of receipts) {
+    let free = round2(num(receipt.amount) - receipt.allocations.reduce((t, a) => t + num(a.amount), 0));
+    for (const inv of open) {
+      const amount = round2(Math.min(free, inv.left));
+      if (amount <= 0) continue;
+      await applyAdvanceTx(tx, { receiptId: receipt.id, invoiceId: inv.id, amount, date: receipt.date > date ? receipt.date : date }, actor);
+      free = round2(free - amount);
+      inv.left = round2(inv.left - amount);
+    }
+  }
+}
+
+async function applyAdvanceTx(tx: Tx, input: z.infer<typeof applyAdvanceSchema>, actor: Actor) {
+  // Two people using the same advance are handled one after the other.
+  await tx.$queryRaw`SELECT "id" FROM "CustomerReceipt" WHERE "id" = ${input.receiptId} FOR UPDATE`;
+  const receipt = await tx.customerReceipt.findUnique({ where: { id: input.receiptId }, include: { allocations: { select: { amount: true } } } });
+  if (!receipt) throw notFound("Receipt");
+  const unapplied = round2(num(receipt.amount) - receipt.allocations.reduce((t, a) => t + num(a.amount), 0));
+  if (input.amount > unapplied + 0.009) throw badRequest(`Only ${unapplied.toFixed(2)} of this receipt is unapplied.`);
+  await checkAllocation(tx, receipt.customerId, input.invoiceId, input.amount);
+  const allocation = await tx.receiptAllocation.create({ data: { receiptId: receipt.id, invoiceId: input.invoiceId, amount: input.amount, date: input.date, createdBy: actor.id } });
+  await post(tx, {
+    date: input.date,
+    business: receipt.business,
+    memo: `Advance from ${receipt.no} applied`,
+    sourceType: "RECEIPT_ALLOCATION",
+    sourceId: allocation.id,
+    sourceNo: receipt.no,
+    createdBy: actor.id,
+    lines: [
+      { account: ACC.CUSTOMER_ADVANCES, debit: input.amount, partyType: "CUSTOMER", partyId: receipt.customerId },
+      { account: ACC.RECEIVABLE, credit: input.amount, partyType: "CUSTOMER", partyId: receipt.customerId },
+    ],
   });
+  await refreshInvoice(tx, input.invoiceId);
+  return allocation;
 }
 
 export async function listReceipts(business?: Business) {

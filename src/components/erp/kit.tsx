@@ -144,6 +144,7 @@ export function ListPage<T extends { id: string }>({
   rowHref,
   rowLabel,
   searchText,
+  searchPlaceholder,
   actions,
   footer,
   empty,
@@ -157,6 +158,7 @@ export function ListPage<T extends { id: string }>({
   rowHref?: (row: T) => string;
   rowLabel: (row: T) => string;
   searchText: (row: T) => string;
+  searchPlaceholder?: string;
   actions?: ReactNode | ((reload: () => void) => ReactNode);
   footer?: (rows: readonly T[]) => Partial<Record<string, ReactNode>>;
   empty?: string;
@@ -182,7 +184,7 @@ export function ListPage<T extends { id: string }>({
               rowHref={rowHref}
               getRowLabel={rowLabel}
               footer={footer}
-              search={{ placeholder: `Search ${title.toLowerCase()}…`, match: (r, q) => searchText(r).toLowerCase().includes(q.toLowerCase()) }}
+              search={{ placeholder: searchPlaceholder ?? `Search ${title.toLowerCase()}…`, match: (r, q) => searchText(r).toLowerCase().includes(q.toLowerCase()) }}
               emptyState={
                   <EmptyState title={filtered ? "Nothing in this view" : (empty ?? `No ${title.toLowerCase()} yet`)} subtitle={filtered || typeof subtitle !== "string" ? undefined : subtitle}>
                     {!filtered && typeof actions !== "function" && actions}

@@ -31,6 +31,8 @@ const itemSchema = z.object({
   customsCost: amount.default(0),
   vatCost: amount.default(0),
   otherCost: amount.default(0),
+  /** VAT as % of the purchase price; "" = the VAT amount is typed. */
+  purchaseVatPct: z.preprocess((v) => (v === "" || v === undefined ? null : v), z.union([z.null(), z.coerce.number().min(0).max(100)])),
 });
 
 export const inquirySchema = z.object({
@@ -91,9 +93,37 @@ async function ownerName(ownerId: string | null) {
   return user?.name ?? null;
 }
 
+const vatOn = (purchaseCost: number, pct: unknown) => round4((purchaseCost * num(pct)) / 100);
+
 function itemData(item: z.infer<typeof itemSchema>, lineNo: number) {
   const { id: _id, ...rest } = item;
-  return { ...rest, lineNo };
+  return { ...rest, vatCost: rest.purchaseVatPct === null ? rest.vatCost : vatOn(rest.purchaseCost, rest.purchaseVatPct), lineNo };
+}
+
+/**
+ * Keeps an item's costs in step: the selected offers share the item's quantity (in the same
+ * proportion when it changed), the purchase cost is their weighted price, and VAT given as a
+ * percentage follows the purchase cost.
+ */
+async function syncCosts(tx: Tx, itemId: string) {
+  const item = await tx.giftInquiryItem.findUniqueOrThrow({ where: { id: itemId }, include: { offers: { where: { isSelected: true }, orderBy: { createdAt: "asc" } } } });
+  const qty = num(item.qty);
+  const allocated = item.offers.reduce((t, o) => t + num(o.allocatedQty), 0);
+  let purchaseCost = num(item.purchaseCost);
+  if (allocated > 0) {
+    const whole = Number.isInteger(qty) && item.offers.every((o) => Number.isInteger(num(o.allocatedQty)));
+    let left = qty;
+    let value = 0;
+    for (const [i, offer] of item.offers.entries()) {
+      const share = (num(offer.allocatedQty) * qty) / allocated;
+      const part = i === item.offers.length - 1 ? round4(left) : Math.min(left, whole ? Math.round(share) : Math.round(share * 1000) / 1000);
+      left -= part;
+      value += part * landedPrice(offer);
+      if (part !== num(offer.allocatedQty)) await tx.giftSupplierOffer.update({ where: { id: offer.id }, data: part > 0 ? { allocatedQty: part } : { isSelected: false, allocatedQty: null } });
+    }
+    purchaseCost = round4(value / qty);
+  }
+  return tx.giftInquiryItem.update({ where: { id: itemId }, data: { purchaseCost, ...(item.purchaseVatPct === null ? {} : { vatCost: vatOn(purchaseCost, item.purchaseVatPct) }) } });
 }
 
 function notifyAssigned(tx: Tx, actor: Actor, inquiry: { id: string; no: string; ownerId: string | null; customer: { name: string } }) {
@@ -134,6 +164,7 @@ export async function updateInquiry(id: string, input: InquiryInput, actor: Acto
         const selected = await tx.giftSupplierOffer.count({ where: { itemId: item.id, isSelected: true } });
         const { purchaseCost, ...rest } = data;
         await tx.giftInquiryItem.update({ where: { id: item.id }, data: selected ? rest : { ...rest, purchaseCost } });
+        await syncCosts(tx, item.id);
       } else {
         await tx.giftInquiryItem.create({ data: { ...data, inquiryId: id } });
       }
@@ -203,7 +234,8 @@ export const selectionSchema = z.object({
 /**
  * Selects one or more offers for an item, splitting its quantity between suppliers.
  * The item's purchase cost becomes the quantity-weighted BDT price. Choosing a dearer offer
- * than the cheapest valid one needs a reason (blueprint §03). Prices go to the product's
+ * than the cheapest valid one, or less than the quantity its price starts from (MOQ), needs a
+ * reason (blueprint §03). Prices go to the product's
  * supplier price history.
  */
 export async function selectOffers(itemId: string, input: z.infer<typeof selectionSchema>) {
@@ -221,9 +253,13 @@ export async function selectOffers(itemId: string, input: z.infer<typeof selecti
       if (Math.abs(totalQty - num(item.qty)) > 1e-6) throw badRequest(`The split quantities add up to ${totalQty}; the item needs ${num(item.qty)}.`);
       const today = new Date(new Date().toISOString().slice(0, 10));
       const valid = item.offers.filter((o) => !o.validUntil || o.validUntil >= today);
-      const cheapest = valid.length ? Math.min(...valid.map(landedPrice)) : 0;
+      // A price that starts above the needed quantity is not one we could buy at.
+      const usable = valid.filter((o) => num(o.moq) <= num(item.qty));
+      const cheapest = usable.length ? Math.min(...usable.map(landedPrice)) : Infinity;
       const dearer = chosen.some((c) => landedPrice(c.offer) > cheapest + 1e-6);
       if (dearer && !input.reason) throw badRequest("A cheaper valid offer exists. Give the reason for this choice.");
+      const short = chosen.find((c) => c.qty < num(c.offer.moq));
+      if (short && !input.reason) throw badRequest(`One price starts from ${num(short.offer.moq)} pieces, but only ${short.qty} are bought from that supplier. Give the reason for this choice.`);
     }
     await tx.giftSupplierOffer.updateMany({ where: { itemId }, data: { isSelected: false, allocatedQty: null } });
     for (const c of chosen) {
@@ -244,8 +280,7 @@ export async function selectOffers(itemId: string, input: z.infer<typeof selecti
         });
       }
     }
-    const totalQty = chosen.reduce((t, c) => t + c.qty, 0);
-    const purchaseCost = totalQty > 0 ? round4(chosen.reduce((t, c) => t + c.qty * landedPrice(c.offer), 0) / totalQty) : num(item.purchaseCost);
-    return tx.giftInquiryItem.update({ where: { id: itemId }, data: { purchaseCost, selectionReason: chosen.length ? input.reason : null } });
+    await tx.giftInquiryItem.update({ where: { id: itemId }, data: { selectionReason: chosen.length ? input.reason : null } });
+    return syncCosts(tx, itemId);
   });
 }

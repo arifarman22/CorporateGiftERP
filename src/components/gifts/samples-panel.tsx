@@ -6,10 +6,10 @@ import { date, LineTable, money, Panel, post, put, qty, Status, Td, useAction } 
 import { options, useLookups } from "@/components/erp/lookups";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
-import { SearchSelectField, SelectField, TextAreaField, TextField } from "@/components/ui/form-field";
+import { CheckboxField, SearchSelectField, SelectField, TextAreaField, TextField } from "@/components/ui/form-field";
 import { FieldGrid } from "@/components/ui/section";
 import { todayIso } from "@/lib/validation";
-import { POSITIVE } from "@/lib/form-check";
+import { NUMBER, POSITIVE } from "@/lib/form-check";
 
 export interface Sample {
   id: string;
@@ -17,6 +17,7 @@ export interface Sample {
   description: string;
   qty: number;
   cost: number;
+  addToPrice: boolean;
   paidFrom: string;
   status: string;
   requestedAt: string;
@@ -47,7 +48,7 @@ export function SamplesPanel({ inquiryId, samples, editable, onChange }: { inqui
       {samples.length === 0 ? (
         <p className="p-4 text-[13px] text-ink-faint">No samples requested.</p>
       ) : (
-        <LineTable head={["Sample", "Supplier", "Qty", "Cost", "Status", "Customer feedback", ""]}>
+        <LineTable head={["Sample", "Supplier", "Qty", "Price", "Status", "Customer feedback", ""]}>
           {samples.map((s) => (
             <tr key={s.id}>
               <Td>
@@ -57,7 +58,7 @@ export function SamplesPanel({ inquiryId, samples, editable, onChange }: { inqui
               </Td>
               <Td>{s.supplier?.name ?? "—"}</Td>
               <Td num>{qty(s.qty)}</Td>
-              <Td num>{money(s.cost)}</Td>
+              <Td num>{money(s.cost)}<span className="block text-xs text-ink-faint">{s.addToPrice ? "in the quotation price" : "not in the price"}</span></Td>
               <Td>
                 <Status status={s.status} />
               </Td>
@@ -82,7 +83,7 @@ export function SamplesPanel({ inquiryId, samples, editable, onChange }: { inqui
 function NewSample({ inquiryId, onClose }: { inquiryId: string; onClose: (saved: boolean) => void }) {
   const lookups = useLookups();
   const { pending, act } = useAction();
-  const [f, setF] = useState({ supplierId: "", description: "", qty: "1", cost: "0", paidFrom: "PAYABLE", requestedAt: todayIso(), notes: "" });
+  const [f, setF] = useState({ supplierId: "", description: "", qty: "1", cost: "0", addToPrice: true, paidFrom: "PAYABLE", requestedAt: todayIso(), notes: "" });
   const set = (p: Partial<typeof f>) => setF((x) => ({ ...x, ...p }));
   return (
     <Dialog
@@ -108,7 +109,7 @@ function NewSample({ inquiryId, onClose }: { inquiryId: string; onClose: (saved:
         <SearchSelectField label="Supplier" required={f.paidFrom === "PAYABLE" && Number(f.cost) > 0} value={f.supplierId} options={[{ value: "", label: "None" }, ...options(lookups?.suppliers)]} onChange={(e) => set({ supplierId: e.target.value })} />
         <TextField label="Requested on" type="date" required value={f.requestedAt} onChange={(e) => set({ requestedAt: e.target.value })} />
         <TextField label="Quantity" required {...POSITIVE} inputMode="decimal" value={f.qty} onChange={(e) => set({ qty: e.target.value })} />
-        <TextField label="Cost (BDT)" inputMode="decimal" value={f.cost} onChange={(e) => set({ cost: e.target.value })} hint="Posted to sample costs when the sample is received" />
+        <TextField label="Sample price (BDT)" {...NUMBER} inputMode="decimal" value={f.cost} onChange={(e) => set({ cost: e.target.value })} hint="Total for the quantity. Posted to sample costs when the sample is received" />
         <SelectField
           label="Paid from" required
           value={f.paidFrom}
@@ -119,6 +120,7 @@ function NewSample({ inquiryId, onClose }: { inquiryId: string; onClose: (saved:
           ]}
           onChange={(e) => set({ paidFrom: e.target.value })}
         />
+        <CheckboxField label="Add the sample price to the next quotation" checked={f.addToPrice} onChange={(e) => set({ addToPrice: e.target.checked })} />
         <TextAreaField label="Notes" value={f.notes} onChange={(e) => set({ notes: e.target.value })} rows={2} />
       </FieldGrid>
     </Dialog>
@@ -127,7 +129,7 @@ function NewSample({ inquiryId, onClose }: { inquiryId: string; onClose: (saved:
 
 function UpdateSample({ sample, onClose }: { sample: Sample; onClose: (saved: boolean) => void }) {
   const { pending, act } = useAction();
-  const [f, setF] = useState({ status: sample.status, date: todayIso(), cost: String(sample.cost), customerFeedback: sample.customerFeedback ?? "", notes: sample.notes ?? "" });
+  const [f, setF] = useState({ status: sample.status, date: todayIso(), cost: String(sample.cost), addToPrice: sample.addToPrice, customerFeedback: sample.customerFeedback ?? "", notes: sample.notes ?? "" });
   const set = (p: Partial<typeof f>) => setF((x) => ({ ...x, ...p }));
   return (
     <Dialog
@@ -155,7 +157,8 @@ function UpdateSample({ sample, onClose }: { sample: Sample; onClose: (saved: bo
           onChange={(e) => set({ status: e.target.value })}
         />
         <TextField label="Date" type="date" required value={f.date} onChange={(e) => set({ date: e.target.value })} />
-        <TextField label="Final cost (BDT)" inputMode="decimal" value={f.cost} disabled={sample.status !== "REQUESTED"} hint={sample.status !== "REQUESTED" ? "Cost is posted and locked" : undefined} onChange={(e) => set({ cost: e.target.value })} />
+        <TextField label="Final price (BDT)" inputMode="decimal" value={f.cost} disabled={sample.status !== "REQUESTED"} hint={sample.status !== "REQUESTED" ? "The price is posted and locked" : undefined} onChange={(e) => set({ cost: e.target.value })} />
+        <CheckboxField label="Add the sample price to the next quotation" checked={f.addToPrice} onChange={(e) => set({ addToPrice: e.target.checked })} />
         <TextAreaField label="Customer feedback" value={f.customerFeedback} onChange={(e) => set({ customerFeedback: e.target.value })} rows={3} />
         <TextAreaField label="Notes" value={f.notes} onChange={(e) => set({ notes: e.target.value })} rows={2} />
       </div>

@@ -6,9 +6,13 @@ import {
   deliverySchema,
   expenseSchema,
   invoiceSchema,
+  orderAdvanceSchema,
   orderPoSchema,
   orderStatusSchema,
   purchasePlan,
+  receiveAdvance,
+  releaseOrder,
+  releaseSchema,
   reserveForOrder,
   reserveSchema,
   setOrderStatus,
@@ -30,7 +34,7 @@ export const GET = apiHandler("gifts:view", async (request, { params }: Ctx) => 
 
 /**
  * POST /api/gifts/orders/:id/<action>
- * status | purchase-orders | reserve | expenses | deliveries | invoices
+ * status | release | advances | purchase-orders | reserve | expenses | deliveries | invoices
  */
 export const POST = apiHandler("authenticated", async (request, { params }: Ctx, actor) => {
   const { id: raw, action } = await params;
@@ -39,6 +43,12 @@ export const POST = apiHandler("authenticated", async (request, { params }: Ctx,
     case "status":
       await requireActor(request, "gifts:approve");
       return ok(await setOrderStatus(id, await parseJson(request, orderStatusSchema), actor));
+    case "release":
+      await requireActor(request, "gifts:approve");
+      return ok(await releaseOrder(id, await parseJson(request, releaseSchema), actor));
+    case "advances":
+      await requireActor(request, "finance:create");
+      return ok(await receiveAdvance(id, await parseJson(request, orderAdvanceSchema), actor), 201);
     case "purchase-orders":
       await requireActor(request, "purchase:create");
       return ok(await createOrderPurchase(id, await parseJson(request, orderPoSchema), actor), 201);

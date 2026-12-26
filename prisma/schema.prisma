@@ -44,22 +44,22 @@ enum Role {
 }
 
 model User {
-  id           String        @id @default(uuid())
-  name         String
-  phone        String        @unique
-  email        String?
-  passwordHash String
-  role         Role
-  isActive     Boolean       @default(true)
-  lastLoginAt  DateTime?
+  id            String         @id @default(uuid())
+  name          String
+  phone         String         @unique
+  email         String?
+  passwordHash  String
+  role          Role
+  isActive      Boolean        @default(true)
+  lastLoginAt   DateTime?
   /// Authenticator secret, encrypted (src/lib/auth/totp.ts). In force once totpEnabledAt is set.
   totpSecret    String?
   totpEnabledAt DateTime?
   /// Time step of the last accepted code, so a code works only once.
   totpLastStep  Int?
-  createdAt    DateTime      @default(now())
-  updatedAt    DateTime      @updatedAt
-  sessions     UserSession[]
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  sessions      UserSession[]
   notifications Notification[]
 }
 
@@ -215,6 +215,7 @@ model Attachment {
 
 model Customer {
   id              String            @id @default(uuid())
+  /// Customer number: six digits, 100001 and up.
   code            String            @unique
   name            String
   contactPerson   String?
@@ -466,6 +467,8 @@ model CustomerReceipt {
   no          String              @unique
   date        DateTime            @db.Date
   customerId  String
+  /// Advance for this order; applied to its invoices by itself.
+  giftOrderId String?
   business    Business
   amount      Decimal             @db.Decimal(18, 2)
   method      PaymentMethod
@@ -474,9 +477,11 @@ model CustomerReceipt {
   createdBy   String?
   createdAt   DateTime            @default(now())
   customer    Customer            @relation(fields: [customerId], references: [id])
+  giftOrder   GiftOrder?          @relation(fields: [giftOrderId], references: [id])
   allocations ReceiptAllocation[]
 
   @@index([customerId])
+  @@index([giftOrderId])
 }
 
 model ReceiptAllocation {
@@ -654,6 +659,8 @@ model GiftInquiryItem {
   customsCost     Decimal             @default(0) @db.Decimal(18, 4)
   vatCost         Decimal             @default(0) @db.Decimal(18, 4)
   otherCost       Decimal             @default(0) @db.Decimal(18, 4)
+  /// VAT as % of the purchase price: vatCost then follows it. Empty = vatCost is typed.
+  purchaseVatPct  Decimal?            @db.Decimal(5, 2)
   /// Why a dearer offer was chosen over the cheapest one.
   selectionReason String?
   inquiry         GiftInquiry         @relation(fields: [inquiryId], references: [id], onDelete: Cascade)
@@ -715,6 +722,8 @@ model GiftQuotation {
   approvedBy    String?
   discount      Decimal             @default(0) @db.Decimal(18, 2)
   vatPct        Decimal             @default(0) @db.Decimal(5, 2)
+  /// Income tax the customer keeps back from the payment. Empty = the rate in Settings.
+  aitPct        Decimal?            @db.Decimal(5, 2)
   terms         String?
   paymentTerms  String?
   notes         String?
@@ -737,8 +746,10 @@ model GiftQuotationItem {
   productId     String?
   description   String
   qty           Decimal       @db.Decimal(18, 3)
-  /// Estimated landed cost per unit (snapshot of the cost sheet when quoted).
+  /// Estimated landed cost per unit (snapshot of the cost sheet when quoted), with sampleCost.
   unitCost      Decimal       @db.Decimal(18, 4)
+  /// This line's share of the sample prices, per unit.
+  sampleCost    Decimal       @default(0) @db.Decimal(18, 4)
   /// Gross margin on price: (price − cost) / price.
   marginPct     Decimal       @db.Decimal(7, 2)
   /// Markup on cost: (price − cost) / cost.
@@ -769,6 +780,8 @@ model GiftSample {
   description      String
   qty              Decimal          @default(1) @db.Decimal(18, 3)
   cost             Decimal          @default(0) @db.Decimal(18, 2)
+  /// The sample price is part of the cost of the next quotation.
+  addToPrice       Boolean          @default(true)
   paidFrom         CostPaidFrom     @default(PAYABLE)
   status           GiftSampleStatus @default(REQUESTED)
   requestedAt      DateTime         @db.Date
@@ -800,7 +813,11 @@ model GiftOrder {
   date               DateTime           @db.Date
   customerId         String
   inquiryId          String?
+  /// Empty = direct order, entered without inquiry and quotation.
   quotationId        String?            @unique
+  /// Employee responsible for the order.
+  ownerId            String?
+  ownerName          String?
   customerPoNo       String?
   customerPoDate     DateTime?          @db.Date
   deliveryDate       DateTime?          @db.Date
@@ -812,8 +829,13 @@ model GiftOrder {
   paymentTerms       String?
   discount           Decimal            @default(0) @db.Decimal(18, 2)
   vatPct             Decimal            @default(0) @db.Decimal(5, 2)
+  /// Income tax the customer keeps back from the payment. Empty = the rate in Settings.
+  aitPct             Decimal?           @db.Decimal(5, 2)
   status             GiftOrderStatus    @default(CONFIRMED)
   statusReason       String?
+  /// A manager released the order: buying, delivery and billing can start.
+  releasedAt         DateTime?
+  releasedBy         String?
   notes              String?
   createdBy          String?
   createdAt          DateTime           @default(now())
@@ -827,6 +849,7 @@ model GiftOrder {
   deliveries         GiftDelivery[]
   invoices           GiftInvoice[]
   creditNotes        GiftCreditNote[]
+  advances           CustomerReceipt[]
 }
 
 /// Line quantities are tracked separately: ordered (qty), purchased, received, reserved,
@@ -841,6 +864,8 @@ model GiftOrderItem {
   unitPrice       Decimal              @db.Decimal(18, 2)
   /// Estimated landed cost per unit (from the quotation).
   estUnitCost     Decimal              @db.Decimal(18, 4)
+  /// Sample price inside estUnitCost, per unit.
+  estSampleCost   Decimal              @default(0) @db.Decimal(18, 4)
   order           GiftOrder            @relation(fields: [orderId], references: [id], onDelete: Cascade)
   poItems         PurchaseOrderItem[]
   deliveryItems   GiftDeliveryItem[]

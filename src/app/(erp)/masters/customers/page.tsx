@@ -23,7 +23,7 @@ export default function CustomersPage() {
       rowLabel={(r) => r.name}
       searchText={(r) => `${r.code} ${r.name} ${r.contactPerson ?? ""} ${r.phone ?? ""} ${r.email ?? ""}`}
       columns={[
-        { id: "code", header: "Code", cell: (r) => <span className="font-mono text-xs font-semibold">{r.code}</span>, sortValue: (r) => r.code, hideBelow: "sm" },
+        { id: "code", header: "Customer no.", cell: (r) => <span className="font-mono text-xs font-semibold">{r.code}</span>, sortValue: (r) => r.code, hideBelow: "sm" },
         { id: "name", header: "Name", cell: (r) => r.name, sortValue: (r) => r.name },
         { id: "contact", header: "Contact", cell: (r) => <span className="flex flex-col"><span>{r.contactPerson ?? "—"}</span><span className="text-xs text-ink-faint">{[r.phone, r.email].filter(Boolean).join(" · ")}</span></span>, hideBelow: "md" },
         { id: "credit", header: "Credit days", cell: (r) => <Num>{r.creditDays}</Num>, sortValue: (r) => r.creditDays, className: "text-right", hideBelow: "lg" },

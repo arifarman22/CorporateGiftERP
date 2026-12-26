@@ -92,7 +92,7 @@ function PoView({ po, reload }: { po: Po; reload: () => void }) {
                 {po.status !== "CANCELLED" && can("finance:create") && (
                   <Button onClick={() => setDialog("pay")}>
                     <Wallet aria-hidden="true" className="size-3.5" />
-                    Pay supplier
+                    {po.receivedValue > 0 ? "Pay supplier" : "Pay advance"}
                   </Button>
                 )}
                 {(po.status === "PENDING_APPROVAL" || (po.status === "ORDERED" && nothingReceived)) && can("purchase:edit") && (

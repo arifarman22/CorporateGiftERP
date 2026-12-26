@@ -103,7 +103,7 @@ interface FileRow {
 }
 
 /** Files on a record: artwork, customer PO, supplier quotes (blueprint §03 attachments). */
-export function Attachments({ entityType, entityId }: { entityType: EntityType; entityId: string }) {
+export function Attachments({ entityType, entityId, title = "Attachments", empty = "No files. Up to 8 MB each: PDF, images, Excel, Word." }: { entityType: EntityType; entityId: string; title?: string; empty?: string }) {
   const q = `entityType=${entityType}&entityId=${entityId}`;
   const state = useApi<FileRow[]>(`/api/common/attachments?${q}`, { live: false });
   const input = useRef<HTMLInputElement>(null);
@@ -121,7 +121,7 @@ export function Attachments({ entityType, entityId }: { entityType: EntityType; 
 
   return (
     <Panel
-      title="Attachments"
+      title={title}
       actions={may("files") && (
         <>
           <input ref={input} type="file" className="sr-only" aria-label="Choose a file to attach" accept=".pdf,.png,.jpg,.jpeg,.webp,.xlsx,.xls,.docx,.doc,.csv,.txt" onChange={(e) => e.target.files?.[0] && void upload(e.target.files[0])} />
@@ -133,7 +133,7 @@ export function Attachments({ entityType, entityId }: { entityType: EntityType; 
       )}
     >
       {(state.data ?? []).length === 0 ? (
-        <p className="text-[13px] text-ink-faint">{state.loading ? "Loading…" : "No files. Up to 8 MB each: PDF, images, Excel, Word."}</p>
+        <p className="text-[13px] text-ink-faint">{state.loading ? "Loading…" : empty}</p>
       ) : (
         <ul className="flex flex-col divide-y divide-line">
           {state.data!.map((f) => (

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Business } from "@/generated/prisma/client";
 import { getGiftsSettings } from "@/features/admin/settings";
+import { assertReleased } from "@/lib/order-release";
 import { approvalOf, cancelApproval, decideApproval, openApproval } from "@/features/approvals/server";
 import { notify } from "@/features/notifications/server";
 import { ACC, cashAccountFor, post } from "@/lib/accounting";
@@ -37,7 +38,7 @@ export async function listPurchaseOrders(business?: Business) {
     orderBy: { createdAt: "desc" },
     include: {
       supplier: { select: { id: true, name: true } },
-      giftOrder: { select: { id: true, no: true } },
+      giftOrder: { select: { id: true, no: true, customerPoNo: true } },
       items: { select: { qty: true, unitCost: true, receiptItems: { select: { qty: true, unitCost: true } } } },
       payments: { select: { amount: true } },
     },
@@ -86,6 +87,11 @@ export async function getPurchaseOrder(id: string) {
  * approval limits in Settings it waits for each level's approval before goods can be received.
  */
 export async function createPurchaseOrderTx(tx: Tx, input: PoInput, actor: Actor) {
+  if (input.giftOrderId) {
+    const order = await tx.giftOrder.findUnique({ where: { id: input.giftOrderId }, select: { releasedAt: true } });
+    if (!order) throw notFound("Order");
+    assertReleased(order);
+  }
   const total = poTotal(input.items);
   const levels = purchaseLevels(await getGiftsSettings(tx), total);
   const po = await tx.purchaseOrder.create({
@@ -168,7 +174,7 @@ export const receiveSchema = z.object({
  */
 export function receiveGoods(poId: string, input: z.infer<typeof receiveSchema>, actor: Actor) {
   return transaction(async (tx) => {
-    const po = await tx.purchaseOrder.findUnique({ where: { id: poId }, include: { items: { include: { receiptItems: { select: { qty: true } } } }, giftOrder: { select: { id: true, no: true, inquiry: { select: { ownerId: true } } } } } });
+    const po = await tx.purchaseOrder.findUnique({ where: { id: poId }, include: { items: { include: { receiptItems: { select: { qty: true } } } }, giftOrder: { select: { id: true, no: true, ownerId: true } } } });
     if (!po) throw notFound("Purchase order");
     if (po.status === "PENDING_APPROVAL") throw badRequest("This purchase order is waiting for approval.");
     if (po.status === "CANCELLED" || po.status === "RECEIVED") throw badRequest("Nothing is left to receive on this order.");
@@ -211,8 +217,8 @@ export function receiveGoods(poId: string, input: z.infer<typeof receiveSchema>,
     const refused = lines.reduce((t, l) => t + l.rejectedQty + l.damagedQty, 0);
     const body = `${fully ? "All goods received" : "Part of the goods received"}${refused ? `, ${refused} rejected or damaged` : ""} (${no})`;
     await notify(tx, actor, { users: [po.createdBy] }, { type: "PURCHASE", title: `Goods received on ${po.no}`, body, href: `/purchase/orders/${po.id}` });
-    if (po.giftOrder && po.giftOrder.inquiry?.ownerId !== po.createdBy) {
-      await notify(tx, actor, { users: [po.giftOrder.inquiry?.ownerId] }, { type: "PURCHASE", title: `Goods received for order ${po.giftOrder.no}`, body, href: `/gifts/orders/${po.giftOrder.id}` });
+    if (po.giftOrder && po.giftOrder.ownerId !== po.createdBy) {
+      await notify(tx, actor, { users: [po.giftOrder.ownerId] }, { type: "PURCHASE", title: `Goods received for order ${po.giftOrder.no}`, body, href: `/gifts/orders/${po.giftOrder.id}` });
     }
     return receipt;
   });

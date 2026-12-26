@@ -132,7 +132,7 @@ function ProductForm({ initial, reload }: { initial: Product; reload: () => void
                 )}
               </div>
               <FieldGrid className="lg:grid-cols-3">
-                <TextField label="Name" required value={f.name} onChange={(e) => set({ name: e.target.value })} />
+                <TextField label="Material Name" required value={f.name} onChange={(e) => set({ name: e.target.value })} />
                 <TextField label="SKU" value={f.sku} onChange={(e) => set({ sku: e.target.value })} hint={initial.id ? undefined : "Empty = next GFT number"} />
                 <TextField label="Unit" required value={f.unit} onChange={(e) => set({ unit: e.target.value })} />
                 <TextField label="Category" value={f.category} onChange={(e) => set({ category: e.target.value })} />

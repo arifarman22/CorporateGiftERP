@@ -71,7 +71,7 @@ export default function DeliveryPage() {
                     </LineTable>
                   </Panel>
                   <div className="grid gap-4 lg:grid-cols-2">
-                    <Attachments entityType="GIFT_DELIVERY" entityId={d.id} />
+                    <Attachments title="Proof of delivery" empty="No proof attached yet. Attach the signed challan or a photo (PDF or image, up to 8 MB)." entityType="GIFT_DELIVERY" entityId={d.id} />
                     <Activities entityType="GIFT_DELIVERY" entityId={d.id} />
                   </div>
                 </div>

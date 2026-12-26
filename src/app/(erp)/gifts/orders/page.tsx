@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { Bar, date, ListPage, money, Num, Profit, Status } from "@/components/erp/kit";
+import { Bar, date, ListPage, money, NewButton, Num, Profit, Status } from "@/components/erp/kit";
+import { paymentLabel } from "@/components/gifts/payment";
 import { SelectField } from "@/components/ui/form-field";
 import { useSession } from "@/lib/auth/session";
 import { todayIso } from "@/lib/validation";
@@ -20,6 +21,10 @@ interface Row {
   deliveredPct: number;
   invoicedPct: number;
   outstanding: number;
+  released: boolean;
+  supplierPos: string[];
+  paymentStatus: string;
+  paidPct: number;
   expected: { amount: number; date: string | null };
   profit?: { estProfit: number; grossProfit: number; contribution: number };
 }
@@ -27,6 +32,7 @@ interface Row {
 const PENDING = ["CONFIRMED", "IN_PROCUREMENT", "PARTIALLY_DELIVERED"];
 const VIEWS: Record<string, (r: Row) => boolean> = {
   all: () => true,
+  release: (r) => !r.released && PENDING.includes(r.status),
   pending: (r) => PENDING.includes(r.status),
   unbilled: (r) => r.status !== "CANCELLED" && r.deliveredPct > 0 && r.invoicedPct < r.deliveredPct,
   unpaid: (r) => r.outstanding > 0,
@@ -42,6 +48,7 @@ export default function OrdersPage() {
       title="Sales orders"
       subtitle="Confirmed customer orders: procurement, delivery, billing and profit per order."
       endpoint="/api/gifts/orders"
+      actions={<NewButton href="/gifts/orders/new" label="Direct order" permission="gifts:create" />}
       rowFilter={VIEWS[view]}
       above={(rows) => (
         <SelectField
@@ -49,6 +56,7 @@ export default function OrdersPage() {
           value={view}
           options={[
             { value: "all", label: "All orders" },
+            { value: "release", label: `Waiting for release (${rows.filter(VIEWS.release).length})` },
             { value: "pending", label: `Pending orders (${rows.filter(VIEWS.pending).length})` },
             { value: "unbilled", label: `Delivered, not billed (${rows.filter(VIEWS.unbilled).length})` },
             { value: "unpaid", label: `Payment outstanding (${rows.filter(VIEWS.unpaid).length})` },
@@ -59,7 +67,8 @@ export default function OrdersPage() {
       )}
       rowHref={(r) => `/gifts/orders/${r.id}`}
       rowLabel={(r) => r.no}
-      searchText={(r) => `${r.no} ${r.customer.name} ${r.customerPoNo ?? ""} ${r.status}`}
+      searchText={(r) => `${r.no} ${r.customer.name} ${r.customerPoNo ?? ""} ${r.supplierPos.join(" ")} ${r.status}`}
+      searchPlaceholder="Search order, customer or PO…"
       columns={[
         { id: "no", header: "Order", cell: (r) => <span className="font-mono text-xs font-semibold">{r.no}</span>, sortValue: (r) => r.no },
         { id: "customer", header: "Customer", cell: (r) => <span className="flex flex-col"><span>{r.customer.name}</span>{r.customerPoNo && <span className="text-xs text-ink-faint">PO {r.customerPoNo}</span>}</span>, sortValue: (r) => r.customer.name },
@@ -67,9 +76,9 @@ export default function OrdersPage() {
         { id: "total", header: "Value", cell: (r) => <Num>{money(r.total)}</Num>, sortValue: (r) => r.total, className: "text-right" },
         { id: "delivered", header: "Delivered", cell: (r) => <Bar value={r.deliveredPct} label={`Purchased ${r.purchasedPct}%, received ${r.receivedPct}%, delivered ${r.deliveredPct}%`} />, sortValue: (r) => r.deliveredPct, hideBelow: "md" },
         { id: "invoiced", header: "Invoiced", cell: (r) => <Bar value={r.invoicedPct} />, sortValue: (r) => r.invoicedPct, hideBelow: "lg" },
-        { id: "due", header: "Receivable", cell: (r) => <Num tone={r.outstanding > 0 ? undefined : "muted"}>{money(r.outstanding)}{r.expected.date && <span className={r.outstanding > 0 && r.expected.date.slice(0, 10) < today ? "block text-xs text-danger" : "block text-xs text-ink-faint"}>by {date(r.expected.date)}</span>}</Num>, sortValue: (r) => r.outstanding, className: "text-right", hideBelow: "lg" },
+        { id: "due", header: "Receivable", cell: (r) => <Num tone={r.outstanding > 0 ? undefined : "muted"}>{money(r.outstanding)}{r.expected.date && <span className={r.outstanding > 0 && r.expected.date.slice(0, 10) < today ? "block text-xs text-danger" : "block text-xs text-ink-faint"}>by {date(r.expected.date)}</span>}{r.status !== "CANCELLED" && <span className="mt-1 block"><Status status={r.paymentStatus} label={paymentLabel(r)} /></span>}</Num>, sortValue: (r) => r.outstanding, className: "text-right", hideBelow: "lg" },
         ...(profit ? [{ id: "gp", header: "Gross profit", cell: (r: Row) => <Profit value={r.profit?.grossProfit ?? 0} />, sortValue: (r: Row) => r.profit?.grossProfit ?? 0, className: "text-right", hideBelow: "lg" as const }] : []),
-        { id: "status", header: "Status", cell: (r) => <Status status={r.status} />, sortValue: (r) => r.status },
+        { id: "status", header: "Status", cell: (r) => (VIEWS.release(r) ? <Status status="PENDING_APPROVAL" label="To release" /> : <Status status={r.status} />), sortValue: (r) => (VIEWS.release(r) ? "" : r.status) },
       ]}
       footer={(rows) => ({ total: <Num>{money(rows.reduce((t, r) => t + r.total, 0))}</Num>, due: <Num>{money(rows.reduce((t, r) => t + r.outstanding, 0))}</Num> })}
     />

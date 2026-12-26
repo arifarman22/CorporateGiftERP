@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { SelectField, TextAreaField, TextField } from "@/components/ui/form-field";
 import { FieldGrid } from "@/components/ui/section";
-import { approvalBlock, quotationLevels, type ApprovalLimits, type ApprovalView } from "@/lib/approval-levels";
+import { approvalBlock, submitLevels, type ApprovalLimits, type ApprovalView } from "@/lib/approval-levels";
 import { useSession } from "@/lib/auth/session";
 import { cn } from "@/lib/cn";
 import { formatDateTime } from "@/lib/format";
@@ -30,6 +30,7 @@ interface Item {
   description: string;
   qty: number;
   unitCost: number;
+  sampleCost: number;
   unitPrice: number;
   marginPct: number;
   markupPct: number;
@@ -44,6 +45,7 @@ interface Quotation {
   pricingMethod: "MARGIN" | "MARKUP";
   discount: number;
   vatPct: number;
+  aitPct: number;
   terms: string | null;
   paymentTerms: string | null;
   notes: string | null;
@@ -51,18 +53,20 @@ interface Quotation {
   inquiry: { id: string; no: string; contactPerson: string | null; occasion: string | null };
   items: Item[];
   order: { id: string; no: string } | null;
-  totals: { subtotal: number; discount: number; net: number; vat: number; total: number; cost: number; profit: number; marginPct: number; markupPct: number };
+  totals: { subtotal: number; discount: number; net: number; vat: number; total: number; ait: number; receivable: number; cost: number; profit: number; marginPct: number; markupPct: number };
   revisions: { id: string; revision: number; status: string; date: string }[];
   approvals: { id: string; action: string; decision: string; reason: string | null; userName: string; at: string }[];
   approval: ApprovalView | null;
-  approvalLimits: Pick<ApprovalLimits, "minMarginPct" | "gmMarginPct" | "ownerMarginPct">;
+  approvalLimits: Pick<ApprovalLimits, "minMarginPct" | "gmMarginPct" | "ownerMarginPct" | "quotationStages">;
   minMarginPct: number;
+  defaultMarginPct: number;
+  defaultTerms: string | null;
   lowMarginLines: number;
 }
 
 /** What to do with a quotation in each status. */
 const NEXT: Record<string, string> = {
-  PENDING_APPROVAL: "a manager approves the prices.",
+  PENDING_APPROVAL: "the managers approve it, stage by stage.",
   APPROVED: "print it or save the PDF, give it to the customer, then choose Mark sent.",
   SENT: "wait for the customer's answer. When they agree, choose Accept → sales order.",
   REJECTED: "make a new revision with better terms, or mark the inquiry lost.",
@@ -86,6 +90,7 @@ function QuotationView({ q, reload }: { q: Quotation; reload: () => void }) {
     pricingMethod: q.pricingMethod,
     discount: String(q.discount),
     vatPct: String(q.vatPct),
+    aitPct: String(q.aitPct),
     terms: q.terms ?? "",
     paymentTerms: q.paymentTerms ?? "",
     notes: q.notes ?? "",
@@ -100,6 +105,8 @@ function QuotationView({ q, reload }: { q: Quotation; reload: () => void }) {
   const discount = draft ? Number(edit.discount) || 0 : q.discount;
   const net = subtotal - discount;
   const vat = (net * (draft ? Number(edit.vatPct) || 0 : q.vatPct)) / 100;
+  const aitPct = draft ? Number(edit.aitPct) || 0 : q.aitPct;
+  const ait = (net * aitPct) / 100;
   const margin = marginOf(net, q.totals.cost);
   const low = lowMarginCount(q.items.map((i) => ({ qty: i.qty, unitCost: i.unitCost, unitPrice: priceOf(i) })), discount, q.minMarginPct) > 0;
 
@@ -111,6 +118,7 @@ function QuotationView({ q, reload }: { q: Quotation; reload: () => void }) {
       pricingMethod: edit.pricingMethod,
       discount: edit.discount || 0,
       vatPct: edit.vatPct || 0,
+      aitPct: edit.aitPct || 0,
       terms: edit.terms,
       paymentTerms: edit.paymentTerms,
       notes: edit.notes,
@@ -124,7 +132,7 @@ function QuotationView({ q, reload }: { q: Quotation; reload: () => void }) {
     if (saved) reload();
   }
 
-  const levels = quotationLevels(q.approvalLimits, q.items.map((i) => ({ ...i, unitPrice: edit.prices[i.id] })), discount);
+  const levels = submitLevels(q.approvalLimits, q.items.map((i) => ({ ...i, unitPrice: edit.prices[i.id] })), discount);
   const block = q.approval && user ? approvalBlock(q.approval, user) : null;
   const action = (name: string, body?: unknown, message?: string) => act(name, () => post<{ id: string }>(`/api/gifts/quotations/${q.id}/${name}`, body), message);
 
@@ -162,7 +170,7 @@ function QuotationView({ q, reload }: { q: Quotation; reload: () => void }) {
                     </Button>
                     <Button variant="primary" loading={pending === "submit"} onClick={() => void save(() => post(`/api/gifts/quotations/${q.id}/submit`))}>
                       <Check aria-hidden="true" className="size-3.5" />
-                      {low ? "Submit for approval" : "Approve"}
+                      {levels.length ? "Submit for approval" : "Approve"}
                     </Button>
                   </>
                 )}
@@ -204,11 +212,11 @@ function QuotationView({ q, reload }: { q: Quotation; reload: () => void }) {
               <Journey
                 steps={[
                   { label: "Inquiry", done: true, detail: q.inquiry.no, href: `/gifts/inquiries/${q.inquiry.id}` },
-                  { label: "Prices approved", done: ["APPROVED", "SENT", "ACCEPTED", "REJECTED", "EXPIRED"].includes(q.status) },
+                  { label: "Approved", done: ["APPROVED", "SENT", "ACCEPTED", "REJECTED", "EXPIRED"].includes(q.status) },
                   { label: "Sent to customer", done: ["SENT", "ACCEPTED", "REJECTED", "EXPIRED"].includes(q.status) },
                   { label: "Sales order", done: !!q.order, detail: q.order?.no, href: q.order ? `/gifts/orders/${q.order.id}` : undefined },
                 ]}
-                next={draft ? `check the prices and terms, then choose ${low ? "Submit for approval" : "Approve"}.` : NEXT[q.status]}
+                next={draft ? `check the prices and terms, then choose ${levels.length ? "Submit for approval" : "Approve"}.` : NEXT[q.status]}
               />
             )}
             {q.order && (
@@ -222,7 +230,12 @@ function QuotationView({ q, reload }: { q: Quotation; reload: () => void }) {
             {low && (
               <p className="flex items-center gap-2 rounded border border-warning/30 bg-warning/10 px-3 py-2 text-[13px] text-warning">
                 <AlertTriangle aria-hidden="true" className="size-4 shrink-0" />
-                Some prices are below the {q.minMarginPct}% minimum margin{discount > 0 && " after the discount"}. {draft && <> Approval needed from: {levels.map((r) => ROLE_LABELS[r]).join(" → ")}.</>}
+                Some prices are below the {q.minMarginPct}% minimum margin{discount > 0 && " after the discount"}.
+              </p>
+            )}
+            {draft && levels.length > 0 && (
+              <p className="rounded border border-line bg-surface px-3 py-2 text-[13px] text-ink-muted">
+                Approval stages: <span className="font-medium text-ink">{levels.map((r, i) => `${i + 1}. ${ROLE_LABELS[r]}`).join(" → ")}</span>
               </p>
             )}
             {q.status === "PENDING_APPROVAL" && q.approval && (
@@ -243,8 +256,16 @@ function QuotationView({ q, reload }: { q: Quotation; reload: () => void }) {
                   <TextField label="Valid until" type="date" value={edit.validUntil} onChange={(e) => set({ validUntil: e.target.value })} />
                   <TextField label="Discount (BDT)" inputMode="decimal" value={edit.discount} onChange={(e) => set({ discount: e.target.value })} />
                   <TextField label="VAT %" inputMode="decimal" value={edit.vatPct} onChange={(e) => set({ vatPct: e.target.value })} />
-                  <TextAreaField label="Payment terms" value={edit.paymentTerms} onChange={(e) => set({ paymentTerms: e.target.value })} rows={2} className="lg:col-span-2" />
-                  <TextAreaField label="Terms and conditions" value={edit.terms} onChange={(e) => set({ terms: e.target.value })} rows={2} className="lg:col-span-2" />
+                  <TextField label="AIT %" {...NUMBER} inputMode="decimal" value={edit.aitPct} onChange={(e) => set({ aitPct: e.target.value })} hint="Income tax the customer keeps back" />
+                  <TextAreaField label="Payment terms" value={edit.paymentTerms} onChange={(e) => set({ paymentTerms: e.target.value })} rows={2} className="lg:col-span-3" />
+                  <div className="flex flex-col items-start gap-2 lg:col-span-4">
+                    <TextAreaField label="Terms and conditions" hint="One condition per line; they are numbered when printed" value={edit.terms} onChange={(e) => set({ terms: e.target.value })} rows={6} className="w-full" />
+                    {q.defaultTerms && edit.terms !== q.defaultTerms && (
+                      <Button size="sm" onClick={() => set({ terms: q.defaultTerms! })}>
+                        Use the company terms
+                      </Button>
+                    )}
+                  </div>
                   <TextAreaField label="Internal notes" value={edit.notes} onChange={(e) => set({ notes: e.target.value })} rows={1} className="lg:col-span-4" />
                 </FieldGrid>
               ) : (
@@ -254,8 +275,9 @@ function QuotationView({ q, reload }: { q: Quotation; reload: () => void }) {
                     ["Valid until", q.validUntil ? date(q.validUntil) : null],
                     ["Pricing", q.pricingMethod === "MARGIN" ? "Margin on price" : "Markup on cost"],
                     ["VAT", `${q.vatPct}%`],
+                    ["AIT", `${q.aitPct}%`],
                     ["Payment terms", q.paymentTerms],
-                    ["Terms", q.terms],
+                    ["Terms", q.terms && <span key="t" className="whitespace-pre-line">{q.terms}</span>],
                     ["Notes", q.notes],
                   ]}
                 />
@@ -291,6 +313,7 @@ function QuotationView({ q, reload }: { q: Quotation; reload: () => void }) {
                     {discount > 0 && <FootRow label="Discount" value={`− ${money(discount)}`} />}
                     {vat > 0 && <FootRow label="VAT" value={money(vat)} />}
                     <FootRow label="Total" value={money(net + vat)} strong />
+                    {ait > 0 && <FootRow label={`Expected after the customer keeps back VAT ${money(vat)} and AIT ${aitPct}% ${money(ait)}`} value={money(net - ait)} muted />}
                     <FootRow label={`Estimated profit (margin ${pct(margin)} · markup ${pct(markupOf(net, q.totals.cost))})`} value={money(net - q.totals.cost)} muted />
                   </>
                 }
@@ -309,7 +332,7 @@ function QuotationView({ q, reload }: { q: Quotation; reload: () => void }) {
                         )}
                       </Td>
                       <Td num>{qty(i.qty)}</Td>
-                      <Td num className="text-ink-muted">{money(i.unitCost)}</Td>
+                      <Td num className="text-ink-muted">{money(i.unitCost)}{i.sampleCost > 0 && <span className="block text-xs text-ink-faint">sample {money(i.sampleCost)}</span>}</Td>
                       <Td num className="w-36">
                         {draft ? (
                           <input aria-label={`Unit price of line ${i.lineNo}`} required {...NUMBER} inputMode="decimal" className="h-9 w-full rounded border border-line-strong bg-surface px-2 text-right text-[13px] tabular-nums" value={edit.prices[i.id]} onChange={(e) => set({ prices: { ...edit.prices, [i.id]: e.target.value } })} />
@@ -326,6 +349,8 @@ function QuotationView({ q, reload }: { q: Quotation; reload: () => void }) {
               </LineTable>
             </Panel>
             </form>
+
+            {(draft || q.status === "PENDING_APPROVAL") && <MarginMarkup items={q.items} priceOf={priceOf} pct={q.defaultMarginPct} />}
 
             <div className="grid gap-4 lg:grid-cols-2">
               <Panel title="Revisions and approvals">
@@ -369,7 +394,8 @@ function QuotationView({ q, reload }: { q: Quotation; reload: () => void }) {
         footer={
           <div className="flex flex-col gap-2">
             {q.paymentTerms && <p><span className="font-semibold">Payment terms:</span> {q.paymentTerms}</p>}
-            {q.terms && <p className="whitespace-pre-line"><span className="font-semibold">Terms and conditions:</span> {q.terms}</p>}
+            {q.totals.ait > 0 && <p>AIT {q.aitPct}% ({money(q.totals.ait)} BDT) may be deducted at source against a tax certificate.</p>}
+            {q.terms && <PrintedTerms terms={q.terms} />}
           </div>
         }
       >
@@ -395,6 +421,57 @@ function QuotationView({ q, reload }: { q: Quotation; reload: () => void }) {
       )}
       {dialog === "accept" && <AcceptDialog q={q} onClose={(orderId) => { setDialog(null); if (orderId) router.push(`/gifts/orders/${orderId}`); }} />}
     </>
+  );
+}
+
+/** Conditions one per line, numbered unless they already are. */
+function PrintedTerms({ terms }: { terms: string }) {
+  const lines = terms.split("\n").map((l) => l.trim()).filter(Boolean);
+  const plain = lines.length < 2 || lines.some((l) => /^(\d+[.)]|[-•*])/.test(l));
+  return (
+    <div>
+      <p className="font-semibold">Terms and conditions:</p>
+      {lines.map((l, i) => (
+        <p key={i}>{plain ? l : `${i + 1}. ${l}`}</p>
+      ))}
+    </div>
+  );
+}
+
+/** The same percentage as margin (of the price) and as markup (on the cost), before the prices are approved. */
+function MarginMarkup({ items, priceOf, pct: initial }: { items: Item[]; priceOf: (i: Item) => number; pct: number }) {
+  const [value, setValue] = useState(String(initial));
+  const p = Math.min(99, Math.max(0, Number(value) || 0));
+  const rows = items.map((i) => ({ item: i, margin: priceForMargin(i.unitCost, p), markup: priceForMarkup(i.unitCost, p) }));
+  const total = (of: (r: (typeof rows)[number]) => number) => rows.reduce((t, r) => t + of(r) * r.item.qty, 0);
+  return (
+    <Panel title="Margin and markup price compared" flush actions={<TextField label="Compare at %" inputMode="decimal" className="w-28" value={value} onChange={(e) => setValue(e.target.value)} />}>
+      <LineTable
+        head={["Item", "Unit cost", `Price at ${p}% margin`, `Price at ${p}% markup`, "Difference", "Quoted price"]}
+        foot={
+          <tr>
+            <Td>Total for all quantities</Td>
+            <Td num>{money(total((r) => r.item.unitCost))}</Td>
+            <Td num>{money(total((r) => r.margin))}</Td>
+            <Td num>{money(total((r) => r.markup))}</Td>
+            <Td num>{money(total((r) => r.margin - r.markup))}</Td>
+            <Td num>{money(total((r) => priceOf(r.item)))}</Td>
+          </tr>
+        }
+      >
+        {rows.map(({ item, margin, markup }) => (
+          <tr key={item.id}>
+            <Td className="min-w-40">{item.description}</Td>
+            <Td num className="text-ink-muted">{money(item.unitCost)}</Td>
+            <Td num>{money(margin)}</Td>
+            <Td num>{money(markup)}</Td>
+            <Td num>{money(margin - markup)}</Td>
+            <Td num className="font-semibold">{money(priceOf(item))}</Td>
+          </tr>
+        ))}
+      </LineTable>
+      <p className="px-4 py-2.5 text-xs text-ink-faint">Margin is profit as a share of the selling price; markup is profit as a share of the cost. The same percentage gives a higher price as margin.</p>
+    </Panel>
   );
 }
 

@@ -37,6 +37,7 @@ export interface InquiryItem {
   brandingNotes: string | null;
   qty: number;
   selectionReason: string | null;
+  purchaseVatPct: number | null;
   offers: Offer[];
   [cost: string]: unknown;
 }
@@ -49,7 +50,8 @@ export function SourcingItem({ item, editable, onChange }: { item: InquiryItem; 
   const [adding, setAdding] = useState(false);
   const [choosing, setChoosing] = useState(false);
   const { pending, act } = useAction();
-  const valid = item.offers.filter((o) => !expired(o));
+  // A price that starts above the needed quantity is not one we could buy at.
+  const valid = item.offers.filter((o) => !expired(o) && (o.moq ?? 0) <= item.qty);
   const cheapest = valid.length ? Math.min(...valid.map(landed)) : null;
   const cost = unitCost(item as never);
 
@@ -90,7 +92,7 @@ export function SourcingItem({ item, editable, onChange }: { item: InquiryItem; 
         <dl className="grid grid-cols-4 gap-x-4 gap-y-1 text-xs sm:grid-cols-8 lg:grid-cols-4">
           {COST_FIELDS.map(([k, label]) => (
             <div key={k} className="flex flex-col">
-              <dt className="text-ink-faint">{label.replace(" (non-recoverable)", "")}</dt>
+              <dt className="text-ink-faint">{k === "vatCost" ? (item.purchaseVatPct !== null ? `VAT ${item.purchaseVatPct}%` : "VAT") : label}</dt>
               <dd className="text-ink tabular-nums">{money(item[k])}</dd>
             </div>
           ))}
@@ -114,7 +116,7 @@ export function SourcingItem({ item, editable, onChange }: { item: InquiryItem; 
               <Td num>
                 {money(o.unitPrice)} {o.currency !== "BDT" && <span className="text-xs text-ink-faint">{o.currency} @ {o.exchangeRate}</span>}
               </Td>
-              <Td num className={cn(cheapest !== null && landed(o) === cheapest && !expired(o) && "font-semibold text-success")}>{money(landed(o))}</Td>
+              <Td num className={cn(cheapest !== null && landed(o) === cheapest && !expired(o) && (o.moq ?? 0) <= item.qty && "font-semibold text-success")}>{money(landed(o))}</Td>
               <Td num>{o.moq ? qty(o.moq) : "—"}</Td>
               <Td num>{o.leadTimeDays !== null ? `${o.leadTimeDays} d` : "—"}</Td>
               <Td className="whitespace-nowrap">{o.validUntil ? <span className={cn(expired(o) && "font-medium text-danger")}>{date(o.validUntil)}{expired(o) && " · expired"}</span> : "—"}</Td>
@@ -183,13 +185,20 @@ function OfferDialog({ itemId, onClose }: { itemId: string; onClose: (saved: boo
 /** Split the item's quantity across offers; a dearer choice than the cheapest valid offer needs a reason. */
 function SelectDialog({ item, cheapest, onClose }: { item: InquiryItem; cheapest: number | null; onClose: (saved: boolean) => void }) {
   const { pending, act } = useAction();
-  const [split, setSplit] = useState<Record<string, string>>(() =>
-    Object.fromEntries(item.offers.map((o) => [o.id, o.isSelected ? String(o.allocatedQty ?? item.qty) : ""])),
-  );
+  const [split, setSplit] = useState<Record<string, string>>(() => {
+    // Nothing chosen yet: propose the whole quantity from the cheapest offer that can supply it.
+    const chosen = item.offers.some((o) => o.isSelected);
+    const best = chosen ? undefined : item.offers.find((o) => !expired(o) && (o.moq ?? 0) <= item.qty && landed(o) === cheapest);
+    return Object.fromEntries(item.offers.map((o) => [o.id, o.isSelected ? String(o.allocatedQty ?? item.qty) : o === best ? String(item.qty) : ""]));
+  });
   const [reason, setReason] = useState(item.selectionReason ?? "");
   const chosen = item.offers.filter((o) => Number(split[o.id]) > 0);
   const total = chosen.reduce((t, o) => t + Number(split[o.id]), 0);
   const dearer = cheapest !== null && chosen.some((o) => landed(o) > cheapest + 1e-9);
+  const short = chosen.filter((o) => Number(split[o.id]) < (o.moq ?? 0));
+  const open = item.qty - total;
+  /** Gives an offer what the other offers leave open. */
+  const fill = (id: string) => setSplit((s) => ({ ...s, [id]: String(Math.max(0, Math.round((item.qty - chosen.filter((o) => o.id !== id).reduce((t, o) => t + Number(s[o.id]), 0)) * 1000) / 1000)) }));
   const avg = total ? chosen.reduce((t, o) => t + Number(split[o.id]) * landed(o), 0) / total : 0;
 
   return (
@@ -214,11 +223,12 @@ function SelectDialog({ item, cheapest, onClose }: { item: InquiryItem; cheapest
       }
     >
       <div className="flex flex-col gap-4">
-        <LineTable head={["Supplier", "BDT / unit", "Valid", "Quantity"]}>
+        <LineTable head={["Supplier", "BDT / unit", "From qty (MOQ)", "Valid", "Quantity", ""]}>
           {item.offers.map((o) => (
             <tr key={o.id}>
               <Td>{o.supplier.name}</Td>
               <Td num className={cn(cheapest !== null && landed(o) === cheapest && "font-semibold text-success")}>{money(landed(o))}</Td>
+              <Td num className={cn((o.moq ?? 0) > item.qty && "text-warning")}>{o.moq ? qty(o.moq) : "—"}</Td>
               <Td>{expired(o) ? <span className="text-danger">Expired</span> : "Yes"}</Td>
               <Td className="w-32">
                 <input
@@ -229,16 +239,21 @@ function SelectDialog({ item, cheapest, onClose }: { item: InquiryItem; cheapest
                   onChange={(e) => setSplit((s) => ({ ...s, [o.id]: e.target.value }))}
                 />
               </Td>
+              <Td>
+                <Button size="sm" aria-label={`Buy the rest from ${o.supplier.name}`} onClick={() => fill(o.id)}>
+                  Rest
+                </Button>
+              </Td>
             </tr>
           ))}
         </LineTable>
         <p className={cn("text-[13px]", Math.abs(total - item.qty) > 1e-9 ? "text-danger" : "text-ink-muted")}>
-          Allocated {qty(total)} of {qty(item.qty)} · weighted cost {money(avg)} per unit
+          Allocated {qty(total)} of {qty(item.qty)}{Math.abs(open) > 1e-9 && (open > 0 ? ` · ${qty(open)} still to give to a supplier` : ` · ${qty(-open)} too many`)} · weighted cost {money(avg)} per unit
         </p>
         <TextAreaField
           label="Reason for choice"
-          required={dearer}
-          hint={dearer ? "Needed because a dearer offer than the cheapest valid one is chosen." : "Optional"}
+          required={dearer || short.length > 0}
+          hint={dearer ? "Needed because a dearer offer than the cheapest valid one is chosen." : short.length > 0 ? `Needed because ${short.map((o) => `${o.supplier.name}'s price starts from ${qty(o.moq)}`).join(" and ")}.` : "Optional"}
           value={reason}
           onChange={(e) => setReason(e.target.value)}
           rows={2}

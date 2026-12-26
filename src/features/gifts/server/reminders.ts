@@ -8,7 +8,7 @@ const NO_DATE_DAYS = 45;
 
 export interface ReminderFilter {
   customerId?: string;
-  /** Employee responsible for the inquiry. */
+  /** Employee responsible for the inquiry or order. */
   ownerId?: string;
   /** How many days ahead to look. Everything missed is always included. */
   days: number;
@@ -47,7 +47,7 @@ export async function listReminders({ customerId, ownerId, days }: ReminderFilte
     }),
     db().activity.findMany({ where: { done: false, followUpDate: { lte: until }, entityType: { in: ["GIFT_INQUIRY", "GIFT_QUOTATION", "GIFT_ORDER"] } } }),
     db().giftOrder.findMany({
-      where: { customerId, ...byOwner, status: { in: ["CONFIRMED", "IN_PROCUREMENT", "PARTIALLY_DELIVERED", "DELIVERED"] } },
+      where: { customerId, ownerId, status: { in: ["CONFIRMED", "IN_PROCUREMENT", "PARTIALLY_DELIVERED", "DELIVERED"] } },
       select: {
         id: true,
         no: true,
@@ -58,13 +58,13 @@ export async function listReminders({ customerId, ownerId, days }: ReminderFilte
         deliveryDate: true,
         billSubmissionDate: true,
         customer,
-        inquiry,
+        ownerName: true,
         items: { select: { qty: true, unitPrice: true, deliveryItems: { select: { qty: true } }, invoiceItems: { where: { invoice: { status: { not: "CANCELLED" } } }, select: { qty: true } } } },
       },
     }),
     db().giftInvoice.findMany({
-      where: { customerId, status: { in: ["UNPAID", "PARTIALLY_PAID"] }, dueDate: { lte: until }, ...(ownerId ? { order: { inquiry: { ownerId } } } : {}) },
-      select: { id: true, no: true, dueDate: true, total: true, customer, order: { select: { no: true, inquiry } }, allocations: { select: { amount: true } }, creditNotes: { select: { total: true } } },
+      where: { customerId, status: { in: ["UNPAID", "PARTIALLY_PAID"] }, dueDate: { lte: until }, ...(ownerId ? { order: { ownerId } } : {}) },
+      select: { id: true, no: true, dueDate: true, total: true, customer, order: { select: { no: true, ownerName: true } }, allocations: { select: { amount: true } }, creditNotes: { select: { total: true } } },
     }),
   ]);
 
@@ -73,16 +73,16 @@ export async function listReminders({ customerId, ownerId, days }: ReminderFilte
   const [noteInquiries, noteQuotations, noteOrders] = await Promise.all([
     db().giftInquiry.findMany({ where: { id: { in: idsOf("GIFT_INQUIRY") }, customerId, ownerId }, select: { id: true, no: true, ownerName: true, customer } }),
     db().giftQuotation.findMany({ where: { id: { in: idsOf("GIFT_QUOTATION") }, customerId, ...byOwner }, select: { id: true, no: true, customer, inquiry } }),
-    db().giftOrder.findMany({ where: { id: { in: idsOf("GIFT_ORDER") }, customerId, ...byOwner }, select: { id: true, no: true, customer, inquiry } }),
+    db().giftOrder.findMany({ where: { id: { in: idsOf("GIFT_ORDER") }, customerId, ownerId }, select: { id: true, no: true, customer, ownerName: true } }),
   ]);
   const records = new Map<string, Pick<Reminder, "kind" | "no" | "customer" | "owner">>([
     ...noteInquiries.map((r) => [r.id, { kind: "INQUIRY", no: r.no, customer: r.customer.name, owner: r.ownerName }] as const),
     ...noteQuotations.map((r) => [r.id, { kind: "QUOTATION", no: r.no, customer: r.customer.name, owner: r.inquiry.ownerName }] as const),
-    ...noteOrders.map((r) => [r.id, { kind: "ORDER", no: r.no, customer: r.customer.name, owner: r.inquiry?.ownerName ?? null }] as const),
+    ...noteOrders.map((r) => [r.id, { kind: "ORDER", no: r.no, customer: r.customer.name, owner: r.ownerName }] as const),
   ]);
 
   const fromInquiry = (i: (typeof inquiries)[number], dueDate: Date | null): Reminder => ({ id: i.id, kind: "INQUIRY", recordId: i.id, no: i.no, customer: i.customer.name, owner: i.ownerName, dueDate, daysLate: lateBy(dueDate) });
-  const fromOrder = (o: (typeof orders)[number], dueDate: Date | null): Reminder => ({ id: o.id, kind: "ORDER", recordId: o.id, no: o.no, customer: o.customer.name, owner: o.inquiry?.ownerName ?? null, dueDate, daysLate: lateBy(dueDate), note: o.customerPoNo ? `PO ${o.customerPoNo}` : null });
+  const fromOrder = (o: (typeof orders)[number], dueDate: Date | null): Reminder => ({ id: o.id, kind: "ORDER", recordId: o.id, no: o.no, customer: o.customer.name, owner: o.ownerName, dueDate, daysLate: lateBy(dueDate), note: o.customerPoNo ? `PO ${o.customerPoNo}` : null });
   const soon = (d: Date | null) => d !== null && d <= until;
   // Oldest date first; records without a date last.
   const sorted = (rows: Reminder[]) => rows.sort((a, b) => (a.dueDate?.getTime() ?? Infinity) - (b.dueDate?.getTime() ?? Infinity));
@@ -122,7 +122,7 @@ export async function listReminders({ customerId, ownerId, days }: ReminderFilte
         recordId: i.id,
         no: i.no,
         customer: i.customer.name,
-        owner: i.order.inquiry?.ownerName ?? null,
+        owner: i.order.ownerName,
         dueDate: i.dueDate,
         daysLate: lateBy(i.dueDate),
         amount: round2(num(i.total) - i.allocations.reduce((t, a) => t + num(a.amount), 0) - i.creditNotes.reduce((t, c) => t + num(c.total), 0)),

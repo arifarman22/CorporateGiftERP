@@ -10,8 +10,10 @@ import { Button } from "@/components/ui/button";
 import { SearchSelectField, RequiredNote, TextAreaField, TextField } from "@/components/ui/form-field";
 import { FieldGrid, LoadingState } from "@/components/ui/section";
 import { useSaveShortcut } from "@/hooks/use-save-shortcut";
+import { useSession } from "@/lib/auth/session";
 import { toDateInput, todayIso } from "@/lib/validation";
-import { formComplete, POSITIVE } from "@/lib/form-check";
+import { formComplete, NUMBER, POSITIVE } from "@/lib/form-check";
+import { round4 } from "@/lib/money";
 
 export const COST_FIELDS = [
   ["purchaseCost", "Purchase"],
@@ -32,6 +34,8 @@ export type ItemDraft = {
   specifications: string;
   qty: string;
   brandingNotes: string;
+  /** VAT as % of the purchase price; "" = the VAT amount is typed. */
+  purchaseVatPct: string;
   hasOffers?: boolean;
 } & Record<CostKey, string>;
 
@@ -49,9 +53,12 @@ export interface InquiryDraft {
   items: ItemDraft[];
 }
 
-const blankItem = (): ItemDraft => ({ productId: "", description: "", specifications: "", qty: "1", brandingNotes: "", ...(Object.fromEntries(COST_FIELDS.map(([k]) => [k, "0"])) as Record<CostKey, string>) });
+const blankItem = (): ItemDraft => ({ productId: "", description: "", specifications: "", qty: "1", brandingNotes: "", purchaseVatPct: "", ...(Object.fromEntries(COST_FIELDS.map(([k]) => [k, "0"])) as Record<CostKey, string>) });
 
 export const unitCost = (item: Record<CostKey, string | number>) => COST_FIELDS.reduce((t, [k]) => t + (Number(item[k]) || 0), 0);
+
+/** VAT given as a percentage follows the purchase price. */
+const withVat = (item: ItemDraft): ItemDraft => (item.purchaseVatPct === "" ? item : { ...item, vatCost: String(round4(((Number(item.purchaseCost) || 0) * (Number(item.purchaseVatPct) || 0)) / 100)) });
 
 /** Loaded inquiry → editable draft. */
 export function draftOf(inq: Record<string, unknown> & { items: Record<string, unknown>[] }): InquiryDraft {
@@ -74,6 +81,7 @@ export function draftOf(inq: Record<string, unknown> & { items: Record<string, u
       specifications: s(i.specifications),
       qty: s(i.qty),
       brandingNotes: s(i.brandingNotes),
+      purchaseVatPct: s(i.purchaseVatPct),
       hasOffers: Array.isArray(i.offers) && (i.offers as { isSelected: boolean }[]).some((o) => o.isSelected),
       ...(Object.fromEntries(COST_FIELDS.map(([k]) => [k, s(i[k])])) as Record<CostKey, string>),
     })),
@@ -84,10 +92,11 @@ export function draftOf(inq: Record<string, unknown> & { items: Record<string, u
 export function InquiryForm({ id, initial, title, onDone }: { id?: string; initial?: InquiryDraft; title: string; onDone?: (saved: boolean) => void }) {
   const lookups = useLookups();
   const router = useRouter();
+  const { user } = useSession();
   const { pending, act } = useAction();
-  const [form, setForm] = useState<InquiryDraft>(initial ?? { customerId: "", date: todayIso(), contactPerson: "", ownerId: "", dueDate: "", requiredBy: "", followUpDate: "", occasion: "", budget: "", notes: "", items: [blankItem()] });
+  const [form, setForm] = useState<InquiryDraft>(initial ?? { customerId: "", date: todayIso(), contactPerson: "", ownerId: user?.id ?? "", dueDate: "", requiredBy: "", followUpDate: "", occasion: "", budget: "", notes: "", items: [blankItem()] });
   const set = (patch: Partial<InquiryDraft>) => setForm((f) => ({ ...f, ...patch }));
-  const setItem = (index: number, patch: Partial<ItemDraft>) => setForm((f) => ({ ...f, items: f.items.map((it, i) => (i === index ? { ...it, ...patch } : it)) }));
+  const setItem = (index: number, patch: Partial<ItemDraft>) => setForm((f) => ({ ...f, items: f.items.map((it, i) => (i === index ? withVat({ ...it, ...patch }) : it)) }));
 
   async function save() {
     if (!formComplete("inquiry-form")) return;
@@ -137,9 +146,9 @@ export function InquiryForm({ id, initial, title, onDone }: { id?: string; initi
               }}
             />
             <TextField label="Contact person" value={form.contactPerson} onChange={(e) => set({ contactPerson: e.target.value })} />
-            <SearchSelectField label="Assigned employee" hint="Responsible for the inquiry (you, if empty)" value={form.ownerId} options={[{ value: "", label: "Me" }, ...options(lookups.users)]} onChange={(e) => set({ ownerId: e.target.value })} />
+            <SearchSelectField label="Assign employee" required hint="Type a name. The inquiry moves to this person, who is notified" value={form.ownerId} options={[{ value: "", label: "Choose an employee" }, ...options(lookups.users)]} onChange={(e) => set({ ownerId: e.target.value })} />
             <TextField label="Inquiry date" type="date" required value={form.date} onChange={(e) => set({ date: e.target.value })} />
-            <TextField label="Quotation due" type="date" value={form.dueDate} onChange={(e) => set({ dueDate: e.target.value })} />
+            <TextField label="Quotation Submission Due" type="date" value={form.dueDate} onChange={(e) => set({ dueDate: e.target.value })} />
             <TextField label="Required delivery" type="date" value={form.requiredBy} onChange={(e) => set({ requiredBy: e.target.value })} />
             <TextField label="Next follow-up" type="date" value={form.followUpDate} onChange={(e) => set({ followUpDate: e.target.value })} hint="Shown under Reminders" />
             <TextField label="Occasion / campaign" value={form.occasion} onChange={(e) => set({ occasion: e.target.value })} placeholder="e.g. Annual conference 2027" />
@@ -164,8 +173,8 @@ export function InquiryForm({ id, initial, title, onDone }: { id?: string; initi
             <div className="flex flex-col gap-4">
               <FieldGrid className="lg:grid-cols-3">
                 <SearchSelectField
-                  label="Catalogue product"
-                  hint="Optional: leave empty for a new gift (created when the order is confirmed)"
+                  label="Material Name"
+                  hint="From the catalogue. Leave empty for a new gift (created when the order is confirmed)"
                   value={item.productId}
                   options={[{ value: "", label: "New / not in catalogue" }, ...options(lookups.products)]}
                   onChange={(e) => {
@@ -180,15 +189,16 @@ export function InquiryForm({ id, initial, title, onDone }: { id?: string; initi
               </FieldGrid>
               <div>
                 <h3 className="mb-2 text-xs font-medium text-ink-muted">Cost sheet, per unit (BDT)</h3>
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-8">
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+                  <TextField label="VAT % on purchase price" {...NUMBER} inputMode="decimal" value={item.purchaseVatPct} hint="Empty = type the VAT amount yourself" onChange={(e) => setItem(index, { purchaseVatPct: e.target.value })} />
                   {COST_FIELDS.map(([key, label]) => (
                     <TextField
                       key={key}
                       label={label}
                       inputMode="decimal"
                       value={item[key]}
-                      disabled={key === "purchaseCost" && item.hasOffers}
-                      hint={key === "purchaseCost" && item.hasOffers ? "From selected offers" : undefined}
+                      disabled={(key === "purchaseCost" && item.hasOffers) || (key === "vatCost" && item.purchaseVatPct !== "")}
+                      hint={key === "purchaseCost" && item.hasOffers ? "From selected offers" : key === "vatCost" && item.purchaseVatPct !== "" ? "Follows the purchase price" : undefined}
                       onChange={(e) => setItem(index, { [key]: e.target.value } as Partial<ItemDraft>)}
                     />
                   ))}

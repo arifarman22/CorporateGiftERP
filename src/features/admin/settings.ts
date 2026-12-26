@@ -21,6 +21,8 @@ export const giftsSettingsSchema = z
     /** Below these margins the general manager, then the owner, must approve too. Empty = level not used. */
     gmMarginPct: optionalPct,
     ownerMarginPct: optionalPct,
+    /** Stages every quotation passes, whatever its margin: 0 = none, 1 = business manager, 2 = + general manager, 3 = + owner. */
+    quotationStages: z.coerce.number().int().min(0).max(3).default(2),
     defaultMarginPct: z.coerce.number().min(0).max(99),
     defaultVatPct: z.coerce.number().min(0).max(100),
     quotationValidityDays: z.coerce.number().int().min(1).max(365),
@@ -49,6 +51,7 @@ export const DEFAULT_GIFTS: GiftsSettings = {
   minMarginPct: 15,
   gmMarginPct: 10,
   ownerMarginPct: 5,
+  quotationStages: 2,
   defaultMarginPct: 25,
   defaultVatPct: 0,
   quotationValidityDays: 15,

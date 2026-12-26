@@ -1,18 +1,21 @@
 import { z } from "zod";
 import { getGiftsSettings } from "@/features/admin/settings";
 import { cancelApproval } from "@/features/approvals/server";
+import { applyOrderAdvances, createReceipt, PAYMENT_METHODS } from "@/features/finance/server";
 import { notify } from "@/features/notifications/server";
 import { createPurchaseOrderTx } from "@/features/purchase/server";
 import { ACC, post } from "@/lib/accounting";
 import { AppError, badRequest, notFound } from "@/lib/api/errors";
 import { recordApproval } from "@/lib/approvals";
+import { approverRank, quotationLevels } from "@/lib/approval-levels";
 import type { Actor } from "@/lib/auth/actor";
-import { DOC, nextDocNo } from "@/lib/doc-no";
+import { DOC, nextDocNo, nextMasterCode } from "@/lib/doc-no";
 import { discountLeft, invoiceDiscount, marginOf, num, round2, round4 } from "@/lib/money";
-import { can } from "@/lib/permissions";
+import { assertReleased } from "@/lib/order-release";
+import { can, ROLE_LABELS } from "@/lib/permissions";
 import { db, transaction, type Tx } from "@/lib/prisma/client";
 import { releaseOrderReservations, reserve, stockBalance, reservedQty, stockOut } from "@/lib/stock";
-import { dateField, optionalDate, optionalText, optionalUuid, positiveQty, requiredText, uuid } from "@/lib/validation";
+import { amount, dateField, optionalDate, optionalText, optionalUuid, positiveQty, requiredText, uuid } from "@/lib/validation";
 
 /** Customisation and logistics are direct costs of the goods (in actual COGS); the rest are not. */
 export const DIRECT_COST_TYPES = ["PRINTING", "BRANDING", "PACKAGING", "FREIGHT", "CUSTOMS", "VAT"] as const;
@@ -20,7 +23,7 @@ const isDirect = (type: string) => (DIRECT_COST_TYPES as readonly string[]).incl
 
 const ORDER_INCLUDE = {
   customer: { select: { id: true, code: true, name: true, billingAddress: true, deliveryAddress: true, phone: true, creditDays: true } },
-  inquiry: { select: { id: true, no: true, ownerId: true, ownerName: true } },
+  inquiry: { select: { id: true, no: true } },
   quotation: { select: { id: true, no: true, revision: true } },
   items: {
     orderBy: { lineNo: "asc" as const },
@@ -37,6 +40,7 @@ const ORDER_INCLUDE = {
   deliveries: { orderBy: { date: "asc" as const }, include: { warehouse: { select: { name: true } }, items: { select: { qty: true } } } },
   invoices: { orderBy: { date: "asc" as const }, include: { allocations: { select: { amount: true } }, creditNotes: { select: { total: true } } } },
   creditNotes: { orderBy: { date: "asc" as const }, include: { invoice: { select: { no: true } } } },
+  advances: { orderBy: { date: "asc" as const }, select: { id: true, no: true, date: true, amount: true, method: true, reference: true, allocations: { select: { amount: true } } } },
 };
 
 type LoadedOrder = NonNullable<Awaited<ReturnType<typeof loadOrder>>>;
@@ -150,8 +154,11 @@ export function profitOf(order: LoadedOrder, sampleCost: number) {
       sampleCost,
       otherCost,
       contribution: round2(grossProfit - otherCost),
-      /** Actual gross profit against the estimate (positive = better than quoted). */
-      variance: round2(grossProfit - (estRevenue - estCost)),
+      /**
+       * Actual gross profit against the estimate (positive = better than quoted). The estimate may
+       * hold the sample price, which is no part of the actual gross profit; it is left out here.
+       */
+      variance: round2(grossProfit - (estRevenue - estCost) - order.items.reduce((t, i) => t + num(i.qty) * num(i.estSampleCost), 0)),
     },
   };
 }
@@ -200,7 +207,16 @@ function invoiceState(order: LoadedOrder) {
   const invoiced = round2(live.reduce((t, i) => t + num(i.total), 0));
   const received = round2(live.reduce((t, i) => t + i.allocations.reduce((s, a) => s + num(a.amount), 0), 0));
   const credited = round2(live.reduce((t, i) => t + i.creditNotes.reduce((s, c) => s + num(c.total), 0), 0));
-  return { invoicedTotal: invoiced, received, credited, outstanding: round2(invoiced - received - credited) };
+  const outstanding = round2(invoiced - received - credited);
+  /** Received for the order and not used on an invoice yet. */
+  const advance = round2(order.advances.reduce((t, r) => t + num(r.amount) - r.allocations.reduce((s, a) => s + num(a.amount), 0), 0));
+  const settled = round2(received + credited + advance);
+  const billed = live.length > 0 && order.items.every((i) => progressOf(i).invoicedQty + 1e-9 >= num(i.qty));
+  // Once everything is billed the invoices count: they may hold an extra discount.
+  const total = billed ? invoiced : orderTotals(order).total;
+  const paymentStatus = billed && outstanding <= 0.009 ? "PAID" : settled > 0.009 ? "PARTIALLY_PAID" : live.length ? "UNPAID" : "NOT_INVOICED";
+  const paidPct = paymentStatus === "PAID" ? 100 : total > 0 ? Math.min(100, Math.round((settled / total) * 100)) : 0;
+  return { invoicedTotal: invoiced, received, credited, outstanding, advance, toPay: Math.max(0, round2(total - settled)), paymentStatus, paidPct };
 }
 
 /**
@@ -209,7 +225,8 @@ function invoiceState(order: LoadedOrder) {
  * the books keep the full invoice. The date is that of the oldest unpaid invoice, else the bill
  * submission date plus the credit days.
  */
-export function expectedPayment(order: LoadedOrder, aitPct: number) {
+export function expectedPayment(order: LoadedOrder, defaultAitPct: number) {
+  const aitPct = order.aitPct === null ? defaultAitPct : num(order.aitPct);
   const { net, vat } = orderTotals(order);
   const ait = round2((net * aitPct) / 100);
   const unpaid = order.invoices.filter((i) => (i.status === "UNPAID" || i.status === "PARTIALLY_PAID") && i.dueDate).map((i) => i.dueDate!.getTime());
@@ -242,7 +259,10 @@ export async function listOrders() {
         status: order.status,
         customer: order.customer,
         customerPoNo: order.customerPoNo,
-        owner: order.inquiry?.ownerId ? { id: order.inquiry.ownerId, name: order.inquiry.ownerName } : null,
+        /** Our purchase orders for it, so an order is found by either PO number. */
+        supplierPos: order.purchaseOrders.map((p) => p.no),
+        released: !!order.releasedAt,
+        owner: order.ownerId ? { id: order.ownerId, name: order.ownerName } : null,
         deliveryDate: order.deliveryDate,
         updatedAt: order.updatedAt,
         ...orderTotals(order),
@@ -261,7 +281,7 @@ export async function listOrders() {
 /** What was sold in a period, per product, with its actual profit (best items report). */
 export async function soldItems(filter: { from: Date; to: Date; customerId?: string; ownerId?: string }) {
   const orders = await db().giftOrder.findMany({
-    where: { date: { gte: filter.from, lte: filter.to }, status: { not: "CANCELLED" }, customerId: filter.customerId, ...(filter.ownerId ? { inquiry: { ownerId: filter.ownerId } } : {}) },
+    where: { date: { gte: filter.from, lte: filter.to }, status: { not: "CANCELLED" }, customerId: filter.customerId, ownerId: filter.ownerId },
     include: ORDER_INCLUDE,
   });
   const rows = new Map<string, { productId: string; orders: number; qty: number; orderValue: number; revenue: number; cost: number; profit: number }>();
@@ -289,10 +309,12 @@ export async function soldItems(filter: { from: Date; to: Date; customerId?: str
 export async function getOrder(id: string) {
   const order = await loadOrder(id);
   if (!order) throw notFound("Order");
-  const [sampleCost, approvals] = await Promise.all([
+  const [sampleCost, approvals, proofs] = await Promise.all([
     sampleCostFor(order.inquiryId),
     db().approvalEvent.findMany({ where: { entityType: "GIFT_ORDER", entityId: id }, orderBy: { at: "asc" } }),
+    db().attachment.groupBy({ by: ["entityId"], where: { entityType: "GIFT_DELIVERY", entityId: { in: order.deliveries.map((d) => d.id) } }, _count: true }),
   ]);
+  const proofsOf = new Map(proofs.map((p) => [p.entityId, p._count]));
   // Purchase planning: the supplier and price picked during sourcing, per product.
   const sourced = order.inquiryId
     ? await db().giftInquiryItem.findMany({
@@ -324,7 +346,11 @@ export async function getOrder(id: string) {
       // Below zero: paid ahead of the goods.
       return { ...po, total: value(items), received, paid, due: round2(received - paid) };
     }),
-    deliveries: order.deliveries.map(({ items, ...d }) => ({ ...d, qty: items.reduce((t, i) => t + num(i.qty), 0) })),
+    deliveries: order.deliveries.map(({ items, ...d }) => ({ ...d, qty: items.reduce((t, i) => t + num(i.qty), 0), proofs: proofsOf.get(d.id) ?? 0 })),
+    advances: order.advances.map(({ allocations, ...r }) => {
+      const applied = round2(allocations.reduce((t, a) => t + num(a.amount), 0));
+      return { ...r, applied, unapplied: round2(num(r.amount) - applied) };
+    }),
     invoices: order.invoices.map(({ allocations, creditNotes, ...inv }) => {
       const paid = round2(allocations.reduce((t, a) => t + num(a.amount), 0));
       const credited = round2(creditNotes.reduce((t, c) => t + num(c.total), 0));
@@ -348,14 +374,129 @@ export const orderUpdateSchema = z.object({
   deliveryAddress: optionalText,
   paymentTerms: optionalText,
   notes: optionalText,
+  /** Left out: not changed. */
+  ownerId: uuid.optional(),
+  vatPct: z.coerce.number().min(0).max(100).optional(),
+  aitPct: z.coerce.number().min(0).max(99).optional(),
 });
 
+async function ownerOf(ownerId: string, client: Tx = db()) {
+  const user = await client.user.findUnique({ where: { id: ownerId }, select: { id: true, name: true } });
+  if (!user) throw badRequest("Choose the assigned employee.");
+  return { ownerId: user.id, ownerName: user.name };
+}
+
 export async function updateOrder(id: string, input: z.infer<typeof orderUpdateSchema>) {
-  const order = await db().giftOrder.findUnique({ where: { id }, select: { status: true, customerId: true, customerPoNo: true } });
+  const order = await db().giftOrder.findUnique({ where: { id }, select: { status: true, customerId: true, customerPoNo: true, vatPct: true, ownerId: true, _count: { select: { invoices: { where: { status: { not: "CANCELLED" } } } } } } });
   if (!order) throw notFound("Order");
   if (!isOpen(order.status)) throw badRequest("This order is closed.");
   if (input.customerPoNo !== order.customerPoNo) await assertNewPo(db(), order.customerId, input.customerPoNo, id);
-  return db().giftOrder.update({ where: { id }, data: input });
+  // Invoices of one order must not carry different VAT rates.
+  if (input.vatPct !== undefined && input.vatPct !== num(order.vatPct) && order._count.invoices > 0) throw badRequest("This order is already invoiced, so its VAT can no longer be changed. Cancel the invoice first.");
+  const owner = input.ownerId && input.ownerId !== order.ownerId ? await ownerOf(input.ownerId) : {};
+  return db().giftOrder.update({ where: { id }, data: { ...input, ...owner } });
+}
+
+// ─── Direct orders and release ───────────────────────────────────────────────
+
+/** Gift lines typed as free text become catalogue products when the order is confirmed. */
+export async function productFor(tx: Tx, item: { productId: string | null; description: string; unitCost: unknown; unitPrice: unknown }) {
+  if (item.productId) return item.productId;
+  const product = await tx.product.create({
+    data: { sku: await nextMasterCode(tx, DOC.PRODUCT), name: item.description.slice(0, 190), category: "Corporate Gifts", standardCost: round2(num(item.unitCost)), sellingPrice: round2(num(item.unitPrice)) },
+  });
+  return product.id;
+}
+
+export const directOrderSchema = z.object({
+  customerId: uuid,
+  date: dateField,
+  /** Left out: the person entering it. */
+  ownerId: optionalUuid,
+  customerPoNo: optionalText,
+  customerPoDate: optionalDate,
+  deliveryDate: optionalDate,
+  billSubmissionDate: optionalDate,
+  creditDays: z.coerce.number().int().min(0).max(365).nullish(),
+  deliveryAddress: optionalText,
+  paymentTerms: optionalText,
+  notes: optionalText,
+  discount: amount.default(0),
+  vatPct: z.coerce.number().min(0).max(100).default(0),
+  aitPct: z.coerce.number().min(0).max(99).optional(),
+  items: z
+    .array(z.object({ productId: optionalUuid, description: requiredText("Item description"), qty: positiveQty, unitPrice: amount, unitCost: z.coerce.number({ error: "Enter the estimated cost" }).positive("Enter the estimated cost") }))
+    .min(1, "Add at least one item"),
+});
+
+/** A sales order for a customer who orders straight away, without inquiry and quotation. */
+export function createDirectOrder(input: z.infer<typeof directOrderSchema>, actor: Actor) {
+  return transaction(async (tx) => {
+    const customer = await tx.customer.findUnique({ where: { id: input.customerId }, select: { name: true, deliveryAddress: true, paymentTerms: true } });
+    if (!customer) throw notFound("Customer");
+    await assertNewPo(tx, input.customerId, input.customerPoNo);
+    const { items, ...header } = input;
+    if (input.discount > round2(items.reduce((t, i) => t + i.qty * i.unitPrice, 0))) throw badRequest("The discount is more than the order amount.");
+    const lines = [];
+    for (const [i, item] of items.entries()) lines.push({ lineNo: i + 1, productId: await productFor(tx, item), description: item.description, qty: item.qty, unitPrice: round2(item.unitPrice), estUnitCost: item.unitCost });
+    const order = await tx.giftOrder.create({
+      data: {
+        ...header,
+        ...(await ownerOf(input.ownerId ?? actor.id, tx)),
+        no: await nextDocNo(tx, DOC.ORDER, input.date),
+        deliveryAddress: input.deliveryAddress ?? customer.deliveryAddress,
+        paymentTerms: input.paymentTerms ?? customer.paymentTerms,
+        createdBy: actor.id,
+        items: { create: lines },
+      },
+    });
+    await notify(tx, actor, { users: [order.ownerId], roles: ["BUSINESS_MANAGER", "GENERAL_MANAGER", "OWNER"] }, { type: "ORDER", title: `New order ${order.no} from ${customer.name}`, body: "Direct order. A manager has to release it before work starts.", href: `/gifts/orders/${order.id}` });
+    return order;
+  });
+}
+
+export const releaseSchema = z.object({ note: optionalText });
+
+/**
+ * A manager releases the order; only then goods are bought, delivered and billed. No quotation
+ * was approved for a direct order, so its release follows the same rules: someone other than who
+ * entered it, holding the level its margin needs.
+ */
+export function releaseOrder(id: string, input: z.infer<typeof releaseSchema>, actor: Actor) {
+  return transaction(async (tx) => {
+    const order = await tx.giftOrder.findUnique({ where: { id }, include: { items: true, customer: { select: { name: true } } } });
+    if (!order) throw notFound("Order");
+    if (!isOpen(order.status)) throw badRequest("This order is closed.");
+    if (order.releasedAt) throw badRequest("This order is already released.");
+    if (!order.quotationId) {
+      if (order.createdBy === actor.id && actor.role !== "OWNER") throw badRequest("You entered this direct order, so someone else has to release it.");
+      const top = quotationLevels(await getGiftsSettings(tx), order.items.map((i) => ({ qty: i.qty, unitPrice: i.unitPrice, unitCost: i.estUnitCost })), order.discount).at(-1);
+      if (top && approverRank(actor.role) < approverRank(top)) throw badRequest(`This order is below the minimum margin; the ${ROLE_LABELS[top]} has to release it.`);
+    }
+    await recordApproval(tx, actor, { entityType: "GIFT_ORDER", entityId: id, action: "Release", decision: "DONE", reason: input.note });
+    await notify(tx, actor, { users: [order.ownerId, order.createdBy], roles: ["PROCUREMENT_OFFICER"] }, { type: "ORDER", title: `Order ${order.no} for ${order.customer.name} is released`, body: "Goods can be purchased now.", href: `/gifts/orders/${id}` });
+    return tx.giftOrder.update({ where: { id }, data: { releasedAt: new Date(), releasedBy: actor.name } });
+  });
+}
+
+// ─── Customer advance ────────────────────────────────────────────────────────
+
+export const orderAdvanceSchema = z.object({
+  date: dateField,
+  amount: z.coerce.number().positive("Enter the amount"),
+  method: z.enum(PAYMENT_METHODS),
+  reference: optionalText,
+  notes: optionalText,
+});
+
+/** Money the customer pays ahead for this order. It is held as an advance and pays the order's invoices by itself. */
+export async function receiveAdvance(orderId: string, input: z.infer<typeof orderAdvanceSchema>, actor: Actor) {
+  const order = await loadOrder(orderId);
+  if (!order) throw notFound("Order");
+  if (!isOpen(order.status)) throw badRequest("This order is closed.");
+  const { toPay } = invoiceState(order);
+  if (input.amount > toPay + 0.009) throw badRequest(`Only ${toPay.toFixed(2)} of this order is still to be paid.`);
+  return createReceipt({ ...input, customerId: order.customerId, giftOrderId: orderId, allocations: [] }, actor);
 }
 
 export const orderStatusSchema = z.object({ status: z.enum(["CLOSED", "CANCELLED", "REOPEN"]), reason: optionalText });
@@ -389,7 +530,7 @@ export function setOrderStatus(id: string, input: z.infer<typeof orderStatusSche
         await tx.purchaseOrder.update({ where: { id: po.id }, data: { status: "CANCELLED", cancelReason: `Order ${order.no} cancelled: ${input.reason}` } });
         await cancelApproval(tx, { entityType: "PURCHASE_ORDER", entityId: po.id });
       }
-      await notify(tx, actor, { users: [order.inquiry?.ownerId], roles: ["PROCUREMENT_OFFICER"] }, { type: "ORDER", title: `Order ${order.no} was cancelled`, body: input.reason, href: `/gifts/orders/${id}` });
+      await notify(tx, actor, { users: [order.ownerId], roles: ["PROCUREMENT_OFFICER"] }, { type: "ORDER", title: `Order ${order.no} was cancelled`, body: input.reason, href: `/gifts/orders/${id}` });
     } else {
       const checks = closeChecks(order);
       if (checks.length && !input.reason) throw badRequest(`Open points remain (${checks.length}). Give the reason for closing anyway.`);
@@ -469,6 +610,7 @@ export function reserveForOrder(orderId: string, input: z.infer<typeof reserveSc
     const order = await tx.giftOrder.findUnique({ where: { id: orderId }, include: { items: { include: { deliveryItems: { select: { qty: true } }, reservations: { select: { qty: true } } } } } });
     if (!order) throw notFound("Order");
     if (!isOpen(order.status)) throw badRequest("This order is closed.");
+    assertReleased(order);
     for (const line of input.items.filter((l) => l.qty !== 0)) {
       const item = order.items.find((i) => i.id === line.orderItemId);
       if (!item) throw badRequest("A line does not belong to this order.");
@@ -501,9 +643,10 @@ export const expenseSchema = z
  */
 export function addOrderExpense(orderId: string, input: z.infer<typeof expenseSchema>, actor: Actor) {
   return transaction(async (tx) => {
-    const order = await tx.giftOrder.findUnique({ where: { id: orderId }, select: { id: true, no: true, status: true } });
+    const order = await tx.giftOrder.findUnique({ where: { id: orderId }, select: { id: true, no: true, status: true, releasedAt: true } });
     if (!order) throw notFound("Order");
     if (order.status === "CANCELLED") throw badRequest("This order is cancelled.");
+    assertReleased(order);
     const no = await nextDocNo(tx, DOC.EXPENSE, input.date);
     const expense = await tx.giftOrderExpense.create({ data: { ...input, no, orderId, createdBy: actor.id } });
     await post(tx, {
@@ -547,7 +690,6 @@ export function createDelivery(orderId: string, input: z.infer<typeof deliverySc
       where: { id: orderId },
       include: {
         customer: { select: { name: true } },
-        inquiry: { select: { ownerId: true } },
         items: {
           include: {
             deliveryItems: { select: { qty: true } },
@@ -558,6 +700,7 @@ export function createDelivery(orderId: string, input: z.infer<typeof deliverySc
     });
     if (!order) throw notFound("Order");
     if (!isOpen(order.status)) throw badRequest("This order is closed.");
+    assertReleased(order);
     const lines = input.items.filter((l) => l.qty > 0);
     if (lines.length === 0) throw badRequest("Enter the quantity to deliver.");
     const no = await nextDocNo(tx, DOC.DELIVERY, input.date);
@@ -600,7 +743,7 @@ export function createDelivery(orderId: string, input: z.infer<typeof deliverySc
       ],
     });
     await refreshStatus(tx, orderId);
-    await notify(tx, actor, { users: [order.inquiry?.ownerId], roles: ["ACCOUNTS_OFFICER"] }, { type: "DELIVERY", title: `Order ${order.no} delivered to ${order.customer.name}`, body: `Challan ${no}. The delivered quantity can be invoiced.`, href: `/gifts/orders/${orderId}` });
+    await notify(tx, actor, { users: [order.ownerId], roles: ["ACCOUNTS_OFFICER"] }, { type: "DELIVERY", title: `Order ${order.no} delivered to ${order.customer.name}`, body: `Challan ${no}. The delivered quantity can be invoiced.`, href: `/gifts/orders/${orderId}` });
     return delivery;
   });
 }
@@ -642,7 +785,8 @@ export const invoiceSchema = z.object({
  * Bills some quantity of some lines at the order price with the order's VAT. A line can never
  * be billed beyond its ordered quantity (no duplicate billing). A discount above what is left
  * of the agreed one needs the finance approval right and a reason, like a credit note.
- * Dr Accounts receivable (customer), Cr Sales, Cr VAT payable.
+ * Dr Accounts receivable (customer), Cr Sales, Cr VAT payable. Advances received for the order
+ * are used on it at once.
  */
 export function createInvoice(orderId: string, input: z.infer<typeof invoiceSchema>, actor: Actor) {
   return transaction(async (tx) => {
@@ -654,6 +798,7 @@ export function createInvoice(orderId: string, input: z.infer<typeof invoiceSche
     });
     if (!order) throw notFound("Order");
     if (order.status === "CANCELLED") throw badRequest("This order is cancelled.");
+    assertReleased(order);
     const lines = input.items.filter((l) => l.qty > 0);
     if (lines.length === 0) throw badRequest("Enter the quantity to bill.");
     const items = lines.map((line) => {
@@ -706,7 +851,8 @@ export function createInvoice(orderId: string, input: z.infer<typeof invoiceSche
         { account: ACC.VAT_PAYABLE, credit: vatAmount },
       ],
     });
-    return invoice;
+    await applyOrderAdvances(tx, orderId, input.date, actor);
+    return tx.giftInvoice.findUniqueOrThrow({ where: { id: invoice.id } });
   });
 }
 

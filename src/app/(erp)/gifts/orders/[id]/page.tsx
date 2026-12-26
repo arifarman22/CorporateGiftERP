@@ -1,13 +1,14 @@
 "use client";
 
-import { AlertTriangle, Archive, Ban, Boxes, ChevronDown, FileText, PackageCheck, Pencil, Plus, RotateCcw, ShoppingBag, Truck } from "lucide-react";
+import { AlertTriangle, Archive, Ban, Banknote, Boxes, ChevronDown, FileText, LockOpen, PackageCheck, Pencil, Plus, RotateCcw, ShoppingBag, Truck } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
 import { ReasonDialog } from "@/components/erp/reason-dialog";
 import { Activities, Attachments } from "@/components/erp/record-extras";
-import { date, Facts, LineTable, Loaded, money, Panel, pct, post, Profit, qty, Stat, Status, Td, useAction, useApi } from "@/components/erp/kit";
-import { DeliveryDialog, ExpenseDialog, InvoiceDialog, OrderDetailsDialog, PurchaseDialog, ReserveDialog, type OrderLine } from "@/components/gifts/order-dialogs";
+import { date, Facts, humanize, LineTable, Loaded, money, Panel, pct, post, Profit, qty, Stat, Status, Td, useAction, useApi } from "@/components/erp/kit";
+import { paymentLabel } from "@/components/gifts/payment";
+import { AdvanceDialog, DeliveryDialog, ExpenseDialog, InvoiceDialog, OrderDetailsDialog, PurchaseDialog, ReserveDialog, type OrderLine } from "@/components/gifts/order-dialogs";
 import { Journey } from "@/components/gifts/journey";
 import { PageContainer, PageHead } from "@/components/layout/page";
 import { Button, buttonClasses } from "@/components/ui/button";
@@ -39,6 +40,10 @@ interface Order {
   date: string;
   status: string;
   statusReason: string | null;
+  releasedAt: string | null;
+  releasedBy: string | null;
+  ownerId: string | null;
+  ownerName: string | null;
   customerPoNo: string | null;
   customerPoDate: string | null;
   deliveryDate: string | null;
@@ -54,11 +59,12 @@ interface Order {
   items: OrderLine[];
   purchaseOrders?: { id: string; no: string; date: string; status: string; supplier: { name: string }; total: number; received: number; paid: number; due: number }[];
   expenses?: { id: string; no: string; date: string; type: string; description: string | null; amount: number; paidFrom: string; supplier: { name: string } | null; orderItem: { description: string } | null; allocationBasis: string }[];
-  deliveries: { id: string; no: string; date: string; warehouse: { name: string }; qty: number; receivedBy: string | null }[];
+  deliveries: { id: string; no: string; date: string; warehouse: { name: string }; qty: number; receivedBy: string | null; proofs: number }[];
+  advances: { id: string; no: string; date: string; amount: number; method: string; reference: string | null; applied: number; unapplied: number }[];
   invoices: { id: string; no: string; date: string; dueDate: string | null; status: string; discount: number; total: number; paid: number; credited: number; outstanding: number }[];
   creditNotes: { id: string; no: string; date: string; total: number; reason: string; invoice: { no: string } }[];
   totals: { subtotal: number; discount: number; net: number; vat: number; total: number };
-  billing: { invoicedTotal: number; received: number; credited: number; outstanding: number };
+  billing: { invoicedTotal: number; received: number; credited: number; outstanding: number; advance: number; toPay: number; paymentStatus: string; paidPct: number };
   expected: { vat: number; ait: number; aitPct: number; amount: number; date: string | null };
   profit?: { items: ProfitLine[]; order: ProfitLine & { estMarginPct: number; sampleCost: number; variance: number } };
   closeChecks?: string[];
@@ -67,7 +73,7 @@ interface Order {
 
 const OPEN = ["CONFIRMED", "IN_PROCUREMENT", "PARTIALLY_DELIVERED", "DELIVERED"];
 type Tab = "lines" | "purchasing" | "deliveries" | "billing" | "profit" | "notes";
-type DialogName = null | "details" | "purchase" | "reserve" | "deliver" | "invoice" | "expense" | "close" | "cancel" | "reopen";
+type DialogName = null | "release" | "advance" | "details" | "purchase" | "reserve" | "deliver" | "invoice" | "expense" | "close" | "cancel" | "reopen";
 
 export default function OrderPage() {
   const { id } = useParams<{ id: string }>();
@@ -82,6 +88,7 @@ function OrderView({ order: o, reload }: { order: Order; reload: () => void }) {
   const [tab, setTab] = useState<Tab>("lines");
   const [dialog, setDialog] = useState<DialogName>(null);
   const open = OPEN.includes(o.status);
+  const released = !!o.releasedAt;
   const seesProfit = can("profit:view") && !!o.profit;
   const done = (saved?: boolean | string) => {
     setDialog(null);
@@ -114,30 +121,42 @@ function OrderView({ order: o, reload }: { order: Order; reload: () => void }) {
     <PageContainer>
       <PageHead
         title={o.no}
-        indicator={<Status status={o.status} />}
+        indicator={<>{open && !released ? <Status status="PENDING_APPROVAL" label="Waiting for release" /> : <Status status={o.status} />}{o.status !== "CANCELLED" && <Status status={o.billing.paymentStatus} label={paymentLabel(o.billing)} />}</>}
         subtitle={`${o.customer.name}${o.customerPoNo ? ` · Customer PO ${o.customerPoNo}` : ""}`}
         actions={
           open ? (
             <>
-              {can("purchase:create") && (
+              {!released && can("gifts:approve") && (
+                <Button variant="primary" onClick={() => setDialog("release")}>
+                  <LockOpen aria-hidden="true" className="size-3.5" />
+                  Release
+                </Button>
+              )}
+              {o.billing.toPay > 0 && can("finance:create") && (
+                <Button onClick={() => setDialog("advance")}>
+                  <Banknote aria-hidden="true" className="size-3.5" />
+                  Receive advance
+                </Button>
+              )}
+              {released && can("purchase:create") && (
                 <Button onClick={() => setDialog("purchase")}>
                   <ShoppingBag aria-hidden="true" className="size-3.5" />
                   Purchase
                 </Button>
               )}
-              {can("inventory:edit") && (
+              {released && can("inventory:edit") && (
                 <Button onClick={() => setDialog("reserve")}>
                   <Boxes aria-hidden="true" className="size-3.5" />
                   Reserve stock
                 </Button>
               )}
-              {can("inventory:create") && (
+              {released && can("inventory:create") && (
                 <Button onClick={() => setDialog("deliver")}>
                   <Truck aria-hidden="true" className="size-3.5" />
                   Deliver
                 </Button>
               )}
-              {can("finance:create") && (
+              {released && can("finance:create") && (
                 <Button onClick={() => setDialog("invoice")}>
                   <FileText aria-hidden="true" className="size-3.5" />
                   Invoice
@@ -190,7 +209,7 @@ function OrderView({ order: o, reload }: { order: Order; reload: () => void }) {
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <Stat label="Order value" value={money(o.totals.total)} hint={o.totals.vat ? `incl. VAT ${money(o.totals.vat)}` : undefined} />
           <Stat label="Invoiced" value={money(o.billing.invoicedTotal)} hint={`${pct(o.totals.total ? (o.billing.invoicedTotal / o.totals.total) * 100 : 0)} of order`} />
-          <Stat label="Receivable" value={money(o.billing.outstanding)} tone={o.billing.outstanding > 0 ? "warn" : undefined} hint={`Received ${money(o.billing.received)}`} />
+          <Stat label="Receivable" value={money(o.billing.outstanding)} tone={o.billing.outstanding > 0 ? "warn" : undefined} hint={`Received ${money(o.billing.received)}${o.billing.advance > 0 ? ` · advance ${money(o.billing.advance)}` : ""}`} />
           {seesProfit ? (
             <Stat label="Gross profit (actual)" value={money(o.profit!.order.grossProfit)} tone={o.profit!.order.grossProfit < 0 ? "bad" : "good"} hint={`Estimate ${money(o.profit!.order.estProfit)} · ${pct(o.profit!.order.estMarginPct)}`} />
           ) : (
@@ -217,6 +236,10 @@ function OrderView({ order: o, reload }: { order: Order; reload: () => void }) {
             items={[
               ["Customer", <Link key="c" href={`/masters/customers/${o.customer.id}`} className="text-accent-strong hover:underline">{o.customer.name}</Link>],
               ["Order date", date(o.date)],
+              ["Assigned employee", o.ownerName],
+              ["Released", o.releasedAt ? `${date(o.releasedAt)} · ${o.releasedBy}` : "Not yet"],
+              ["VAT", `${o.vatPct}%`],
+              ["AIT", `${o.expected.aitPct}%`],
               ["Customer PO", o.customerPoNo && `${o.customerPoNo}${o.customerPoDate ? ` · ${date(o.customerPoDate)}` : ""}`],
               ["Delivery by", o.deliveryDate ? date(o.deliveryDate) : null],
               ["Submit bill on", o.billSubmissionDate ? date(o.billSubmissionDate) : null],
@@ -224,7 +247,7 @@ function OrderView({ order: o, reload }: { order: Order; reload: () => void }) {
               ["Payment expected by", o.expected.date ? date(o.expected.date) : null],
               ["Expected after tax kept back", <span key="e">{money(o.expected.amount)}<span className="block text-xs text-ink-faint">Without VAT {money(o.expected.vat)} and {o.expected.aitPct}% AIT {money(o.expected.ait)}</span></span>],
               ["Payment terms", o.paymentTerms],
-              ["Quotation", o.quotation && <Link key="q" href={`/gifts/quotations/${o.quotation.id}`} className="text-accent-strong hover:underline">{o.quotation.no} rev {o.quotation.revision}</Link>],
+              ["Quotation", !o.quotation ? "Direct order" : <Link key="q" href={`/gifts/quotations/${o.quotation.id}`} className="text-accent-strong hover:underline">{o.quotation.no} rev {o.quotation.revision}</Link>],
               ["Inquiry", o.inquiry && <Link key="i" href={`/gifts/inquiries/${o.inquiry.id}`} className="text-accent-strong hover:underline">{o.inquiry.no}</Link>],
               ["Deliver to", o.deliveryAddress],
               ["Notes", o.notes],
@@ -234,10 +257,10 @@ function OrderView({ order: o, reload }: { order: Order; reload: () => void }) {
 
         <Tabs tabs={tabs} value={tab} onChange={setTab} label="Order sections">
           {tab === "lines" && <LinesTab order={o} />}
-          {tab === "purchasing" && <PurchasingTab order={o} onExpense={can("purchase:create") && open ? () => setDialog("expense") : undefined} />}
+          {tab === "purchasing" && <PurchasingTab order={o} onExpense={can("purchase:create") && open && released ? () => setDialog("expense") : undefined} />}
           {tab === "deliveries" && <DeliveriesTab order={o} />}
           {tab === "billing" && <BillingTab order={o} />}
-          {tab === "profit" && seesProfit && <ProfitTab order={o} onExpense={can("purchase:create") && open ? () => setDialog("expense") : undefined} />}
+          {tab === "profit" && seesProfit && <ProfitTab order={o} onExpense={can("purchase:create") && open && released ? () => setDialog("expense") : undefined} />}
           {tab === "notes" && (
             <div className="grid gap-4 lg:grid-cols-2">
               <Activities entityType="GIFT_ORDER" entityId={o.id} />
@@ -259,12 +282,14 @@ function OrderView({ order: o, reload }: { order: Order; reload: () => void }) {
         </Tabs>
       </div>
 
+      {dialog === "release" && <ReasonDialog title={`Release ${o.no}`} label="Note for the team. Buying, delivery and billing can start after the release." optional confirm="Release order" tone="primary" onClose={(note) => { setDialog(null); if (note !== undefined) void act("release", () => post(`/api/gifts/orders/${o.id}/release`, { note: note || null }), "Order released").then(reload); }} />}
+      {dialog === "advance" && <AdvanceDialog orderId={o.id} toPay={o.billing.toPay} onClose={done} />}
       {dialog === "details" && <OrderDetailsDialog order={o} onClose={done} />}
       {dialog === "purchase" && <PurchaseDialog orderId={o.id} lines={o.items} onClose={done} />}
       {dialog === "reserve" && <ReserveDialog orderId={o.id} lines={o.items} onClose={done} />}
       {dialog === "expense" && <ExpenseDialog orderId={o.id} lines={o.items} onClose={done} />}
       {dialog === "deliver" && <DeliveryDialog orderId={o.id} lines={o.items} address={o.deliveryAddress} onClose={(id) => { done(id); if (id) router.push(`/gifts/deliveries/${id}`); }} />}
-      {dialog === "invoice" && <InvoiceDialog orderId={o.id} lines={o.items} creditDays={o.creditDays} vatPct={o.vatPct} orderDiscount={o.totals.discount} discountGiven={o.invoices.filter((i) => i.status !== "CANCELLED").reduce((t, i) => t + i.discount, 0)} onClose={(id) => { done(id); if (id) router.push(`/gifts/invoices/${id}`); }} />}
+      {dialog === "invoice" && <InvoiceDialog orderId={o.id} lines={o.items} creditDays={o.creditDays} advance={o.billing.advance} vatPct={o.vatPct} orderDiscount={o.totals.discount} discountGiven={o.invoices.filter((i) => i.status !== "CANCELLED").reduce((t, i) => t + i.discount, 0)} onClose={(id) => { done(id); if (id) router.push(`/gifts/invoices/${id}`); }} />}
       {dialog === "close" && (
         <ReasonDialog
           title="Close order"
@@ -291,13 +316,14 @@ function progressOf(o: Order) {
   const ready = sum((l) => Math.min(l.orderedQty, l.reservedQty + l.deliveredQty));
   const full = (n: number) => n + 1e-9 >= ordered;
   const of = (n: number) => (full(n) ? undefined : `${qty(n)} of ${qty(ordered)}`);
-  const paid = full(invoiced) && o.billing.outstanding <= 0;
+  const paid = o.billing.paymentStatus === "PAID";
   const steps = [
     { label: "Order confirmed", done: true, detail: date(o.date) },
+    { label: "Released", done: !!o.releasedAt, detail: o.releasedBy ?? undefined },
     { label: "Goods ready", done: full(ready), detail: of(ready) },
     { label: "Delivered", done: full(delivered), detail: of(delivered) },
     { label: "Invoiced", done: full(invoiced), detail: of(invoiced) },
-    { label: "Paid", done: paid, detail: o.billing.outstanding > 0 ? `${money(o.billing.outstanding)} due` : undefined },
+    { label: "Paid", done: paid, detail: paid ? undefined : [o.billing.paidPct > 0 && `${o.billing.paidPct}% paid`, o.billing.outstanding > 0 && `${money(o.billing.outstanding)} due`].filter(Boolean).join(" · ") || undefined },
   ];
   return { steps, ordered, ready, delivered, reserved, invoiced, paid, allReady: full(ready), allInvoiced: full(invoiced) };
 }
@@ -312,6 +338,7 @@ interface Next {
 
 /** The one thing to do now. The other actions stay available at the top of the page. */
 function nextStep(o: Order, p: ReturnType<typeof progressOf>): Next {
+  if (!o.releasedAt) return { text: "a manager releases the order. Then goods can be bought, delivered and billed.", label: "Release", permission: "gifts:approve", dialog: "release" };
   if (p.reserved > 0) return { text: `${qty(p.reserved)} pieces are in stock for this order and can be delivered.`, label: "Deliver", permission: "inventory:create", dialog: "deliver" };
   if (p.delivered > p.invoiced) return { text: `${qty(p.delivered - p.invoiced)} delivered pieces are not billed yet.`, label: "Create invoice", permission: "finance:create", dialog: "invoice" };
   if (!p.allReady) {
@@ -321,7 +348,7 @@ function nextStep(o: Order, p: ReturnType<typeof progressOf>): Next {
     return { text: `${qty(p.ordered - p.ready)} pieces are still needed. Buy them, or reserve them if they are in stock.`, label: "Buy goods", permission: "purchase:create", dialog: "purchase" };
   }
   if (!p.allInvoiced) return { text: "bill the customer for the rest of the order.", label: "Create invoice", permission: "finance:create", dialog: "invoice" };
-  if (!p.paid) return { text: `the customer still has to pay ${money(o.billing.outstanding)}.`, label: "Record payment", permission: "finance:view", href: "/finance/receipts" };
+  if (!p.paid) return { text: `the customer still has to pay ${money(o.billing.outstanding)}.`, label: "Record payment", permission: "finance:view", href: `/finance/receipts?customerId=${o.customer.id}&invoiceId=${o.invoices.find((i) => i.outstanding > 0)?.id ?? ""}` };
   return { text: "everything is delivered and paid. Close the order.", label: "Close order", permission: "gifts:approve", dialog: "close" };
 }
 
@@ -444,7 +471,7 @@ function DeliveriesTab({ order: o }: { order: Order }) {
       {o.deliveries.length === 0 ? (
         <p className="p-4 text-[13px] text-ink-faint">Nothing delivered yet.</p>
       ) : (
-        <LineTable head={["Challan", "Date", "From", "Quantity", "Received by"]}>
+        <LineTable head={["Challan", "Date", "From", "Quantity", "Received by", "Proof of delivery"]}>
           {o.deliveries.map((d) => (
             <tr key={d.id}>
               <Td>
@@ -457,6 +484,7 @@ function DeliveriesTab({ order: o }: { order: Order }) {
               <Td>{d.warehouse.name}</Td>
               <Td num>{qty(d.qty)}</Td>
               <Td>{d.receivedBy ?? "—"}</Td>
+              <Td><Link href={`/gifts/deliveries/${d.id}`} className={cn("hover:underline", d.proofs ? "text-accent-strong" : "text-warning")}>{d.proofs ? `${d.proofs} file${d.proofs === 1 ? "" : "s"}` : "Attach proof"}</Link></Td>
             </tr>
           ))}
         </LineTable>
@@ -494,6 +522,22 @@ function BillingTab({ order: o }: { order: Order }) {
           </LineTable>
         )}
       </Panel>
+      {o.advances.length > 0 && (
+        <Panel title="Advances received" flush>
+          <LineTable head={["Receipt", "Date", "Method", "Received", "Used on invoices", "Left"]}>
+            {o.advances.map((a) => (
+              <tr key={a.id}>
+                <Td className="font-mono text-xs font-semibold">{a.no}</Td>
+                <Td>{date(a.date)}</Td>
+                <Td>{humanize(a.method)}{a.reference ? ` · ${a.reference}` : ""}</Td>
+                <Td num>{money(a.amount)}</Td>
+                <Td num>{money(a.applied)}</Td>
+                <Td num>{money(a.unapplied)}</Td>
+              </tr>
+            ))}
+          </LineTable>
+        </Panel>
+      )}
       {o.creditNotes.length > 0 && (
         <Panel title="Credit notes" flush>
           <LineTable head={["Credit note", "Date", "Invoice", "Reason", "Amount"]}>

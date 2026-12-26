@@ -13,16 +13,24 @@ export interface ApprovalLimits {
   /** null = this level is not used. */
   gmMarginPct: number | null;
   ownerMarginPct: number | null;
+  /** Stages every quotation passes, whatever its margin (0–3). */
+  quotationStages: number;
   /** 0 = this level is not used. */
   poApprovalLimit: number;
   poGmLimit: number;
   poOwnerLimit: number;
 }
 
-/** Levels a quotation needs: each one whose margin limit a line is below, after the discount. */
+/** Levels the margin of a quotation needs: each one whose margin limit a line is below, after the discount. */
 export function quotationLevels(limits: Pick<ApprovalLimits, "minMarginPct" | "gmMarginPct" | "ownerMarginPct">, items: Parameters<typeof lowMarginCount>[0], discount: unknown): ApproverRole[] {
   const pct = { BUSINESS_MANAGER: limits.minMarginPct, GENERAL_MANAGER: limits.gmMarginPct, OWNER: limits.ownerMarginPct };
   return APPROVER_ROLES.filter((role) => pct[role] !== null && lowMarginCount(items, discount, pct[role]!) > 0);
+}
+
+/** Stages a submitted quotation goes through: the fixed ones, and those its margin needs. */
+export function submitLevels(limits: Pick<ApprovalLimits, "minMarginPct" | "gmMarginPct" | "ownerMarginPct" | "quotationStages">, items: Parameters<typeof lowMarginCount>[0], discount: unknown): ApproverRole[] {
+  const byMargin = quotationLevels(limits, items, discount);
+  return APPROVER_ROLES.filter((role, i) => i < limits.quotationStages || byMargin.includes(role));
 }
 
 /** Levels a purchase order needs: each one whose amount limit it is above. */

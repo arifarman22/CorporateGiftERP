@@ -32,16 +32,16 @@ interface OpenItems {
 }
 
 function useOpenItems(customerId: string, version = 0) {
-  const [items, setItems] = useState<OpenItems | null>(null);
+  const [items, setItems] = useState<{ of: string; data: OpenItems } | null>(null);
   useEffect(() => {
     if (!customerId) return;
     let cancelled = false;
-    apiRequest<OpenItems>(`/api/finance/customers/${customerId}/open-items`).then((d) => !cancelled && setItems(d), () => undefined);
+    apiRequest<OpenItems>(`/api/finance/customers/${customerId}/open-items`).then((d) => !cancelled && setItems({ of: customerId, data: d }), () => undefined);
     return () => {
       cancelled = true;
     };
   }, [customerId, version]);
-  return customerId ? items : null;
+  return items?.of === customerId ? items.data : null;
 }
 
 export default function ReceiptsPage() {
@@ -91,13 +91,15 @@ function ReceiptDialog({ customerId: initialCustomer, invoiceId, onClose }: { cu
   const { pending, act } = useAction();
   const [f, setF] = useState({ customerId: initialCustomer, date: todayIso(), amount: "", method: "BANK", reference: "", notes: "" });
   const open = useOpenItems(f.customerId);
-  const [alloc, setAlloc] = useState<Record<string, string>>({});
+  /** The split as typed; null = by itself, for whatever amount is entered. */
+  const [typed, setAlloc] = useState<Record<string, string> | null>(null);
   const amount = Number(f.amount) || 0;
+  const alloc = typed ?? autoAllocate(amount);
   const applied = Object.values(alloc).reduce((t, v) => t + (Number(v) || 0), 0);
 
   /** Oldest invoices first (or the one we came from). */
   function autoAllocate(total: number) {
-    if (!open) return;
+    if (!open) return {};
     let left = total;
     const ordered = [...open.invoices].sort((a, b) => (a.id === invoiceId ? -1 : b.id === invoiceId ? 1 : 0));
     const next: Record<string, string> = {};
@@ -106,7 +108,7 @@ function ReceiptDialog({ customerId: initialCustomer, invoiceId, onClose }: { cu
       next[inv.id] = take > 0 ? String(Math.round(take * 100) / 100) : "";
       left -= take;
     }
-    setAlloc(next);
+    return next;
   }
 
   return (
@@ -123,7 +125,7 @@ function ReceiptDialog({ customerId: initialCustomer, invoiceId, onClose }: { cu
       footer={
         <>
           <Button onClick={() => onClose(false)}>Cancel</Button>
-          <Button type="submit" variant="primary" loading={pending === "save"} disabled={amount > 0 && applied > amount + 0.009}>
+          <Button type="submit" variant="primary" loading={pending === "save"} disabled={(!!f.customerId && !open) || (amount > 0 && applied > amount + 0.009)}>
             Save receipt
           </Button>
         </>
@@ -131,9 +133,9 @@ function ReceiptDialog({ customerId: initialCustomer, invoiceId, onClose }: { cu
     >
       <div className="flex flex-col gap-4">
         <FieldGrid className="lg:grid-cols-3">
-          <SearchSelectField label="Customer" required value={f.customerId} options={[{ value: "", label: "Choose a customer" }, ...options(lookups?.customers)]} onChange={(e) => { setF({ ...f, customerId: e.target.value }); setAlloc({}); }} />
+          <SearchSelectField label="Customer" required value={f.customerId} options={[{ value: "", label: "Choose a customer" }, ...options(lookups?.customers)]} onChange={(e) => { setF({ ...f, customerId: e.target.value }); setAlloc(null); }} />
           <TextField label="Date" type="date" required value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
-          <TextField label="Amount received (BDT)" required {...POSITIVE} inputMode="decimal" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} onBlur={() => Object.keys(alloc).length === 0 && autoAllocate(amount)} />
+          <TextField label="Amount received (BDT)" required {...POSITIVE} inputMode="decimal" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} />
           <SelectField label="Received by" required value={f.method} options={PAYMENT_METHODS} onChange={(e) => setF({ ...f, method: e.target.value })} />
           <TextField label="Reference" value={f.reference} onChange={(e) => setF({ ...f, reference: e.target.value })} hint="Cheque, transfer or transaction no." />
           <TextAreaField label="Notes" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} rows={1} />
@@ -142,7 +144,7 @@ function ReceiptDialog({ customerId: initialCustomer, invoiceId, onClose }: { cu
           <>
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-semibold text-ink">Apply to invoices</h3>
-              <Button size="sm" onClick={() => autoAllocate(amount)} disabled={!open || amount <= 0}>
+              <Button size="sm" onClick={() => setAlloc(null)} disabled={!open || amount <= 0}>
                 Apply oldest first
               </Button>
             </div>
@@ -159,7 +161,7 @@ function ReceiptDialog({ customerId: initialCustomer, invoiceId, onClose }: { cu
                     <Td>{inv.dueDate ? date(inv.dueDate) : "—"}</Td>
                     <Td num>{money(inv.outstanding)}</Td>
                     <Td>
-                      <input aria-label={`Apply to ${inv.no}`} inputMode="decimal" className="h-9 w-28 rounded border border-line-strong bg-surface px-2 text-right text-[13px] tabular-nums" value={alloc[inv.id] ?? ""} onChange={(e) => setAlloc((a) => ({ ...a, [inv.id]: e.target.value }))} />
+                      <input aria-label={`Apply to ${inv.no}`} inputMode="decimal" className="h-9 w-28 rounded border border-line-strong bg-surface px-2 text-right text-[13px] tabular-nums" value={alloc[inv.id] ?? ""} onChange={(e) => setAlloc({ ...alloc, [inv.id]: e.target.value })} />
                     </Td>
                   </tr>
                 ))}

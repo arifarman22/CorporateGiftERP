@@ -70,7 +70,7 @@ function InquiryRecords({ f, onClose }: { f: DashboardFilters; onClose: () => vo
         {(all) => (
           <Rows
             rows={all.filter(match)}
-            head={["Inquiry", "Date", "Customer", "Employee", "Quote due", "Status"]}
+            head={["Inquiry", "Date", "Customer", "Employee", "Quotation Submission Due", "Status"]}
             row={(r) => (
               <tr key={r.id} className="hover:bg-grid-hover">
                 <RecordLink href={`/gifts/inquiries/${r.id}`} no={r.no} />

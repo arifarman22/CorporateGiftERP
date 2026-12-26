@@ -7,7 +7,7 @@ import { useState } from "react";
 import { PrintDoc, PrintTable } from "@/components/erp/print-doc";
 import { ReasonDialog } from "@/components/erp/reason-dialog";
 import { Activities, Attachments } from "@/components/erp/record-extras";
-import { date, Facts, LineTable, Loaded, money, Panel, post, qty, Stat, Status, Td, useAction, useApi } from "@/components/erp/kit";
+import { date, Facts, LineTable, Loaded, money, Panel, pct, post, qty, Stat, Status, Td, useAction, useApi } from "@/components/erp/kit";
 import { options, useLookups } from "@/components/erp/lookups";
 import { PageContainer, PageHead } from "@/components/layout/page";
 import { Button, buttonClasses } from "@/components/ui/button";
@@ -38,6 +38,8 @@ interface Invoice {
   paid: number;
   credited: number;
   outstanding: number;
+  cancellable: boolean;
+  impact: { entry: { id: string; no: string; lines: { id: string; debit: number; credit: number; account: { code: string; name: string } }[] } | null; orderTotal: number; invoiced: number; toInvoice: number; customerDue: number };
   approvals: { id: string; action: string; reason: string | null; userName: string }[];
 }
 
@@ -79,7 +81,7 @@ function InvoiceView({ inv, reload }: { inv: Invoice; reload: () => void }) {
                     Credit note
                   </Button>
                 )}
-                {live && inv.paid === 0 && inv.credited === 0 && can("finance:approve") && (
+                {inv.cancellable && can("finance:approve") && (
                   <Button variant="ghost" loading={pending === "cancel"} onClick={() => setDialog("cancel")}>
                     <Ban aria-hidden="true" className="size-3.5" />
                     Cancel invoice
@@ -109,6 +111,31 @@ function InvoiceView({ inv, reload }: { inv: Invoice; reload: () => void }) {
                 ]}
               />
             </Panel>
+            {live && (
+              <Panel title="Impact of this invoice" flush>
+                <div className="p-4">
+                  <Facts
+                    items={[
+                      ["Order value", money(inv.impact.orderTotal)],
+                      ["Invoiced on the order", `${money(inv.impact.invoiced)} (${pct(inv.impact.orderTotal ? (inv.impact.invoiced / inv.impact.orderTotal) * 100 : 0)})`],
+                      ["Still to invoice", money(inv.impact.toInvoice)],
+                      ["Customer owes now, all invoices", money(inv.impact.customerDue)],
+                    ]}
+                  />
+                </div>
+                {inv.impact.entry && (
+                  <LineTable head={[<Link key="j" href={`/finance/journals/${inv.impact.entry.id}`} className="hover:underline">Ledger entry {inv.impact.entry.no}</Link>, "Debit", "Credit"]}>
+                    {inv.impact.entry.lines.map((l) => (
+                      <tr key={l.id}>
+                        <Td>{l.account.name}</Td>
+                        <Td num>{l.debit ? money(l.debit) : "—"}</Td>
+                        <Td num>{l.credit ? money(l.credit) : "—"}</Td>
+                      </tr>
+                    ))}
+                  </LineTable>
+                )}
+              </Panel>
+            )}
             <Panel title="Items" flush>
               <LineTable head={["#", "Item", "Qty", "Unit price", "Amount"]}>
                 {inv.items.map((i) => (

@@ -17,7 +17,7 @@ type Ctx = { params: Promise<{ id: string; action: string }> };
 
 /**
  * POST /api/gifts/quotations/:id/submit | decide | send | revise | reject | accept
- * - submit: draft → approved, or pending approval when under the minimum margin
+ * - submit: draft → pending approval in stages, or approved when no stage is needed
  * - decide: { approve, reason } — owner / GM approval (gifts:approve)
  * - send, revise (new version), reject { reason } (customer said no), accept { customerPoNo, … } → sales order
  */

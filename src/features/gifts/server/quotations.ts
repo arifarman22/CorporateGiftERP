@@ -3,29 +3,31 @@ import { getGiftsSettings } from "@/features/admin/settings";
 import { approvalOf, cancelApproval, decideApproval, openApproval } from "@/features/approvals/server";
 import { notify } from "@/features/notifications/server";
 import { badRequest, notFound } from "@/lib/api/errors";
-import { approverRank, quotationLevels } from "@/lib/approval-levels";
+import { approverRank, quotationLevels, submitLevels } from "@/lib/approval-levels";
 import { recordApproval } from "@/lib/approvals";
 import type { Actor } from "@/lib/auth/actor";
-import { DOC, nextDocNo, nextMasterCode } from "@/lib/doc-no";
-import { lowMarginCount, marginOf, markupOf, num, priceForMargin, priceForMarkup, round2 } from "@/lib/money";
+import { DOC, nextDocNo } from "@/lib/doc-no";
+import { lowMarginCount, marginOf, markupOf, num, priceForMargin, priceForMarkup, round2, round4 } from "@/lib/money";
 import { ROLE_LABELS } from "@/lib/permissions";
 import { db, transaction, type Tx } from "@/lib/prisma/client";
 import { amount, dateField, optionalDate, optionalText, uuid } from "@/lib/validation";
 import { unitCostOf } from "./inquiries";
-import { assertNewPo } from "./orders";
+import { assertNewPo, productFor } from "./orders";
 
 /** Written on a quotation when it goes to the customer; the daily report counts these. */
 export const SENT_EVENT = "Sent to customer";
 
 const today = () => new Date(new Date().toISOString().slice(0, 10));
 
-export function quotationTotals(q: { discount: unknown; vatPct: unknown; items: { qty: unknown; unitPrice: unknown; unitCost: unknown }[] }) {
+export function quotationTotals(q: { discount: unknown; vatPct: unknown; aitPct?: unknown; items: { qty: unknown; unitPrice: unknown; unitCost: unknown }[] }) {
   const subtotal = round2(q.items.reduce((t, i) => t + num(i.qty) * num(i.unitPrice), 0));
   const cost = round2(q.items.reduce((t, i) => t + num(i.qty) * num(i.unitCost), 0));
   const discount = num(q.discount);
   const net = round2(subtotal - discount);
   const vat = round2((net * num(q.vatPct)) / 100);
-  return { subtotal, discount, net, vat, total: round2(net + vat), cost, profit: round2(net - cost), marginPct: marginOf(net, cost), markupPct: markupOf(net, cost) };
+  // The customer keeps back AIT (and the VAT) and gives certificates for them.
+  const ait = round2((net * num(q.aitPct)) / 100);
+  return { subtotal, discount, net, vat, total: round2(net + vat), ait, receivable: round2(net - ait), cost, profit: round2(net - cost), marginPct: marginOf(net, cost), markupPct: markupOf(net, cost) };
 }
 
 /** Sent quotations past their validity become Expired (checked whenever quotations are read). */
@@ -61,7 +63,9 @@ export async function getQuotation(id: string) {
     getGiftsSettings(),
   ]);
   const lowMarginLines = lowMarginCount(q.items, q.discount, settings.minMarginPct);
-  return { ...q, totals: quotationTotals(q), revisions, approvals, approval, minMarginPct: settings.minMarginPct, approvalLimits: { minMarginPct: settings.minMarginPct, gmMarginPct: settings.gmMarginPct, ownerMarginPct: settings.ownerMarginPct }, lowMarginLines };
+  const aitPct = q.aitPct === null ? settings.aitPct : num(q.aitPct);
+  const { minMarginPct, gmMarginPct, ownerMarginPct, quotationStages, defaultMarginPct, defaultTerms } = settings;
+  return { ...q, aitPct, totals: quotationTotals({ ...q, aitPct }), revisions, approvals, approval, minMarginPct, defaultMarginPct, defaultTerms, approvalLimits: { minMarginPct, gmMarginPct, ownerMarginPct, quotationStages }, lowMarginLines };
 }
 
 export const newQuotationSchema = z.object({
@@ -73,17 +77,23 @@ function priced(unitCost: number, unitPrice: number) {
   return { unitCost, unitPrice, marginPct: marginOf(unitPrice, unitCost), markupPct: markupOf(unitPrice, unitCost) };
 }
 
-/** Prices every costed inquiry item by margin or markup and opens a draft quotation. */
+/**
+ * Prices every costed inquiry item by margin or markup and opens a draft quotation. The price of
+ * samples marked for it is part of the cost, shared over the items by value.
+ */
 export async function createQuotationFromInquiry(inquiryId: string, input: z.infer<typeof newQuotationSchema>, actor: Actor) {
   const settings = await getGiftsSettings();
-  const inquiry = await db().giftInquiry.findUnique({ where: { id: inquiryId }, include: { items: { orderBy: { lineNo: "asc" } }, customer: { select: { paymentTerms: true } } } });
+  const inquiry = await db().giftInquiry.findUnique({ where: { id: inquiryId }, include: { items: { orderBy: { lineNo: "asc" } }, customer: { select: { paymentTerms: true } }, samples: { where: { addToPrice: true }, select: { cost: true } } } });
   if (!inquiry) throw notFound("Inquiry");
   if (inquiry.status === "WON" || inquiry.status === "LOST") throw badRequest("This inquiry is closed.");
   const pct = input.pct ?? settings.defaultMarginPct;
+  const samplePrice = inquiry.samples.reduce((t, s) => t + num(s.cost), 0);
+  const goodsCost = inquiry.items.reduce((t, i) => t + num(i.qty) * unitCostOf(i), 0);
   const items = inquiry.items.map((item) => {
-    const unitCost = unitCostOf(item);
+    const sampleCost = goodsCost > 0 ? round4((samplePrice * unitCostOf(item)) / goodsCost) : 0;
+    const unitCost = round4(unitCostOf(item) + sampleCost);
     const unitPrice = input.pricingMethod === "MARGIN" ? priceForMargin(unitCost, pct) : priceForMarkup(unitCost, pct);
-    return { lineNo: item.lineNo, inquiryItemId: item.id, productId: item.productId, description: item.description, qty: item.qty, ...priced(unitCost, unitPrice) };
+    return { lineNo: item.lineNo, inquiryItemId: item.id, productId: item.productId, description: item.description, qty: item.qty, sampleCost, ...priced(unitCost, unitPrice) };
   });
   const uncosted = inquiry.items.filter((_, i) => items[i].unitCost <= 0).map((i) => i.description);
   if (uncosted.length) throw badRequest(`Cost these items first (select a supplier offer or enter the purchase cost): ${uncosted.join(", ")}.`);
@@ -98,6 +108,7 @@ export async function createQuotationFromInquiry(inquiryId: string, input: z.inf
         validUntil: new Date(date.getTime() + settings.quotationValidityDays * 86_400_000),
         pricingMethod: input.pricingMethod,
         vatPct: settings.defaultVatPct,
+        aitPct: settings.aitPct,
         terms: settings.defaultTerms,
         paymentTerms: inquiry.customer.paymentTerms,
         createdBy: actor.id,
@@ -113,6 +124,7 @@ export const quotationUpdateSchema = z.object({
   pricingMethod: z.enum(["MARGIN", "MARKUP"]),
   discount: amount.default(0),
   vatPct: z.coerce.number().min(0).max(100).default(0),
+  aitPct: z.coerce.number().min(0).max(99).optional(),
   terms: optionalText,
   paymentTerms: optionalText,
   notes: optionalText,
@@ -138,20 +150,20 @@ export async function updateQuotation(id: string, input: z.infer<typeof quotatio
   });
 }
 
-/** Draft → Approved, or → Pending approval (one or more levels) when a line is under the minimum margin after the discount. */
+/** Draft → Pending approval in the stages from Settings and those its margin needs, or → Approved when there are none. */
 export async function submitQuotation(id: string, actor: Actor) {
   const settings = await getGiftsSettings();
   return transaction(async (tx) => {
     const q = await tx.giftQuotation.findUnique({ where: { id }, include: { items: true, customer: { select: { name: true } } } });
     if (!q) throw notFound("Quotation");
     if (q.status !== "DRAFT") throw badRequest("Only a draft can be submitted.");
-    const levels = quotationLevels(settings, q.items, q.discount);
+    const levels = submitLevels(settings, q.items, q.discount);
     if (levels.length) {
       const low = lowMarginCount(q.items, q.discount, settings.minMarginPct);
-      await openApproval(tx, actor, { entityType: "GIFT_QUOTATION", entityId: id, docNo: `${q.no} rev ${q.revision}`, party: q.customer.name, action: "Low margin", reason: `${low} line(s) below the ${settings.minMarginPct}% minimum margin after discount`, levels });
+      await openApproval(tx, actor, { entityType: "GIFT_QUOTATION", entityId: id, docNo: `${q.no} rev ${q.revision}`, party: q.customer.name, action: "Price approval", reason: low ? `${low} line(s) below the ${settings.minMarginPct}% minimum margin after discount` : "Prices and terms before they go to the customer", levels });
       return tx.giftQuotation.update({ where: { id }, data: { status: "PENDING_APPROVAL", approvedBy: null } });
     }
-    await recordApproval(tx, actor, { entityType: "GIFT_QUOTATION", entityId: id, action: "Low margin", decision: "DONE", reason: "Margins within policy" });
+    await recordApproval(tx, actor, { entityType: "GIFT_QUOTATION", entityId: id, action: "Price approval", decision: "DONE", reason: "Margins within policy" });
     return tx.giftQuotation.update({ where: { id }, data: { status: "APPROVED", approvedBy: "Policy" } });
   });
 }
@@ -164,7 +176,7 @@ export async function decideQuotation(id: string, input: z.infer<typeof decision
     const q = await tx.giftQuotation.findUnique({ where: { id }, select: { status: true } });
     if (!q) throw notFound("Quotation");
     if (q.status !== "PENDING_APPROVAL") throw badRequest("This quotation is not waiting for approval.");
-    const result = await decideApproval(tx, actor, { entityType: "GIFT_QUOTATION", entityId: id }, { ...input, action: "Low margin" });
+    const result = await decideApproval(tx, actor, { entityType: "GIFT_QUOTATION", entityId: id }, { ...input, action: "Price approval" });
     if (result === "PENDING") return { id, status: q.status };
     // A rejected approval sends the version back to draft so the prices can be changed.
     return tx.giftQuotation.update({ where: { id }, data: input.approve ? { status: "APPROVED", approvedBy: actor.name } : { status: "DRAFT" } });
@@ -176,7 +188,7 @@ export async function sendQuotation(id: string, actor: Actor) {
     const q = await tx.giftQuotation.findUnique({ where: { id } });
     if (!q) throw notFound("Quotation");
     if (q.status === "DRAFT") throw badRequest("Submit the quotation for approval first.");
-    if (q.status === "PENDING_APPROVAL") throw badRequest("The low margin is still waiting for approval.");
+    if (q.status === "PENDING_APPROVAL") throw badRequest("This quotation is still waiting for approval.");
     if (q.status !== "APPROVED") throw badRequest("Only an approved quotation can be sent.");
     await tx.giftInquiry.update({ where: { id: q.inquiryId }, data: { status: "QUOTED" } });
     await recordApproval(tx, actor, { entityType: "GIFT_QUOTATION", entityId: id, action: SENT_EVENT, decision: "DONE" });
@@ -238,15 +250,6 @@ export const acceptSchema = z.object({
   items: z.array(z.object({ id: uuid, qty: z.coerce.number().min(0), unitPrice: amount })).optional(),
 });
 
-/** Gift lines typed as free text become catalogue products when the order is confirmed. */
-async function productFor(tx: Tx, item: { productId: string | null; description: string; unitCost: unknown; unitPrice: unknown }) {
-  if (item.productId) return item.productId;
-  const product = await tx.product.create({
-    data: { sku: await nextMasterCode(tx, DOC.PRODUCT), name: item.description.slice(0, 190), category: "Corporate Gifts", standardCost: round2(num(item.unitCost)), sellingPrice: round2(num(item.unitPrice)) },
-  });
-  return product.id;
-}
-
 /**
  * The quotation lines as the customer's PO confirms them. A PO that differs from the quotation
  * is recorded, and may not go under the minimum margin without the right to approve that.
@@ -282,7 +285,7 @@ async function confirmedLines<T extends { id: string; description: string; qty: 
 /** Customer accepted this revision: it becomes a sales order (as on the customer's PO) and the inquiry is won. */
 export async function acceptQuotation(id: string, input: z.infer<typeof acceptSchema>, actor: Actor) {
   return transaction(async (tx) => {
-    const q = await tx.giftQuotation.findUnique({ where: { id }, include: { items: { orderBy: { lineNo: "asc" } }, order: true, inquiry: { select: { ownerId: true } }, customer: { select: { name: true, deliveryAddress: true } } } });
+    const q = await tx.giftQuotation.findUnique({ where: { id }, include: { items: { orderBy: { lineNo: "asc" } }, order: true, inquiry: { select: { ownerId: true, ownerName: true } }, customer: { select: { name: true, deliveryAddress: true } } } });
     if (!q) throw notFound("Quotation");
     if (q.status !== "SENT") throw badRequest(q.status === "EXPIRED" ? "This quotation has expired; make a new revision." : "Only a sent quotation can be accepted.");
     if (q.order) throw badRequest(`Order ${q.order.no} already exists for this quotation.`);
@@ -295,7 +298,7 @@ export async function acceptQuotation(id: string, input: z.infer<typeof acceptSc
         await tx.giftQuotationItem.update({ where: { id: item.id }, data: { productId } });
         if (item.inquiryItemId) await tx.giftInquiryItem.update({ where: { id: item.inquiryItemId }, data: { productId } });
       }
-      items.push({ lineNo: item.lineNo, productId, description: item.description, qty: item.qty, unitPrice: item.unitPrice, estUnitCost: item.unitCost });
+      items.push({ lineNo: item.lineNo, productId, description: item.description, qty: item.qty, unitPrice: item.unitPrice, estUnitCost: item.unitCost, estSampleCost: item.sampleCost });
     }
     await tx.giftQuotation.update({ where: { id }, data: { status: "ACCEPTED" } });
     await tx.giftInquiry.update({ where: { id: q.inquiryId }, data: { status: "WON" } });
@@ -307,8 +310,11 @@ export async function acceptQuotation(id: string, input: z.infer<typeof acceptSc
         customerId: q.customerId,
         inquiryId: q.inquiryId,
         quotationId: q.id,
+        ownerId: q.inquiry.ownerId,
+        ownerName: q.inquiry.ownerName,
         discount: q.discount,
         vatPct: q.vatPct,
+        aitPct: q.aitPct,
         paymentTerms: q.paymentTerms,
         createdBy: actor.id,
         customerPoNo: input.customerPoNo,
@@ -320,7 +326,7 @@ export async function acceptQuotation(id: string, input: z.infer<typeof acceptSc
         items: { create: items },
       },
     });
-    await notify(tx, actor, { users: [q.inquiry.ownerId], roles: ["PROCUREMENT_OFFICER", "GENERAL_MANAGER", "OWNER"] }, { type: "ORDER", title: `New order ${order.no} from ${q.customer.name}`, body: `Quotation ${q.no} was accepted. Goods can be purchased now.`, href: `/gifts/orders/${order.id}` });
+    await notify(tx, actor, { users: [q.inquiry.ownerId], roles: ["BUSINESS_MANAGER", "GENERAL_MANAGER", "OWNER"] }, { type: "ORDER", title: `New order ${order.no} from ${q.customer.name}`, body: `Quotation ${q.no} was accepted. A manager has to release the order before work starts.`, href: `/gifts/orders/${order.id}` });
     return order;
   });
 }

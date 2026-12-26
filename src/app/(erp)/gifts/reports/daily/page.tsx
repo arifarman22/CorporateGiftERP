@@ -131,7 +131,7 @@ export default function DailyReportPage() {
             </Panel>
             {received.length > 0 && (
               <Panel title="Inquiries received" flush>
-                <LineTable head={["Inquiry", "Customer", "Employee", "Quotation due", "Status", "Quoted value"]}>
+                <LineTable head={["Inquiry", "Customer", "Employee", "Quotation Submission Due", "Status", "Quoted value"]}>
                   {received.map((r) => (
                     <tr key={r.id}>
                       <Td><Link href={`/gifts/inquiries/${r.id}`} className={LINK}>{r.no}</Link></Td>

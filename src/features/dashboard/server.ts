@@ -47,9 +47,7 @@ export async function dashboard(filter: DashboardFilter, role: string) {
     listReminders({ customerId: filter.customerId, ownerId: filter.ownerId, days: 7 }),
   ]);
   const quotations = quotationsAll.filter((q) => keep({ customer: q.customer, inquiryId: q.inquiryId }));
-  const orderIds = await db().giftOrder.findMany({ select: { id: true, inquiryId: true } });
-  const inquiryOf = new Map(orderIds.map((o) => [o.id, o.inquiryId]));
-  const orders = ordersAll.filter((o) => keep({ customer: o.customer, inquiryId: inquiryOf.get(o.id) }));
+  const orders = ordersAll.filter((o) => (!filter.customerId || o.customer.id === filter.customerId) && (!filter.ownerId || o.owner?.id === filter.ownerId));
 
   // ── Sales pipeline
   const periodInquiries = inquiries.filter((i) => inRange(i.date, filter));

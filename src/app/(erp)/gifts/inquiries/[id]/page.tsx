@@ -65,7 +65,8 @@ function InquiryView({ inq, reload, onEdit }: { inq: Inquiry; reload: () => void
   const [losing, setLosing] = useState(false);
   const open = OPEN.includes(inq.status);
   const editable = open && can("gifts:edit");
-  const estCost = inq.items.reduce((t, i) => t + i.qty * unitCost(i as never), 0);
+  const samplePrice = inq.samples.filter((s) => s.addToPrice).reduce((t, s) => t + s.cost, 0);
+  const estCost = inq.items.reduce((t, i) => t + i.qty * unitCost(i as never), 0) + samplePrice;
 
   const quote = inq.quotations.find((q) => q.status !== "SUPERSEDED");
   const order = inq.orders[0];
@@ -131,11 +132,11 @@ function InquiryView({ inq, reload, onEdit }: { inq: Inquiry; reload: () => void
               ["Contact", inq.contactPerson],
               ["Assigned employee", inq.ownerName],
               ["Inquiry date", date(inq.date)],
-              ["Quotation due", inq.dueDate ? date(inq.dueDate) : null],
+              ["Quotation Submission Due", inq.dueDate ? date(inq.dueDate) : null],
               ["Required delivery", inq.requiredBy ? date(inq.requiredBy) : null],
               ["Next follow-up", inq.followUpDate ? date(inq.followUpDate) : null],
               ["Customer budget", inq.budget !== null ? money(inq.budget) : null],
-              ["Estimated cost", money(estCost)],
+              ["Estimated cost", <span key="e">{money(estCost)}{samplePrice > 0 && <span className="block text-xs text-ink-faint">with sample price {money(samplePrice)}</span>}</span>],
             ]}
           />
           {inq.notes && <p className="mt-3 border-t border-line pt-3 text-[13px] whitespace-pre-wrap text-ink-muted">{inq.notes}</p>}
@@ -203,7 +204,7 @@ function QuoteDialog({ inquiryId, onClose }: { inquiryId: string; onClose: (quot
     <Dialog
       open
       title="Create quotation"
-      description="Every item is priced from its unit cost. You can change prices on the draft."
+      description="Every item is priced from its unit cost, with its share of the sample price. You can change prices on the draft."
       onClose={() => onClose()}
       onSubmit={async (e) => {
         e.preventDefault();
