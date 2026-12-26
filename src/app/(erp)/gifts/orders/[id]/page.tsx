@@ -14,8 +14,10 @@ import { PageContainer, PageHead } from "@/components/layout/page";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { DropdownMenu, type MenuItem } from "@/components/ui/dropdown-menu";
 import { Tabs } from "@/components/ui/tabs";
+import { useToast } from "@/components/ui/toast";
 import { useSession } from "@/lib/auth/session";
 import { cn } from "@/lib/cn";
+import { costTypeLabel } from "@/lib/cost-types";
 import { formatDateTime } from "@/lib/format";
 import type { Permission } from "@/lib/permissions";
 
@@ -33,6 +35,9 @@ interface ProfitLine {
   grossMarginPct: number;
   otherCost: number;
   contribution: number;
+  /** Share of rent, salary and bills. */
+  overhead: number;
+  netProfit: number;
 }
 interface Order {
   id: string;
@@ -58,15 +63,15 @@ interface Order {
   quotation: { id: string; no: string; revision: number } | null;
   items: OrderLine[];
   purchaseOrders?: { id: string; no: string; date: string; status: string; supplier: { name: string }; total: number; received: number; paid: number; due: number }[];
-  expenses?: { id: string; no: string; date: string; type: string; description: string | null; amount: number; paidFrom: string; supplier: { name: string } | null; orderItem: { description: string } | null; allocationBasis: string }[];
+  expenses?: { id: string; no: string; date: string; type: string; isDirect: boolean; description: string | null; amount: number; paidFrom: string; supplier: { name: string } | null; account: { name: string } | null; orderItem: { description: string } | null; allocationBasis: string }[];
   deliveries: { id: string; no: string; date: string; warehouse: { name: string }; qty: number; receivedBy: string | null; proofs: number }[];
-  advances: { id: string; no: string; date: string; amount: number; method: string; reference: string | null; applied: number; unapplied: number }[];
+  advances: { id: string; no: string; date: string; amount: number; method: string; account: { name: string } | null; reference: string | null; applied: number; unapplied: number }[];
   invoices: { id: string; no: string; date: string; dueDate: string | null; status: string; discount: number; total: number; paid: number; credited: number; outstanding: number }[];
   creditNotes: { id: string; no: string; date: string; total: number; reason: string; invoice: { no: string } }[];
   totals: { subtotal: number; discount: number; net: number; vat: number; total: number };
   billing: { invoicedTotal: number; received: number; credited: number; outstanding: number; advance: number; toPay: number; paymentStatus: string; paidPct: number };
   expected: { vat: number; ait: number; aitPct: number; amount: number; date: string | null };
-  profit?: { items: ProfitLine[]; order: ProfitLine & { estMarginPct: number; sampleCost: number; variance: number } };
+  profit?: { items: (ProfitLine & { soldQty: number; fullUnitCost: number | null })[]; order: ProfitLine & { estMarginPct: number; sampleCost: number; variance: number } };
   closeChecks?: string[];
   approvals: { id: string; action: string; decision: string; reason: string | null; userName: string; at: string }[];
 }
@@ -85,6 +90,7 @@ function OrderView({ order: o, reload }: { order: Order; reload: () => void }) {
   const { can } = useSession();
   const router = useRouter();
   const { pending, act } = useAction();
+  const toast = useToast();
   const [tab, setTab] = useState<Tab>("lines");
   const [dialog, setDialog] = useState<DialogName>(null);
   const open = OPEN.includes(o.status);
@@ -110,7 +116,8 @@ function OrderView({ order: o, reload }: { order: Order; reload: () => void }) {
 
   const tabs: { id: Tab; label: string; badge?: number }[] = [
     { id: "lines", label: "Lines" },
-    ...(o.purchaseOrders ? [{ id: "purchasing" as const, label: "Purchasing", badge: o.purchaseOrders.length }] : []),
+    // Buying starts when a manager confirmed (released) the order.
+    ...(o.purchaseOrders && (released || o.purchaseOrders.length > 0) ? [{ id: "purchasing" as const, label: "Purchasing", badge: o.purchaseOrders.length }] : []),
     { id: "deliveries", label: "Deliveries", badge: o.deliveries.length },
     { id: "billing", label: "Billing", badge: o.invoices.length },
     ...(seesProfit ? [{ id: "profit" as const, label: "Costs and profit" }] : []),
@@ -282,12 +289,12 @@ function OrderView({ order: o, reload }: { order: Order; reload: () => void }) {
         </Tabs>
       </div>
 
-      {dialog === "release" && <ReasonDialog title={`Release ${o.no}`} label="Note for the team. Buying, delivery and billing can start after the release." optional confirm="Release order" tone="primary" onClose={(note) => { setDialog(null); if (note !== undefined) void act("release", () => post(`/api/gifts/orders/${o.id}/release`, { note: note || null }), "Order released").then(reload); }} />}
+      {dialog === "release" && <ReasonDialog title={`Release ${o.no}`} label="Note for the team. Buying, delivery and billing can start after the release." optional confirm="Release order" tone="primary" onClose={(note) => { setDialog(null); if (note !== undefined) void act("release", () => post<{ drafted: string[] }>(`/api/gifts/orders/${o.id}/release`, { note: note || null }), "Order released").then((r) => { if (r?.drafted.length) toast.success(`Purchase orders made: ${r.drafted.join(", ")}. Purchasing checks and releases them.`); reload(); }); }} />}
       {dialog === "advance" && <AdvanceDialog orderId={o.id} toPay={o.billing.toPay} onClose={done} />}
       {dialog === "details" && <OrderDetailsDialog order={o} onClose={done} />}
       {dialog === "purchase" && <PurchaseDialog orderId={o.id} lines={o.items} onClose={done} />}
       {dialog === "reserve" && <ReserveDialog orderId={o.id} lines={o.items} onClose={done} />}
-      {dialog === "expense" && <ExpenseDialog orderId={o.id} lines={o.items} onClose={done} />}
+      {dialog === "expense" && <ExpenseDialog orderId={o.id} lines={o.items} used={o.expenses ?? []} onClose={done} />}
       {dialog === "deliver" && <DeliveryDialog orderId={o.id} lines={o.items} address={o.deliveryAddress} onClose={(id) => { done(id); if (id) router.push(`/gifts/deliveries/${id}`); }} />}
       {dialog === "invoice" && <InvoiceDialog orderId={o.id} lines={o.items} creditDays={o.creditDays} advance={o.billing.advance} vatPct={o.vatPct} orderDiscount={o.totals.discount} discountGiven={o.invoices.filter((i) => i.status !== "CANCELLED").reduce((t, i) => t + i.discount, 0)} onClose={(id) => { done(id); if (id) router.push(`/gifts/invoices/${id}`); }} />}
       {dialog === "close" && (
@@ -443,7 +450,7 @@ function ExpensesPanel({ order: o, onExpense }: { order: Order; onExpense?: () =
       }
     >
       {(o.expenses ?? []).length === 0 ? (
-        <p className="p-4 text-[13px] text-ink-faint">No printing, freight or other costs recorded.</p>
+        <p className="p-4 text-[13px] text-ink-faint">No printing, transport or other costs recorded.</p>
       ) : (
         <LineTable head={["No.", "Date", "Type", "For", "Supplier / paid from", "Amount"]}>
           {o.expenses!.map((e) => (
@@ -451,11 +458,12 @@ function ExpensesPanel({ order: o, onExpense }: { order: Order; onExpense?: () =
               <Td className="font-mono text-xs">{e.no}</Td>
               <Td>{date(e.date)}</Td>
               <Td>
-                {humanStatus(e.type)}
+                {costTypeLabel(e.type)}
+                {!e.isDirect && <span className="ml-1 text-xs text-ink-faint">(not in goods cost)</span>}
                 {e.description && <span className="block text-xs text-ink-faint">{e.description}</span>}
               </Td>
               <Td className="text-ink-muted">{e.orderItem?.description ?? `Shared by ${e.allocationBasis.toLowerCase()}`}</Td>
-              <Td className="text-ink-muted">{e.supplier?.name ?? humanStatus(e.paidFrom)}</Td>
+              <Td className="text-ink-muted">{e.paidFrom === "PAYABLE" ? `Owed to ${e.supplier?.name}` : `${e.account?.name ?? humanStatus(e.paidFrom)} (−)`}</Td>
               <Td num>{money(e.amount)}</Td>
             </tr>
           ))}
@@ -524,12 +532,12 @@ function BillingTab({ order: o }: { order: Order }) {
       </Panel>
       {o.advances.length > 0 && (
         <Panel title="Advances received" flush>
-          <LineTable head={["Receipt", "Date", "Method", "Received", "Used on invoices", "Left"]}>
+          <LineTable head={["Receipt", "Date", "Into account", "Received", "Used on invoices", "Left"]}>
             {o.advances.map((a) => (
               <tr key={a.id}>
-                <Td className="font-mono text-xs font-semibold">{a.no}</Td>
+                <Td><Link href={`/finance/receipts/${a.id}`} className="font-mono text-xs font-semibold text-accent-strong hover:underline">{a.no}</Link></Td>
                 <Td>{date(a.date)}</Td>
-                <Td>{humanize(a.method)}{a.reference ? ` · ${a.reference}` : ""}</Td>
+                <Td>{a.account ? `${a.account.name} (+)` : humanize(a.method)}{a.reference ? ` · ${a.reference}` : ""}</Td>
                 <Td num>{money(a.amount)}</Td>
                 <Td num>{money(a.applied)}</Td>
                 <Td num>{money(a.unapplied)}</Td>
@@ -557,7 +565,36 @@ function BillingTab({ order: o }: { order: Order }) {
   );
 }
 
-/** Blueprint §06: estimated vs actual gross profit and contribution (net profit needs overheads). */
+/** The way from the sales to the net profit, one line per step, so every figure can be checked by hand. */
+function CostWalk({ p }: { p: NonNullable<Order["profit"]>["order"] }) {
+  const other = p.otherCost - p.sampleCost;
+  const rows: [string, string, number, boolean?][] = [
+    ["Sales", "Invoiced without VAT, less discount and credit notes", p.revenue],
+    ["− Goods cost", "Delivered pieces × average purchase cost in stock", -p.goodsCost],
+    ["− Direct costs", "Printing, transport, carton … on this order", -p.directCost],
+    ["= Gross profit", "", p.grossProfit, true],
+    ["− Samples", "Samples made for the inquiry", -p.sampleCost],
+    ["− Other costs", "Costs marked as not part of the goods", -other],
+    ["= Order profit", "", p.contribution, true],
+    ["− Share of office cost", "Rent, salary and bills of the month, shared by sales", -p.overhead],
+    ["= Net profit", "", p.netProfit, true],
+  ];
+  return (
+    <Panel title="How the profit is made up" flush>
+      <LineTable head={["Step", "Where it comes from", "BDT"]}>
+        {rows.map(([label, from, value, strong]) => (
+          <tr key={label} className={cn(strong && "bg-control/60 font-semibold")}>
+            <Td className="whitespace-nowrap">{label}</Td>
+            <Td className="text-ink-muted">{from}</Td>
+            <Td num><Profit value={value || 0} /></Td>
+          </tr>
+        ))}
+      </LineTable>
+    </Panel>
+  );
+}
+
+/** Blueprint §06: estimated vs actual gross profit, contribution and net profit. */
 function ProfitTab({ order: o, onExpense }: { order: Order; onExpense?: () => void }) {
   const p = o.profit!;
   return (
@@ -565,12 +602,13 @@ function ProfitTab({ order: o, onExpense }: { order: Order; onExpense?: () => vo
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Stat label="Estimated gross profit" value={money(p.order.estProfit)} hint={`Quoted margin ${pct(p.order.estMarginPct)}`} />
         <Stat label="Actual gross profit" value={money(p.order.grossProfit)} tone={p.order.grossProfit < 0 ? "bad" : "good"} hint={`Margin ${pct(p.order.grossMarginPct)} on recognised revenue`} />
-        <Stat label="Order contribution" value={money(p.order.contribution)} tone={p.order.contribution < 0 ? "bad" : undefined} hint={`After samples ${money(p.order.sampleCost)} and other costs`} />
+        <Stat label="Net profit" value={money(p.order.netProfit)} tone={p.order.netProfit < 0 ? "bad" : "good"} hint={`After samples, other costs and ${money(p.order.overhead)} office cost`} />
         <Stat label="Variance vs estimate" value={money(p.order.variance)} tone={p.order.variance < 0 ? "bad" : "good"} hint="Actual GP − estimated GP" />
       </div>
+      <CostWalk p={p.order} />
       <Panel title="By item" flush>
         <LineTable
-          head={["Item", "Est. revenue", "Est. cost", "Est. GP", "Revenue", "Goods cost", "Direct costs", "Gross profit", "Margin", "Other costs", "Contribution"]}
+          head={["Item", "Est. revenue", "Est. cost", "Est. GP", "Revenue", "Goods cost", "Direct costs", "Gross profit", "Margin", "Other costs", "Office share", "Net profit", "Pieces", "Full cost / piece"]}
           foot={
             <tr>
               <Td>Total</Td>
@@ -583,7 +621,10 @@ function ProfitTab({ order: o, onExpense }: { order: Order; onExpense?: () => vo
               <Td num><Profit value={p.order.grossProfit} /></Td>
               <Td num>{pct(p.order.grossMarginPct)}</Td>
               <Td num>{money(p.order.otherCost)}</Td>
-              <Td num><Profit value={p.order.contribution} /></Td>
+              <Td num>{money(p.order.overhead)}</Td>
+              <Td num><Profit value={p.order.netProfit} /></Td>
+              <Td />
+              <Td />
             </tr>
           }
         >
@@ -599,12 +640,15 @@ function ProfitTab({ order: o, onExpense }: { order: Order; onExpense?: () => vo
               <Td num><Profit value={i.grossProfit} /></Td>
               <Td num>{pct(i.grossMarginPct)}</Td>
               <Td num>{money(i.otherCost)}</Td>
-              <Td num><Profit value={i.contribution} /></Td>
+              <Td num>{money(i.overhead)}</Td>
+              <Td num><Profit value={i.netProfit} /></Td>
+              <Td num>{qty(i.soldQty)}</Td>
+              <Td num className="font-semibold">{i.fullUnitCost === null ? "—" : money(i.fullUnitCost)}</Td>
             </tr>
           ))}
         </LineTable>
       </Panel>
-      <p className="text-xs text-ink-faint">Revenue is what has been invoiced, less discounts and credit notes. Goods cost is what was delivered, at the average cost in stock. Net profit is not shown: it needs the overhead allocation.</p>
+      <p className="text-xs text-ink-faint">Revenue is what has been invoiced, less discounts and credit notes. Goods cost is what was delivered, at the average cost in stock. The office cost of a month (Finance › Office Costs) is shared over the orders invoiced in that month, by their sales. Full cost per piece is every cost together, divided by the pieces delivered and kept.</p>
       <ExpensesPanel order={o} onExpense={onExpense} />
     </div>
   );

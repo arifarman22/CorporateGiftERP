@@ -13,6 +13,8 @@ export interface Signer {
   userId?: string | null;
   userName?: string | null;
   name?: string | null;
+  /** The release by the person who made the document. */
+  release?: boolean;
 }
 
 /** One approval stage as set up in Settings. */
@@ -53,6 +55,7 @@ export interface ApprovalStepView {
   role: string;
   userId: string | null;
   userName: string | null;
+  release?: boolean;
   status: string;
   decidedByName: string | null;
   decidedAt: string | Date | null;
@@ -69,6 +72,6 @@ export function approvalBlock(request: ApprovalView<Signer & { status: string }>
   const step = request.steps.find((s) => s.status === "PENDING");
   if (request.status !== "PENDING" || !step) return "This is not waiting for approval.";
   if (!canSign(step, actor)) return `Waiting for ${step.userId ? "" : "the "}${signerLabel(step)} to approve${step.name ? ` (${step.name})` : ""}.`;
-  if (request.requestedById === actor.id && actor.role !== "OWNER") return "You asked for this approval, so someone else has to decide.";
+  if (request.requestedById === actor.id && actor.role !== "OWNER" && !step.release) return "You asked for this approval, so someone else has to decide.";
   return null;
 }

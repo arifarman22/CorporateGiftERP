@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Facts, money, Panel, post, put, useAction } from "@/components/erp/kit";
 import { options, useLookups } from "@/components/erp/lookups";
+import { WithCreate } from "@/components/erp/quick-create";
 import { OrderRoute } from "@/components/gifts/order-route";
 import { PageContainer, PageHead } from "@/components/layout/page";
 import { Button } from "@/components/ui/button";
@@ -148,9 +149,11 @@ export function InquiryForm({ id, initial, title, onDone }: { id?: string; initi
               }}
             />
             <TextField label="Contact person" value={form.contactPerson} onChange={(e) => set({ contactPerson: e.target.value })} />
-            <SearchSelectField label="Assign employee" required hint="Type a name. The inquiry moves to this person, who is notified" value={form.ownerId} options={[{ value: "", label: "Choose an employee" }, ...options(lookups.users)]} onChange={(e) => set({ ownerId: e.target.value })} />
+            <WithCreate kind="employee" onCreated={(ownerId) => set({ ownerId })}>
+              <SearchSelectField label="Assign employee" required hint="Type a name. The inquiry moves to this person, who is notified" value={form.ownerId} options={[{ value: "", label: "Choose an employee" }, ...options(lookups.users)]} onChange={(e) => set({ ownerId: e.target.value })} />
+            </WithCreate>
             <TextField label="Inquiry date" type="date" required value={form.date} onChange={(e) => set({ date: e.target.value })} />
-            <TextField label="Quotation Submission Due" type="date" value={form.dueDate} onChange={(e) => set({ dueDate: e.target.value })} />
+            <TextField label="Quotation Submission" type="date" value={form.dueDate} onChange={(e) => set({ dueDate: e.target.value })} />
             <TextField label="Required delivery" type="date" value={form.requiredBy} onChange={(e) => set({ requiredBy: e.target.value })} />
             <TextField label="Next follow-up" type="date" value={form.followUpDate} onChange={(e) => set({ followUpDate: e.target.value })} hint="Shown under Reminders" />
             <TextField label="Occasion / campaign" value={form.occasion} onChange={(e) => set({ occasion: e.target.value })} placeholder="e.g. Annual conference 2027" />

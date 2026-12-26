@@ -5,10 +5,12 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
 import { ApprovalSteps } from "@/components/approvals/approval-steps";
-import { PrintDoc, PrintTable } from "@/components/erp/print-doc";
+import { ProductPhoto } from "@/components/erp/product-photo";
+import { uploadFiles } from "@/components/erp/proof-files";
 import { ReasonDialog } from "@/components/erp/reason-dialog";
 import { Activities, Attachments } from "@/components/erp/record-extras";
 import { date, Facts, LineTable, Loaded, money, Panel, pct, post, put, qty, Status, Td, useAction, useApi } from "@/components/erp/kit";
+import { QuotationPrint } from "@/components/gifts/quotation-print";
 import { Journey } from "@/components/gifts/journey";
 import { PageContainer, PageHead } from "@/components/layout/page";
 import { Button } from "@/components/ui/button";
@@ -27,6 +29,11 @@ interface Item {
   id: string;
   lineNo: number;
   description: string;
+  /** Size, colour, material, printing: printed beside the picture. */
+  details: string | null;
+  imageUrl: string | null;
+  /** The picture of the line, else of its product. */
+  photo: string | null;
   qty: number;
   unitCost: number;
   sampleCost: number;
@@ -94,6 +101,8 @@ function QuotationView({ q, reload }: { q: Quotation; reload: () => void }) {
     paymentTerms: q.paymentTerms ?? "",
     notes: q.notes ?? "",
     prices: Object.fromEntries(q.items.map((i) => [i.id, String(i.unitPrice)])) as Record<string, string>,
+    details: Object.fromEntries(q.items.map((i) => [i.id, i.details ?? ""])) as Record<string, string>,
+    photos: Object.fromEntries(q.items.map((i) => [i.id, i.imageUrl])) as Record<string, string | null>,
     descriptions: Object.fromEntries(q.items.map((i) => [i.id, i.description])) as Record<string, string>,
   }));
   const [dialog, setDialog] = useState<null | "reject-approval" | "reject-customer" | "accept">(null);
@@ -121,7 +130,7 @@ function QuotationView({ q, reload }: { q: Quotation; reload: () => void }) {
       terms: edit.terms,
       paymentTerms: edit.paymentTerms,
       notes: edit.notes,
-      items: q.items.map((i) => ({ id: i.id, unitPrice: edit.prices[i.id], description: edit.descriptions[i.id] })),
+      items: q.items.map((i) => ({ id: i.id, unitPrice: edit.prices[i.id], description: edit.descriptions[i.id], details: edit.details[i.id], imageUrl: edit.photos[i.id] })),
     };
     const saved = await act("save", async () => {
       await put(`/api/gifts/quotations/${q.id}`, body);
@@ -134,6 +143,12 @@ function QuotationView({ q, reload }: { q: Quotation; reload: () => void }) {
   const levels = quotationStagesFor(q.approvalStages, q.items.map((i) => ({ ...i, unitPrice: edit.prices[i.id] })), discount);
   const block = q.approval && user ? approvalBlock(q.approval, user) : null;
   const action = (name: string, body?: unknown, message?: string) => act(name, () => post<{ id: string }>(`/api/gifts/quotations/${q.id}/${name}`, body), message);
+
+  /** The picture is stored with the quotation and used for the line once the draft is saved. */
+  async function choosePhoto(itemId: string, file: File) {
+    const saved = await act(`photo-${itemId}`, () => uploadFiles("GIFT_QUOTATION", q.id, [file]), "Picture added. Save the quotation to keep it");
+    if (saved) setEdit((e) => ({ ...e, photos: { ...e.photos, [itemId]: `/api/common/attachments/${saved[0].id}` } }));
+  }
 
   /** Re-price every line at one margin or markup. */
   function applyAll(value: string) {
@@ -258,7 +273,7 @@ function QuotationView({ q, reload }: { q: Quotation; reload: () => void }) {
                   <TextField label="AIT %" {...NUMBER} inputMode="decimal" value={edit.aitPct} onChange={(e) => set({ aitPct: e.target.value })} hint="Income tax the customer keeps back" />
                   <TextAreaField label="Payment terms" value={edit.paymentTerms} onChange={(e) => set({ paymentTerms: e.target.value })} rows={2} className="lg:col-span-3" />
                   <div className="flex flex-col items-start gap-2 lg:col-span-4">
-                    <TextAreaField label="Terms and conditions" hint="One condition per line; they are numbered when printed" value={edit.terms} onChange={(e) => set({ terms: e.target.value })} rows={6} className="w-full" />
+                    <TextAreaField label="Terms and conditions" hint="One condition per line; they are numbered when printed. {days} becomes the number of days the price is valid" value={edit.terms} onChange={(e) => set({ terms: e.target.value })} rows={6} className="w-full" />
                     {q.defaultTerms && edit.terms !== q.defaultTerms && (
                       <Button size="sm" onClick={() => set({ terms: q.defaultTerms! })}>
                         Use the company terms
@@ -323,11 +338,27 @@ function QuotationView({ q, reload }: { q: Quotation; reload: () => void }) {
                   return (
                     <tr key={i.id}>
                       <Td className="text-ink-faint">{i.lineNo}</Td>
-                      <Td className="min-w-48">
+                      <Td className="min-w-72">
                         {draft ? (
-                          <input aria-label={`Description of line ${i.lineNo}`} required className="h-9 w-full rounded border border-line-strong bg-surface px-2 text-[13px]" value={edit.descriptions[i.id]} onChange={(e) => set({ descriptions: { ...edit.descriptions, [i.id]: e.target.value } })} />
+                          <div className="flex gap-2">
+                            <label className="flex shrink-0 cursor-pointer flex-col items-center gap-0.5 text-xs text-accent-strong hover:underline">
+                              <ProductPhoto src={edit.photos[i.id] ?? i.photo} name={i.description} className="size-14" />
+                              {pending === `photo-${i.id}` ? "Loading…" : "Picture"}
+                              <input type="file" accept=".png,.jpg,.jpeg,.webp" className="sr-only" aria-label={`Picture of line ${i.lineNo}`} onChange={(e) => e.target.files?.[0] && void choosePhoto(i.id, e.target.files[0])} />
+                            </label>
+                            <div className="flex min-w-0 flex-1 flex-col gap-1">
+                              <input aria-label={`Description of line ${i.lineNo}`} required className="h-9 w-full rounded border border-line-strong bg-surface px-2 text-[13px]" value={edit.descriptions[i.id]} onChange={(e) => set({ descriptions: { ...edit.descriptions, [i.id]: e.target.value } })} />
+                              <textarea aria-label={`Details of line ${i.lineNo}`} rows={3} placeholder="Item details for the quotation: size, colour, material, printing…" className="w-full rounded border border-line-strong bg-surface px-2 py-1 text-[13px]" value={edit.details[i.id]} onChange={(e) => set({ details: { ...edit.details, [i.id]: e.target.value } })} />
+                            </div>
+                          </div>
                         ) : (
-                          i.description
+                          <div className="flex gap-2">
+                            {i.photo && <ProductPhoto src={i.photo} name={i.description} className="size-14" />}
+                            <div>
+                              {i.description}
+                              {i.details && <span className="block text-xs whitespace-pre-line text-ink-faint">{i.details}</span>}
+                            </div>
+                          </div>
                         )}
                       </Td>
                       <Td num>{qty(i.qty)}</Td>
@@ -382,35 +413,7 @@ function QuotationView({ q, reload }: { q: Quotation; reload: () => void }) {
         </PageContainer>
       </div>
 
-      <PrintDoc
-        title="Quotation"
-        meta={[
-          ["No.", `${q.no}${q.revision ? ` / R${q.revision}` : ""}`],
-          ["Date", date(q.date)],
-          ["Valid until", q.validUntil ? date(q.validUntil) : "—"],
-        ]}
-        party={{ name: q.customer.name, lines: [q.customer.billingAddress, q.inquiry.contactPerson ? `Attn: ${q.inquiry.contactPerson}` : q.customer.contactPerson ? `Attn: ${q.customer.contactPerson}` : null, q.customer.binNo ? `BIN: ${q.customer.binNo}` : null] }}
-        footer={
-          <div className="flex flex-col gap-2">
-            {q.paymentTerms && <p><span className="font-semibold">Payment terms:</span> {q.paymentTerms}</p>}
-            {q.totals.ait > 0 && <p>AIT {q.aitPct}% ({money(q.totals.ait)} BDT) may be deducted at source against a tax certificate.</p>}
-            {q.terms && <PrintedTerms terms={q.terms} />}
-          </div>
-        }
-      >
-        {q.inquiry.occasion && <p className="mb-2">Subject: {q.inquiry.occasion}</p>}
-        <PrintTable
-          head={["#", "Description", "Qty", "Unit price (BDT)", "Amount (BDT)"]}
-          numeric={[2, 3, 4]}
-          rows={q.items.map((i) => [i.lineNo, i.description, qty(i.qty), money(i.unitPrice), money(i.unitPrice * i.qty)])}
-          foot={[
-            ["Subtotal", money(q.totals.subtotal)],
-            ...(q.totals.discount ? ([["Discount", `− ${money(q.totals.discount)}`]] as [string, string][]) : []),
-            ...(q.totals.vat ? ([[`VAT ${q.vatPct}%`, money(q.totals.vat)]] as [string, string][]) : []),
-            ["Total", money(q.totals.total)],
-          ]}
-        />
-      </PrintDoc>
+      <QuotationPrint q={q} />
 
       {dialog === "reject-approval" && (
         <ReasonDialog title="Return to draft" label="What should change?" confirm="Return to draft" onClose={async (reason) => { setDialog(null); if (reason) { await action("decide", { approve: false, reason }, "Returned to draft"); reload(); } }} />
@@ -420,20 +423,6 @@ function QuotationView({ q, reload }: { q: Quotation; reload: () => void }) {
       )}
       {dialog === "accept" && <AcceptDialog q={q} onClose={(orderId) => { setDialog(null); if (orderId) router.push(`/gifts/orders/${orderId}`); }} />}
     </>
-  );
-}
-
-/** Conditions one per line, numbered unless they already are. */
-function PrintedTerms({ terms }: { terms: string }) {
-  const lines = terms.split("\n").map((l) => l.trim()).filter(Boolean);
-  const plain = lines.length < 2 || lines.some((l) => /^(\d+[.)]|[-•*])/.test(l));
-  return (
-    <div>
-      <p className="font-semibold">Terms and conditions:</p>
-      {lines.map((l, i) => (
-        <p key={i}>{plain ? l : `${i + 1}. ${l}`}</p>
-      ))}
-    </div>
   );
 }
 

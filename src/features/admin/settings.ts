@@ -8,6 +8,8 @@ import { optionalText } from "@/lib/validation";
 export const companySchema = z.object({
   name: z.string().trim().min(1, "Company name is required"),
   address: optionalText,
+  /** Second address in the footer of the quotation. */
+  registeredAddress: optionalText,
   phone: optionalText,
   email: optionalText,
   binNo: optionalText,
@@ -44,7 +46,14 @@ export const giftsSettingsSchema = z
     /** Prices below this gross margin are marked, and only someone who can sign its stages accepts a PO or a direct order with them. */
     minMarginPct: z.coerce.number().min(0).max(99),
     quotationApproval: stages("gifts:view", "Quotation", 99),
+    /** After the release by the person who gives the PO. */
     poApproval: stages("purchase:view", "Purchase order", 1e12),
+    /** Corrections of saved payments and receipts. */
+    paymentApproval: stages("finance:view", "Payment change", 1e12),
+    /** Releasing an order drafts its purchase orders from the chosen supplier offers. */
+    autoPurchase: z.boolean().default(true),
+    /** A delivery challan makes the invoice for what was delivered. */
+    autoInvoice: z.boolean().default(true),
     defaultMarginPct: z.coerce.number().min(0).max(99),
     defaultVatPct: z.coerce.number().min(0).max(100),
     quotationValidityDays: z.coerce.number().int().min(1).max(365),
@@ -56,18 +65,26 @@ export const giftsSettingsSchema = z
 export type CompanySettings = z.infer<typeof companySchema>;
 export type GiftsSettings = z.infer<typeof giftsSettingsSchema>;
 
-const stage = (role: RoleName, limit: number | null = null): ApprovalStage => ({ name: null, role, userId: null, limit });
+const stage = (role: RoleName, limit: number | null = null, name: string | null = null): ApprovalStage => ({ name, role, userId: null, limit });
 
-export const DEFAULT_COMPANY: CompanySettings = { name: "Pharma Logics", address: null, phone: null, email: null, binNo: null };
+export const DEFAULT_COMPANY: CompanySettings = { name: "Pharma Logics", address: null, registeredAddress: null, phone: null, email: null, binNo: null };
 export const DEFAULT_GIFTS: GiftsSettings = {
   minMarginPct: 15,
   quotationApproval: [stage("BUSINESS_MANAGER"), stage("GENERAL_MANAGER"), stage("OWNER", 5)],
-  poApproval: [],
+  poApproval: [stage("ACCOUNTS_OFFICER", null, "Accounts check"), stage("OWNER", null, "Final approval")],
+  paymentApproval: [stage("GENERAL_MANAGER")],
+  autoPurchase: true,
+  autoInvoice: true,
   defaultMarginPct: 25,
   defaultVatPct: 0,
   quotationValidityDays: 15,
   aitPct: 5,
-  defaultTerms: "Prices are in BDT. 50% advance with the order, balance on delivery. Delivery within the agreed date after artwork approval.",
+  defaultTerms: [
+    "Validity Clause: Price is valid for only {days} days from the date of quotation.",
+    "Vat-Taxes: Applicable taxes as per govt. rules will be applicable.",
+    'Payment System: All payments will be made by A/C Payee cheque in favor of "Pharma Logics".',
+    "Delivery Period: Within 10-15 working days from the date of received Purchase Order.",
+  ].join("\n"),
 };
 
 /** Pass the transaction when reading inside one, so the read does not wait for a second connection. */
@@ -114,13 +131,14 @@ async function checkPeople(stages: ApprovalStage[], view: Permission) {
   for (const id of ids) {
     const p = people.find((x) => x.id === id);
     if (!p?.isActive) throw badRequest(`${p?.name ?? "A chosen approver"} is not an active user.`);
-    if (!can(p.role, view)) throw badRequest(`${signerLabel({ role: p.role, userId: id, userName: p.name })} (${ROLE_LABELS[p.role]}) cannot open ${view === "gifts:view" ? "quotations" : "purchase orders"}. Choose someone else or change their role.`);
+    if (!can(p.role, view)) throw badRequest(`${signerLabel({ role: p.role, userId: id, userName: p.name })} (${ROLE_LABELS[p.role]}) cannot open ${view === "gifts:view" ? "quotations" : view === "purchase:view" ? "purchase orders" : "payments"}. Choose someone else or change their role.`);
   }
 }
 
 export async function saveSettings(input: { company: CompanySettings; gifts: GiftsSettings }) {
   await checkPeople(input.gifts.quotationApproval, "gifts:view");
   await checkPeople(input.gifts.poApproval, "purchase:view");
+  await checkPeople(input.gifts.paymentApproval, "finance:view");
   await db().$transaction([
     db().setting.upsert({ where: { key: "company" }, create: { key: "company", value: input.company }, update: { value: input.company } }),
     db().setting.upsert({ where: { key: "gifts" }, create: { key: "gifts", value: input.gifts }, update: { value: input.gifts } }),

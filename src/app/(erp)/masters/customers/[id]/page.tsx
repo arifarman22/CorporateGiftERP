@@ -1,12 +1,13 @@
 "use client";
 
 import { Plus, Trash2 } from "lucide-react";
+import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
 import { Activities, Attachments } from "@/components/erp/record-extras";
 import { Loaded, Panel, post, put, useAction, useApi } from "@/components/erp/kit";
 import { PageContainer, PageHead } from "@/components/layout/page";
-import { Button } from "@/components/ui/button";
+import { Button, buttonClasses } from "@/components/ui/button";
 import { Checkbox, CheckboxField, RequiredNote, TextAreaField, TextField } from "@/components/ui/form-field";
 import { FieldGrid } from "@/components/ui/section";
 import { useSaveShortcut } from "@/hooks/use-save-shortcut";
@@ -71,11 +72,18 @@ function CustomerForm({ initial }: { initial: Customer }) {
         title={initial.id ? f.name || "Customer" : "New customer"}
         subtitle={initial.code}
         actions={
-          editable && (
-            <Button variant="primary" loading={pending === "save"} onClick={() => void save()}>
-              Save
-            </Button>
-          )
+          <>
+            {initial.id && can("gifts:view") && (
+              <Link href={`/gifts/reports/customer?customerId=${initial.id}`} className={buttonClasses()}>
+                All data of this customer
+              </Link>
+            )}
+            {editable && (
+              <Button variant="primary" loading={pending === "save"} onClick={() => void save()}>
+                Save
+              </Button>
+            )}
+          </>
         }
       />
       <form id="customer-form" className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); void save(); }}>

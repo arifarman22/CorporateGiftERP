@@ -2,13 +2,14 @@ import { z } from "zod";
 import type { Business } from "@/generated/prisma/client";
 import { getGiftsSettings } from "@/features/admin/settings";
 import { assertReleased } from "@/lib/order-release";
-import { approvalOf, cancelApproval, decideApproval, openApproval, resolveStages } from "@/features/approvals/server";
+import { approvalOf, cancelApproval, decideApproval, openApproval, type ReleaseStage, resolveStages } from "@/features/approvals/server";
 import { notify } from "@/features/notifications/server";
-import { ACC, cashAccountFor, post } from "@/lib/accounting";
-import { badRequest, notFound } from "@/lib/api/errors";
+import { ACC, moneyAccount, post, versionedId } from "@/lib/accounting";
+import { AppError, badRequest, notFound } from "@/lib/api/errors";
 import { purchaseStagesFor } from "@/lib/approval-levels";
 import type { Actor } from "@/lib/auth/actor";
 import { DOC, nextDocNo } from "@/lib/doc-no";
+import type { RoleName } from "@/lib/permissions";
 import { formatMoney, num, round2, round4 } from "@/lib/money";
 import { db, transaction, type Tx } from "@/lib/prisma/client";
 import { reserve, stockIn } from "@/lib/stock";
@@ -62,7 +63,7 @@ export async function getPurchaseOrder(id: string) {
         include: { receiptItems: { select: { qty: true, rejectedQty: true, damagedQty: true } }, giftOrderItem: { select: { id: true, description: true } } },
       },
       receipts: { orderBy: { date: "asc" }, include: { warehouse: { select: { name: true } }, items: { select: { qty: true, rejectedQty: true, damagedQty: true, unitCost: true } } } },
-      payments: { orderBy: { date: "asc" } },
+      payments: { orderBy: { date: "asc" }, include: { account: { select: { code: true, name: true } } } },
     },
   });
   if (!po) throw notFound("Purchase order");
@@ -83,17 +84,21 @@ export async function getPurchaseOrder(id: string) {
 }
 
 /**
- * Creates a PO in the caller's transaction (also used by Corporate Gifts orders). It waits
- * for the approval stages in Settings that apply to its amount before goods can be received.
+ * Creates a PO in the caller's transaction (also used by Corporate Gifts orders). When the
+ * stages in Settings apply to its amount, the person who gives it releases it first, then the
+ * stages sign it in turn; only then goods can be received. A PO drafted by the system
+ * (`drafted`) always waits for the release by purchasing.
  */
-export async function createPurchaseOrderTx(tx: Tx, input: PoInput, actor: Actor) {
+export async function createPurchaseOrderTx(tx: Tx, input: PoInput, actor: Actor, drafted = false) {
   if (input.giftOrderId) {
     const order = await tx.giftOrder.findUnique({ where: { id: input.giftOrderId }, select: { releasedAt: true } });
     if (!order) throw notFound("Order");
     assertReleased(order);
   }
   const total = poTotal(input.items);
-  const levels = await resolveStages(purchaseStagesFor((await getGiftsSettings(tx)).poApproval, total), tx);
+  const stages = await resolveStages(purchaseStagesFor((await getGiftsSettings(tx)).poApproval, total), tx);
+  const release: ReleaseStage = { name: "Release", role: drafted ? "PROCUREMENT_OFFICER" : (actor.role as RoleName), userId: drafted ? null : actor.id, userName: drafted ? null : actor.name, limit: null, release: true };
+  const levels = stages.length || drafted ? [release, ...stages] : [];
   const po = await tx.purchaseOrder.create({
     data: {
       no: await nextDocNo(tx, DOC.PURCHASE_ORDER, input.date),
@@ -238,38 +243,102 @@ export function listGoodsReceipts(business?: Business) {
 
 // ─── Supplier payments ───────────────────────────────────────────────────────
 
+/**
+ * What can still be paid. On a PO: its value (or what was received, if that cost more) less what
+ * was paid on it. Otherwise everything owed to the supplier plus the open value of its POs.
+ */
+export async function payableLeft(tx: Tx, supplierId: string, poId: string | null, exceptPaymentId?: string) {
+  const value = (rows: { qty: unknown; unitCost: unknown }[]) => rows.reduce((t, r) => t + num(r.qty) * num(r.unitCost), 0);
+  const items = { select: { qty: true, unitCost: true, receiptItems: { select: { qty: true, unitCost: true } } } };
+  const open = (rows: { qty: unknown; unitCost: unknown; receiptItems: { qty: unknown; unitCost: unknown }[] }[]) => rows.reduce((t, i) => t + Math.max(0, num(i.qty) - i.receiptItems.reduce((s, r) => s + num(r.qty), 0)) * num(i.unitCost), 0);
+  if (poId) {
+    const po = await tx.purchaseOrder.findUnique({ where: { id: poId }, select: { no: true, supplierId: true, status: true, items, payments: { where: { id: { not: exceptPaymentId } }, select: { amount: true } } } });
+    if (!po || po.supplierId !== supplierId) throw badRequest("This purchase order does not belong to the supplier.");
+    const cost = round2(value(po.items.flatMap((i) => i.receiptItems)) + (po.status === "CANCELLED" ? 0 : open(po.items)));
+    const paid = round2(po.payments.reduce((t, p) => t + num(p.amount), 0));
+    return { what: `purchase order ${po.no}`, cost, paid, left: Math.max(0, round2(cost - paid)) };
+  }
+  const payable = { account: { code: ACC.PAYABLE }, partyType: "SUPPLIER", partyId: supplierId };
+  const isPayment = { entry: { sourceType: { startsWith: "SUPPLIER_PAYMENT" } } };
+  const net = async (where: object) => {
+    const { _sum } = await tx.journalLine.aggregate({ where: { ...payable, ...where }, _sum: { debit: true, credit: true } });
+    return num(_sum.debit) - num(_sum.credit);
+  };
+  const [all, payments, pos, except] = await Promise.all([
+    net({}),
+    // With the entries that take a corrected payment back.
+    net(isPayment),
+    tx.purchaseOrder.findMany({ where: { supplierId, status: { in: ["ORDERED", "PARTIALLY_RECEIVED"] } }, select: { items } }),
+    exceptPaymentId ? tx.supplierPayment.findUnique({ where: { id: exceptPaymentId }, select: { amount: true } }) : null,
+  ]);
+  const paid = round2(payments - num(except?.amount));
+  const cost = round2(payments - all + pos.reduce((t, p) => t + open(p.items), 0));
+  return { what: "this supplier", cost, paid, left: Math.max(0, round2(cost - paid)) };
+}
+
+/** Paying more than is left needs a clear yes: the screen asks and sends `confirmExtra`. Returns the extra. */
+export async function checkExtra(tx: Tx, input: { supplierId: string; poId: string | null; amount: number; confirmExtra: boolean }, exceptPaymentId?: string) {
+  const { what, cost, paid, left } = await payableLeft(tx, input.supplierId, input.poId, exceptPaymentId);
+  const extra = round2(input.amount - left);
+  if (extra <= 0.009) return 0;
+  if (!input.confirmExtra) {
+    const already = paid > 0 ? `You have already paid ${formatMoney(paid)} of ${formatMoney(cost)} for ${what}.` : `Only ${formatMoney(cost)} is owed for ${what}.`;
+    throw new AppError(409, "CONFLICT", `${already} ${left > 0 ? `${formatMoney(left)} is left to pay, so ${formatMoney(extra)} of this` : "This whole amount"} is an extra payment.`, { extraPayment: extra, cost, paid, left });
+  }
+  return extra;
+}
+
 export const supplierPaymentSchema = z.object({
   supplierId: uuid,
   date: dateField,
   amount: z.coerce.number().positive("Enter the amount"),
   method: z.enum(PAYMENT_METHODS),
+  /** Account the money leaves. Left out: the usual one of the method. */
+  accountId: optionalUuid,
   reference: optionalText,
   poId: optionalUuid,
   notes: optionalText,
+  /** The user was told that this is more than is owed and pays it anyway. */
+  confirmExtra: z.boolean().default(false),
 });
 
 /** Pays a supplier: Dr Accounts payable, Cr Cash / Bank. */
 export function createSupplierPayment(input: z.infer<typeof supplierPaymentSchema>, actor: Actor) {
   return transaction(async (tx) => {
+    // Two payments at the same moment must not both count as the last one owed.
+    await tx.$queryRaw`SELECT "id" FROM "Supplier" WHERE "id" = ${input.supplierId} FOR UPDATE`;
+    const { confirmExtra: _c, ...data } = input;
+    const extra = await checkExtra(tx, input);
+    const account = await moneyAccount(tx, input.accountId, input.method);
     const no = await nextDocNo(tx, DOC.SUPPLIER_PAYMENT, input.date);
-    const payment = await tx.supplierPayment.create({ data: { ...input, no, business: "CORPORATE_GIFTS", createdBy: actor.id } });
-    await post(tx, {
-      date: input.date,
-      business: "CORPORATE_GIFTS",
-      memo: `Payment ${no} to supplier${input.reference ? ` (${input.reference})` : ""}`,
-      sourceType: "SUPPLIER_PAYMENT",
-      sourceId: payment.id,
-      sourceNo: no,
-      createdBy: actor.id,
-      lines: [
-        { account: ACC.PAYABLE, debit: input.amount, partyType: "SUPPLIER", partyId: input.supplierId },
-        { account: cashAccountFor(input.method), credit: input.amount },
-      ],
-    });
+    const payment = await tx.supplierPayment.create({ data: { ...data, accountId: account.id, extra, no, business: "CORPORATE_GIFTS", createdBy: actor.id } });
+    await postSupplierPayment(tx, payment, account.code, actor);
     return payment;
   });
 }
 
+export function postSupplierPayment(tx: Tx, payment: { id: string; no: string; version: number; date: Date; business: Business; supplierId: string; amount: unknown; reference: string | null }, accountCode: string, actor: Actor) {
+  return post(tx, {
+    date: payment.date,
+    business: payment.business,
+    memo: `Payment ${payment.no} to supplier${payment.version > 1 ? ` corrected (${payment.version - 1})` : ""}${payment.reference ? ` (${payment.reference})` : ""}`,
+    sourceType: "SUPPLIER_PAYMENT",
+    sourceId: versionedId(payment),
+    sourceNo: payment.no,
+    createdBy: actor.id,
+    lines: [
+      { account: ACC.PAYABLE, debit: num(payment.amount), partyType: "SUPPLIER", partyId: payment.supplierId },
+      { account: accountCode, credit: num(payment.amount) },
+    ],
+  });
+}
+
+export async function getSupplierPayment(id: string) {
+  const payment = await db().supplierPayment.findUnique({ where: { id }, include: { supplier: { select: { id: true, name: true, address: true, phone: true } }, account: { select: { id: true, code: true, name: true } }, po: { select: { id: true, no: true, giftOrder: { select: { id: true, no: true } } } } } });
+  if (!payment) throw notFound("Payment");
+  return payment;
+}
+
 export function listSupplierPayments(business?: Business) {
-  return db().supplierPayment.findMany({ where: { business }, orderBy: { createdAt: "desc" }, include: { supplier: { select: { id: true, name: true } }, po: { select: { id: true, no: true } } } });
+  return db().supplierPayment.findMany({ where: { business }, orderBy: { createdAt: "desc" }, include: { supplier: { select: { id: true, name: true } }, account: { select: { id: true, code: true, name: true } }, po: { select: { id: true, no: true } } } });
 }

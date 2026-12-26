@@ -30,7 +30,8 @@ export const stagesOf = (rows: StageRow[]) =>
 
 const TEXT = {
   quotation: { view: "gifts:view", always: "Every quotation", limited: "Only below margin %", limit: "Margin %", none: "No stages: every quotation is approved as soon as it is submitted." },
-  purchase: { view: "purchase:view", always: "Every purchase order", limited: "Only above amount (BDT)", limit: "Amount (BDT)", none: "No stages: purchase orders are placed without approval." },
+  purchase: { view: "purchase:view", always: "Every purchase order", limited: "Only above amount (BDT)", limit: "Amount (BDT)", none: "No stages: purchase orders are placed without approval (those made automatically still need the release)." },
+  payment: { view: "finance:view", always: "Every change", limited: "Only above amount (BDT)", limit: "Amount (BDT)", none: "No stages: a changed payment or receipt counts at once." },
 } as const;
 
 /** The approval stages of a document in their order: add, remove, move, who signs and when. */

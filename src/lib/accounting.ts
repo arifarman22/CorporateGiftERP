@@ -25,6 +25,10 @@ export const ACC = {
   DIRECT_COSTS: "5110",
   SAMPLE_COSTS: "5120",
   OPERATING: "5200",
+  /** Rent, salary and bills; shared over the month's sales in the order results. */
+  OFFICE: "5210",
+  /** Group of the cash, bank and mobile accounts. */
+  MONEY_GROUP: "1100",
 } as const;
 
 export type PostingLine = {
@@ -53,6 +57,21 @@ export function cashAccountFor(method: "CASH" | "BANK" | "MOBILE_BANKING" | "CHE
   if (method === "MOBILE_BANKING") return ACC.MOBILE_BANKING;
   return ACC.BANK;
 }
+
+/** Every account that holds money: the ones under "Cash and bank" (1100). */
+export const MONEY_ACCOUNTS = { isGroup: false, parent: { code: ACC.MONEY_GROUP } };
+
+/** The account a payment goes through: the one that was chosen, else the usual one of the method. */
+export async function moneyAccount(tx: Tx, accountId: string | null | undefined, method: Parameters<typeof cashAccountFor>[0]) {
+  const account = await tx.account.findFirst({ where: accountId ? { ...MONEY_ACCOUNTS, id: accountId, isActive: true } : { code: cashAccountFor(method) }, select: { id: true, code: true, name: true } });
+  if (!account) throw badRequest("Choose an active cash, bank or mobile banking account.");
+  return account;
+}
+
+/** Ledger source of a payment: a corrected version has an entry of its own, so the first one stays as it was. */
+export const versionedId = (p: { id: string; version: number }) => (p.version > 1 ? `${p.id}:v${p.version}` : p.id);
+/** The payment behind a ledger source. */
+export const documentId = (sourceId: string) => sourceId.split(":v")[0];
 
 /**
  * Posts a balanced journal entry for a module document, in the document's own transaction.

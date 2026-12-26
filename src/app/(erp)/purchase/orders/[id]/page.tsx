@@ -10,6 +10,7 @@ import { ReasonDialog } from "@/components/erp/reason-dialog";
 import { Activities, Attachments } from "@/components/erp/record-extras";
 import { date, Facts, LineTable, Loaded, money, Panel, post, qty, Stat, Status, Td, useAction, useApi } from "@/components/erp/kit";
 import { options, useLookups } from "@/components/erp/lookups";
+import { WithCreate } from "@/components/erp/quick-create";
 import { SupplierPaymentDialog } from "@/components/purchase/payment-dialog";
 import { PageContainer, PageHead } from "@/components/layout/page";
 import { Button } from "@/components/ui/button";
@@ -34,7 +35,7 @@ interface Po {
   giftOrder: { id: string; no: string; customer: { name: string } } | null;
   items: { id: string; lineNo: number; description: string; qty: number; unitCost: number; receivedQty: number; rejectedQty: number; damagedQty: number; outstandingQty: number; giftOrderItem: { description: string } | null }[];
   receipts: { id: string; no: string; date: string; supplierRef: string | null; warehouse: { name: string }; items: { qty: number; rejectedQty: number; damagedQty: number; unitCost: number }[] }[];
-  payments: { id: string; no: string; date: string; amount: number; method: string; reference: string | null }[];
+  payments: { id: string; no: string; date: string; amount: number; method: string; reference: string | null; account: { name: string } | null }[];
   approvals: { id: string; action: string; decision: string; reason: string | null; userName: string; at: string }[];
   approval: ApprovalView | null;
   total: number;
@@ -51,6 +52,8 @@ export default function PurchaseOrderPage() {
 function PoView({ po, reload }: { po: Po; reload: () => void }) {
   const { can, user } = useSession();
   const block = po.approval && user ? approvalBlock(po.approval, user) : null;
+  // The first stage is the release by whoever gives the PO; then Accounts and the owner sign.
+  const releasing = po.approval?.steps.find((s) => s.status === "PENDING")?.release;
   const { pending, act } = useAction();
   const [dialog, setDialog] = useState<null | "receive" | "reject" | "cancel" | "pay">(null);
   const receivable = po.status === "ORDERED" || po.status === "PARTIALLY_RECEIVED";
@@ -77,9 +80,9 @@ function PoView({ po, reload }: { po: Po; reload: () => void }) {
                       <X aria-hidden="true" className="size-3.5" />
                       Reject
                     </Button>
-                    <Button variant="primary" loading={pending === "decide"} onClick={() => void action("decide", { approve: true }, "Approval saved")}>
+                    <Button variant="primary" loading={pending === "decide"} onClick={() => void action("decide", { approve: true }, releasing ? "Purchase order released" : "Approval saved")}>
                       <Check aria-hidden="true" className="size-3.5" />
-                      Approve
+                      {releasing ? "Release" : "Approve"}
                     </Button>
                   </>
                 )}
@@ -108,7 +111,7 @@ function PoView({ po, reload }: { po: Po; reload: () => void }) {
             {po.cancelReason && <p className="rounded border border-danger/30 bg-danger/10 px-3 py-2 text-[13px] text-danger">Cancelled: {po.cancelReason}</p>}
             {po.status === "PENDING_APPROVAL" && po.approval && (
               <div className="flex flex-col gap-2 rounded border border-line bg-surface p-3 text-[13px] shadow-xs">
-                <span className="font-medium text-ink">{block ?? "This is waiting for your approval."}</span>
+                <span className="font-medium text-ink">{block ?? (releasing ? "Check the supplier, quantities and prices, then release this purchase order. Accounts and the owner approve it after you." : "This is waiting for your approval.")}</span>
                 <ApprovalSteps approval={po.approval} />
               </div>
             )}
@@ -169,12 +172,12 @@ function PoView({ po, reload }: { po: Po; reload: () => void }) {
                 {po.payments.length === 0 ? (
                   <p className="p-4 text-[13px] text-ink-faint">No payments against this PO.</p>
                 ) : (
-                  <LineTable head={["Payment", "Date", "Reference", "Amount"]}>
+                  <LineTable head={["Payment", "Date", "From account", "Amount"]}>
                     {po.payments.map((p) => (
                       <tr key={p.id}>
-                        <Td className="font-mono text-xs">{p.no}</Td>
+                        <Td><Link href={`/purchase/payments/${p.id}`} className="font-mono text-xs font-semibold text-accent-strong hover:underline">{p.no}</Link></Td>
                         <Td>{date(p.date)}</Td>
-                        <Td>{p.reference ?? "—"}</Td>
+                        <Td>{p.account ? `${p.account.name} (−)` : "—"}{p.reference && <span className="block text-xs text-ink-faint">{p.reference}</span>}</Td>
                         <Td num>{money(p.amount)}</Td>
                       </tr>
                     ))}
@@ -267,7 +270,9 @@ function ReceiveDialog({ po, onClose }: { po: Po; onClose: (saved: boolean) => v
     >
       <div className="flex flex-col gap-4">
         <FieldGrid className="lg:grid-cols-3">
-          <SelectField label="Into warehouse" required value={warehouseId} options={options(lookups?.warehouses)} onChange={(e) => setF({ ...f, warehouseId: e.target.value })} />
+          <WithCreate kind="warehouse" onCreated={(id) => setF({ ...f, warehouseId: id })}>
+            <SelectField label="Into warehouse" required value={warehouseId} options={options(lookups?.warehouses)} onChange={(e) => setF({ ...f, warehouseId: e.target.value })} />
+          </WithCreate>
           <TextField label="Date" type="date" required value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
           <TextField label="Supplier challan / bill no." value={f.supplierRef} onChange={(e) => setF({ ...f, supplierRef: e.target.value })} />
           <TextAreaField label="Notes" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} rows={1} className="lg:col-span-3" />

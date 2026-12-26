@@ -1,3 +1,6 @@
+/** What was typed as a plain number: without commas and spaces, with 0–9 for Bangla digits. */
+export const plainNumber = (text: string) => text.replace(/[,\s৳]/g, "").replace(/[০-৯]/g, (d) => String(d.charCodeAt(0) - 0x09e6));
+
 /** Spread on a text box: a number of 0 or more. `title` is the message shown when it does not fit. */
 export const NUMBER = { pattern: "\\d+\\.?\\d*|\\.\\d+", title: "Enter a number, 0 or more" };
 /** A number above 0. */

@@ -31,7 +31,7 @@ export default function ApprovalsPage() {
   ];
   return (
     <PageContainer>
-      <PageHead title="Approvals" subtitle="Quotations and purchase orders in their approval stages. Open a document to approve or reject it." />
+      <PageHead title="Approvals" subtitle="Quotations, purchase orders and changes of payments in their approval stages. Open a document to approve or reject it." />
       <Loaded state={state}>
         {(d) => (
           <div className="flex flex-col gap-4">

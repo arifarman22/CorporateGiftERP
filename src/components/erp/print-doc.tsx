@@ -8,6 +8,7 @@ import { useApi } from "./kit";
 interface Company {
   name: string;
   address: string | null;
+  registeredAddress: string | null;
   phone: string | null;
   email: string | null;
   binNo: string | null;
@@ -76,7 +77,7 @@ export function PrintDoc({
       </section>
       {children}
       {footer && <section className="mt-4">{footer}</section>}
-      <footer className="mt-16 grid grid-cols-2 gap-16">
+      <footer className="mt-16 grid gap-16" style={{ gridTemplateColumns: `repeat(${signatures.length}, 1fr)` }}>
         {signatures.map((s) => (
           <p key={s} className="border-t border-black pt-1 text-center">
             {s}

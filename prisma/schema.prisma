@@ -144,6 +144,8 @@ model ApprovalStep {
   role          Role
   userId        String?
   userName      String?
+  /// The person who made the document lets it go to the next stage (purchase orders).
+  release       Boolean         @default(false)
   status        String          @default("PENDING")
   decidedById   String?
   decidedByName String?
@@ -405,19 +407,26 @@ enum AccountType {
 }
 
 model Account {
-  id        String        @id @default(uuid())
-  code      String        @unique
+  id        String             @id @default(uuid())
+  code      String             @unique
   name      String
+  /// Number of a bank or mobile banking account.
+  accountNo String?
   type      AccountType
   parentId  String?
-  isGroup   Boolean       @default(false)
-  isSystem  Boolean       @default(false)
-  isActive  Boolean       @default(true)
-  createdAt DateTime      @default(now())
-  updatedAt DateTime      @updatedAt
-  parent    Account?      @relation("AccountTree", fields: [parentId], references: [id])
-  children  Account[]     @relation("AccountTree")
+  isGroup   Boolean            @default(false)
+  isSystem  Boolean            @default(false)
+  isActive  Boolean            @default(true)
+  createdAt DateTime           @default(now())
+  updatedAt DateTime           @updatedAt
+  parent    Account?           @relation("AccountTree", fields: [parentId], references: [id])
+  children  Account[]          @relation("AccountTree")
   lines     JournalLine[]
+  receipts  CustomerReceipt[]
+  payments  SupplierPayment[]
+  costs     GiftOrderExpense[]
+  samples   GiftSample[]
+  office    OfficeExpense[]
 }
 
 /// A posted voucher; immutable. Module documents post exactly once: (sourceType, sourceId)
@@ -477,12 +486,17 @@ model CustomerReceipt {
   business    Business
   amount      Decimal             @db.Decimal(18, 2)
   method      PaymentMethod
+  /// Cash, bank or mobile account the money came into.
+  accountId   String?
+  /// Goes up with every approved change; each version has its own ledger entry.
+  version     Int                 @default(1)
   reference   String?
   notes       String?
   createdBy   String?
   createdAt   DateTime            @default(now())
   customer    Customer            @relation(fields: [customerId], references: [id])
   giftOrder   GiftOrder?          @relation(fields: [giftOrderId], references: [id])
+  account     Account?            @relation(fields: [accountId], references: [id])
   allocations ReceiptAllocation[]
 
   @@index([customerId])
@@ -505,6 +519,45 @@ model ReceiptAllocation {
 }
 
 // ─── Purchasing (shared) ─────────────────────────────────────────────────────
+
+/// Running costs of the office (rent, salary, bills). Shared over the month's sales in the reports.
+model OfficeExpense {
+  id           String        @id @default(uuid())
+  no           String        @unique
+  date         DateTime      @db.Date
+  category     String
+  description  String?
+  amount       Decimal       @db.Decimal(18, 2)
+  method       PaymentMethod
+  accountId    String
+  reference    String?
+  createdBy    String?
+  createdAt    DateTime      @default(now())
+  cancelledAt  DateTime?
+  cancelReason String?
+  account      Account       @relation(fields: [accountId], references: [id])
+
+  @@index([date])
+}
+
+/// A correction of a saved payment or receipt; it takes effect when it is approved.
+model PaymentChange {
+  id            String    @id @default(uuid())
+  /// SUPPLIER_PAYMENT or CUSTOMER_RECEIPT
+  entityType    String
+  entityId      String
+  before        Json
+  after         Json
+  reason        String
+  /// PENDING, APPROVED or REJECTED
+  status        String    @default("PENDING")
+  requestedBy   String?
+  requestedName String
+  createdAt     DateTime  @default(now())
+  decidedAt     DateTime?
+
+  @@index([entityType, entityId])
+}
 
 enum PurchaseOrderStatus {
   PENDING_APPROVAL
@@ -591,12 +644,19 @@ model SupplierPayment {
   business   Business
   amount     Decimal        @db.Decimal(18, 2)
   method     PaymentMethod
+  /// Cash, bank or mobile account the money left.
+  accountId  String?
+  /// Paid above what was owed, confirmed by the person who paid.
+  extra      Decimal        @default(0) @db.Decimal(18, 2)
+  /// Goes up with every approved change; each version has its own ledger entry.
+  version    Int            @default(1)
   reference  String?
   poId       String?
   notes      String?
   createdBy  String?
   createdAt  DateTime       @default(now())
   supplier   Supplier       @relation(fields: [supplierId], references: [id])
+  account    Account?       @relation(fields: [accountId], references: [id])
   po         PurchaseOrder? @relation(fields: [poId], references: [id])
 
   @@index([supplierId])
@@ -750,6 +810,9 @@ model GiftQuotationItem {
   inquiryItemId String?
   productId     String?
   description   String
+  /// "Item details" and picture on the printed quotation.
+  details       String?
+  imageUrl      String?
   qty           Decimal       @db.Decimal(18, 3)
   /// Estimated landed cost per unit (snapshot of the cost sheet when quoted), with sampleCost.
   unitCost      Decimal       @db.Decimal(18, 4)
@@ -788,6 +851,7 @@ model GiftSample {
   /// The sample price is part of the cost of the next quotation.
   addToPrice       Boolean          @default(true)
   paidFrom         CostPaidFrom     @default(PAYABLE)
+  accountId        String?
   status           GiftSampleStatus @default(REQUESTED)
   requestedAt      DateTime         @db.Date
   receivedAt       DateTime?        @db.Date
@@ -798,6 +862,7 @@ model GiftSample {
   createdAt        DateTime         @default(now())
   updatedAt        DateTime         @updatedAt
   inquiry          GiftInquiry      @relation(fields: [inquiryId], references: [id])
+  account          Account?         @relation(fields: [accountId], references: [id])
   supplier         Supplier?        @relation(fields: [supplierId], references: [id])
 }
 
@@ -881,17 +946,6 @@ model GiftOrderItem {
   product         Product              @relation(fields: [productId], references: [id])
 }
 
-enum CostType {
-  PRINTING
-  BRANDING
-  PACKAGING
-  FREIGHT
-  CUSTOMS
-  VAT
-  SAMPLE
-  OTHER
-}
-
 enum AllocationBasis {
   VALUE
   QUANTITY
@@ -906,15 +960,20 @@ model GiftOrderExpense {
   orderItemId     String?
   allocationBasis AllocationBasis @default(VALUE)
   date            DateTime        @db.Date
-  type            CostType
+  /// One of the types in lib/cost-types.ts, or a name typed by the user.
+  type            String
+  /// Part of the cost of the goods; otherwise it lowers the order contribution.
+  isDirect        Boolean         @default(true)
   description     String?
   supplierId      String?
   amount          Decimal         @db.Decimal(18, 2)
   paidFrom        CostPaidFrom    @default(PAYABLE)
+  accountId       String?
   createdBy       String?
   createdAt       DateTime        @default(now())
   order           GiftOrder       @relation(fields: [orderId], references: [id])
   orderItem       GiftOrderItem?  @relation(fields: [orderItemId], references: [id])
+  account         Account?        @relation(fields: [accountId], references: [id])
   supplier        Supplier?       @relation(fields: [supplierId], references: [id])
 }
 

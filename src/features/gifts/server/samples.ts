@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ACC, post } from "@/lib/accounting";
+import { ACC, moneyAccount, post } from "@/lib/accounting";
 import { badRequest, notFound } from "@/lib/api/errors";
 import { DOC, nextDocNo } from "@/lib/doc-no";
 import { num } from "@/lib/money";
@@ -16,6 +16,8 @@ export const sampleSchema = z
     /** Put the sample price into the cost of the next quotation. */
     addToPrice: z.boolean().default(true),
     paidFrom: z.enum(["PAYABLE", "CASH", "BANK"]).default("PAYABLE"),
+    /** Account it is paid from, when it is not owed to the supplier. */
+    accountId: optionalUuid,
     requestedAt: dateField,
     notes: optionalText,
   })
@@ -32,7 +34,7 @@ export function createSample(input: z.infer<typeof sampleSchema>, userId: string
   return transaction(async (tx) => {
     const inquiry = await tx.giftInquiry.findUnique({ where: { id: input.inquiryId }, select: { id: true } });
     if (!inquiry) throw notFound("Inquiry");
-    return tx.giftSample.create({ data: { ...input, no: await nextDocNo(tx, DOC.SAMPLE, input.requestedAt), createdBy: userId } });
+    return tx.giftSample.create({ data: { ...input, accountId: input.paidFrom === "PAYABLE" ? null : (await moneyAccount(tx, input.accountId, input.paidFrom)).id, no: await nextDocNo(tx, DOC.SAMPLE, input.requestedAt), createdBy: userId } });
   });
 }
 
@@ -72,7 +74,7 @@ export function updateSample(id: string, input: z.infer<typeof sampleUpdateSchem
           { account: ACC.SAMPLE_COSTS, debit: cost },
           sample.paidFrom === "PAYABLE"
             ? { account: ACC.PAYABLE, credit: cost, partyType: "SUPPLIER", partyId: sample.supplierId! }
-            : { account: sample.paidFrom === "CASH" ? ACC.CASH : ACC.BANK, credit: cost },
+            : { account: (await moneyAccount(tx, sample.accountId, sample.paidFrom)).code, credit: cost },
         ],
       });
     }

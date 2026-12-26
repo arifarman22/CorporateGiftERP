@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { LineTable, Loaded, money, Panel, post, Td, useAction, useApi } from "@/components/erp/kit";
 import { options, useLookups } from "@/components/erp/lookups";
+import { WithCreate } from "@/components/erp/quick-create";
 import { OrderRoute } from "@/components/gifts/order-route";
 import { PageContainer, PageHead } from "@/components/layout/page";
 import { Button } from "@/components/ui/button";
@@ -86,7 +87,9 @@ function DirectOrderForm({ rates }: { rates: Rates }) {
                 set({ customerId: e.target.value, creditDays: c ? String(c.creditDays) : "", deliveryAddress: c?.deliveryAddress ?? "" });
               }}
             />
-            <SearchSelectField label="Assign employee" required value={f.ownerId} options={[{ value: "", label: "Choose an employee" }, ...options(lookups?.users)]} onChange={(e) => set({ ownerId: e.target.value })} />
+            <WithCreate kind="employee" onCreated={(ownerId) => set({ ownerId })}>
+              <SearchSelectField label="Assign employee" required value={f.ownerId} options={[{ value: "", label: "Choose an employee" }, ...options(lookups?.users)]} onChange={(e) => set({ ownerId: e.target.value })} />
+            </WithCreate>
             <TextField label="Order date" type="date" required value={f.date} onChange={(e) => set({ date: e.target.value })} />
             <TextField label="Customer PO / work order no." value={f.customerPoNo} onChange={(e) => set({ customerPoNo: e.target.value })} />
             <TextField label="Customer PO date" type="date" value={f.customerPoDate} onChange={(e) => set({ customerPoDate: e.target.value })} />

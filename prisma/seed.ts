@@ -36,6 +36,7 @@ export const CHART: Row[] = [
   { code: "5110", name: "Direct costs (printing, branding, packaging, freight, customs)", type: "EXPENSE", parent: "5000" },
   { code: "5120", name: "Sample costs", type: "EXPENSE", parent: "5000" },
   { code: "5200", name: "Operating expenses", type: "EXPENSE", parent: "5000" },
+  { code: "5210", name: "Office expenses (rent, salary, bills)", type: "EXPENSE", parent: "5000" },
 ];
 
 export async function seed(prisma: PrismaClient, admin: { phone: string; password: string; name?: string }) {

@@ -132,7 +132,7 @@ function InquiryView({ inq, reload, onEdit }: { inq: Inquiry; reload: () => void
               ["Contact", inq.contactPerson],
               ["Assigned employee", inq.ownerName],
               ["Inquiry date", date(inq.date)],
-              ["Quotation Submission Due", inq.dueDate ? date(inq.dueDate) : null],
+              ["Quotation Submission", inq.dueDate ? date(inq.dueDate) : null],
               ["Required delivery", inq.requiredBy ? date(inq.requiredBy) : null],
               ["Next follow-up", inq.followUpDate ? date(inq.followUpDate) : null],
               ["Customer budget", inq.budget !== null ? money(inq.budget) : null],

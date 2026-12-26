@@ -78,7 +78,7 @@ function WarehouseDialog({ row, onClose }: { row: Row | null; onClose: (saved: b
       }
     >
       <div className="flex flex-col gap-4">
-        <TextField label="Code" required value={f.code} onChange={(e) => setF({ ...f, code: e.target.value.toUpperCase() })} />
+        <TextField label="Code" required={!!row} hint={row ? undefined : "Leave empty for the next number"} value={f.code} onChange={(e) => setF({ ...f, code: e.target.value.toUpperCase() })} />
         <TextField label="Name" required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
         <TextAreaField label="Address" value={f.address} onChange={(e) => setF({ ...f, address: e.target.value })} rows={2} />
         <CheckboxField label="Active" checked={f.isActive} onChange={(e) => setF({ ...f, isActive: e.target.checked })} />

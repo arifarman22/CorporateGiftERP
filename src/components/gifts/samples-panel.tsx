@@ -4,6 +4,8 @@ import { Plus } from "lucide-react";
 import { useState } from "react";
 import { date, LineTable, money, Panel, post, put, qty, Status, Td, useAction } from "@/components/erp/kit";
 import { options, useLookups } from "@/components/erp/lookups";
+import { PaidFromField } from "@/components/erp/money-fields";
+import { WithCreate } from "@/components/erp/quick-create";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { CheckboxField, SearchSelectField, SelectField, TextAreaField, TextField } from "@/components/ui/form-field";
@@ -83,7 +85,7 @@ export function SamplesPanel({ inquiryId, samples, editable, onChange }: { inqui
 function NewSample({ inquiryId, onClose }: { inquiryId: string; onClose: (saved: boolean) => void }) {
   const lookups = useLookups();
   const { pending, act } = useAction();
-  const [f, setF] = useState({ supplierId: "", description: "", qty: "1", cost: "0", addToPrice: true, paidFrom: "PAYABLE", requestedAt: todayIso(), notes: "" });
+  const [f, setF] = useState({ supplierId: "", description: "", qty: "1", cost: "0", addToPrice: true, paidFrom: "PAYABLE", accountId: "", requestedAt: todayIso(), notes: "" });
   const set = (p: Partial<typeof f>) => setF((x) => ({ ...x, ...p }));
   return (
     <Dialog
@@ -106,20 +108,13 @@ function NewSample({ inquiryId, onClose }: { inquiryId: string; onClose: (saved:
     >
       <FieldGrid>
         <TextField label="Description" required value={f.description} onChange={(e) => set({ description: e.target.value })} className="md:col-span-2" />
-        <SearchSelectField label="Supplier" required={f.paidFrom === "PAYABLE" && Number(f.cost) > 0} value={f.supplierId} options={[{ value: "", label: "None" }, ...options(lookups?.suppliers)]} onChange={(e) => set({ supplierId: e.target.value })} />
+        <WithCreate kind="supplier" onCreated={(supplierId) => set({ supplierId })}>
+          <SearchSelectField label="Supplier" required={f.paidFrom === "PAYABLE" && Number(f.cost) > 0} value={f.supplierId} options={[{ value: "", label: "None" }, ...options(lookups?.suppliers)]} onChange={(e) => set({ supplierId: e.target.value })} />
+        </WithCreate>
         <TextField label="Requested on" type="date" required value={f.requestedAt} onChange={(e) => set({ requestedAt: e.target.value })} />
         <TextField label="Quantity" required {...POSITIVE} inputMode="decimal" value={f.qty} onChange={(e) => set({ qty: e.target.value })} />
         <TextField label="Sample price (BDT)" {...NUMBER} inputMode="decimal" value={f.cost} onChange={(e) => set({ cost: e.target.value })} hint="Total for the quantity. Posted to sample costs when the sample is received" />
-        <SelectField
-          label="Paid from" required
-          value={f.paidFrom}
-          options={[
-            { value: "PAYABLE", label: "Owed to supplier" },
-            { value: "CASH", label: "Cash" },
-            { value: "BANK", label: "Bank" },
-          ]}
-          onChange={(e) => set({ paidFrom: e.target.value })}
-        />
+        <PaidFromField value={f} amount={f.cost} lookups={lookups} onChange={set} />
         <CheckboxField label="Add the sample price to the next quotation" checked={f.addToPrice} onChange={(e) => set({ addToPrice: e.target.checked })} />
         <TextAreaField label="Notes" value={f.notes} onChange={(e) => set({ notes: e.target.value })} rows={2} />
       </FieldGrid>

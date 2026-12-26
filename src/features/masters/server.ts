@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { notFound } from "@/lib/api/errors";
-import { DOC, nextCustomerNo, nextMasterCode } from "@/lib/doc-no";
+import { MONEY_ACCOUNTS } from "@/lib/accounting";
+import { DOC, nextCustomerNo, nextMasterCode, nextSupplierNo } from "@/lib/doc-no";
 import { num } from "@/lib/money";
 import { db, transaction } from "@/lib/prisma/client";
 import { amount, optionalDate, optionalText, requiredText, uuid } from "@/lib/validation";
@@ -73,7 +74,7 @@ export async function getSupplier(id: string) {
 }
 
 export function createSupplier(input: z.infer<typeof supplierSchema>) {
-  return transaction(async (tx) => tx.supplier.create({ data: { ...input, code: await nextMasterCode(tx, DOC.SUPPLIER) } }));
+  return transaction(async (tx) => tx.supplier.create({ data: { ...input, code: await nextSupplierNo(tx) } }));
 }
 
 export function updateSupplier(id: string, input: z.infer<typeof supplierSchema>) {
@@ -170,7 +171,8 @@ export async function customerPricingHistory(productId: string) {
 // ─── Warehouses ──────────────────────────────────────────────────────────────
 
 export const warehouseSchema = z.object({
-  code: requiredText("Code"),
+  /** Left out: the next number. */
+  code: optionalText,
   name: requiredText("Name"),
   address: optionalText,
   isActive: z.boolean().default(true),
@@ -181,21 +183,23 @@ export function listWarehouses() {
 }
 
 export function createWarehouse(input: z.infer<typeof warehouseSchema>) {
-  return db().warehouse.create({ data: input });
+  return transaction(async (tx) => tx.warehouse.create({ data: { ...input, code: input.code ?? (await nextMasterCode(tx, DOC.WAREHOUSE)) } }));
 }
 
 export function updateWarehouse(id: string, input: z.infer<typeof warehouseSchema>) {
-  return db().warehouse.update({ where: { id }, data: input });
+  const { code, ...rest } = input;
+  return db().warehouse.update({ where: { id }, data: { ...rest, ...(code ? { code } : {}) } });
 }
 
 /** Small lists for pickers on every form. */
 export async function lookups() {
-  const [customers, suppliers, products, warehouses, users] = await Promise.all([
+  const [customers, suppliers, products, warehouses, users, moneyAccounts] = await Promise.all([
     db().customer.findMany({ where: { isActive: true }, orderBy: { name: "asc" }, select: { id: true, code: true, name: true, creditDays: true, deliveryAddress: true, contactPerson: true } }),
     db().supplier.findMany({ where: { isActive: true }, orderBy: { name: "asc" }, select: { id: true, code: true, name: true } }),
     db().product.findMany({ where: { isActive: true }, orderBy: { name: "asc" }, select: { id: true, sku: true, name: true, unit: true, standardCost: true, sellingPrice: true } }),
     db().warehouse.findMany({ where: { isActive: true }, orderBy: { name: "asc" }, select: { id: true, code: true, name: true } }),
     db().user.findMany({ where: { isActive: true }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
+    db().account.findMany({ where: { ...MONEY_ACCOUNTS, isActive: true }, orderBy: { code: "asc" }, select: { id: true, code: true, name: true, accountNo: true } }),
   ]);
-  return { customers, suppliers, products, warehouses, users };
+  return { customers, suppliers, products, warehouses, users, moneyAccounts };
 }

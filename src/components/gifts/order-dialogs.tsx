@@ -3,11 +3,15 @@
 import { useEffect, useState } from "react";
 import { apiRequest } from "@/lib/api/client";
 import { LineTable, money, post, put, qty, Td, useAction } from "@/components/erp/kit";
-import { options, PAYMENT_METHODS, useLookups } from "@/components/erp/lookups";
+import { options, useLookups, usualAccount } from "@/components/erp/lookups";
+import { MoneyFields, PaidFromField } from "@/components/erp/money-fields";
+import { ProofFiles, uploadFiles } from "@/components/erp/proof-files";
+import { WithCreate } from "@/components/erp/quick-create";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
-import { SearchSelectField, SelectField, TextAreaField, TextField } from "@/components/ui/form-field";
+import { CheckboxField, SearchSelectField, SelectField, TextAreaField, TextField } from "@/components/ui/form-field";
 import { FieldGrid } from "@/components/ui/section";
+import { COST_TYPES, costType, costTypeLabel } from "@/lib/cost-types";
 import { discountLeft, invoiceDiscount, round2 } from "@/lib/money";
 import { useSession } from "@/lib/auth/session";
 import { toDateInput, todayIso } from "@/lib/validation";
@@ -113,8 +117,12 @@ export function PurchaseDialog({ orderId, lines, onClose }: { orderId: string; l
     >
       <div className="flex flex-col gap-4">
         <FieldGrid className="lg:grid-cols-4">
-          <SearchSelectField label="Supplier" required value={supplierId} options={[{ value: "", label: "Choose a supplier" }, ...options(lookups?.suppliers)]} onChange={(e) => { setSupplierId(e.target.value); setRows({}); }} />
-          <SelectField label="Check stock in" value={warehouseId} options={options(lookups?.warehouses)} onChange={(e) => setWarehouseId(e.target.value)} />
+          <WithCreate kind="supplier" onCreated={(id) => { setSupplierId(id); setRows({}); }}>
+            <SearchSelectField label="Supplier" required value={supplierId} options={[{ value: "", label: "Choose a supplier" }, ...options(lookups?.suppliers)]} onChange={(e) => { setSupplierId(e.target.value); setRows({}); }} />
+          </WithCreate>
+          <WithCreate kind="warehouse" onCreated={setWarehouseId}>
+            <SelectField label="Check stock in" value={warehouseId} options={options(lookups?.warehouses)} onChange={(e) => setWarehouseId(e.target.value)} />
+          </WithCreate>
           <TextField label="PO date" type="date" required value={date} onChange={(e) => setDate(e.target.value)} />
           <TextField label="Expected" type="date" value={expectedDate} onChange={(e) => setExpected(e.target.value)} />
         </FieldGrid>
@@ -201,13 +209,9 @@ export function DeliveryDialog({ orderId, lines, address, onClose }: { orderId: 
       onSubmit={async (e) => {
         e.preventDefault();
         const items = lines.map((l) => ({ orderItemId: l.id, qty: Number(value(l)) || 0 })).filter((i) => i.qty > 0);
-        const d = await act("save", () => post<{ id: string }>(`/api/gifts/orders/${orderId}/deliveries`, { ...f, warehouseId, items }), "Delivery recorded");
+        const d = await act("save", () => post<{ id: string; invoice: { no: string } | null }>(`/api/gifts/orders/${orderId}/deliveries`, { ...f, warehouseId, items }));
         if (!d) return;
-        for (const file of files) {
-          const form = new FormData();
-          form.set("file", file);
-          await act("save", () => apiRequest(`/api/common/attachments?entityType=GIFT_DELIVERY&entityId=${d.id}`, { method: "POST", body: form }));
-        }
+        await act("save", () => uploadFiles("GIFT_DELIVERY", d.id, files), d.invoice ? `Delivery recorded. Invoice ${d.invoice.no} was made for it` : "Delivery recorded");
         onClose(d.id);
       }}
       footer={
@@ -221,18 +225,16 @@ export function DeliveryDialog({ orderId, lines, address, onClose }: { orderId: 
     >
       <div className="flex flex-col gap-4">
         <FieldGrid className="lg:grid-cols-3">
-          <SelectField label="From warehouse" required value={warehouseId} options={options(lookups?.warehouses)} onChange={(e) => { setWarehouseId(e.target.value); setRows({}); }} />
+          <WithCreate kind="warehouse" onCreated={(id) => { setWarehouseId(id); setRows({}); }}>
+            <SelectField label="From warehouse" required value={warehouseId} options={options(lookups?.warehouses)} onChange={(e) => { setWarehouseId(e.target.value); setRows({}); }} />
+          </WithCreate>
           <TextField label="Date" type="date" required value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
           <TextField label="Vehicle no." value={f.vehicleNo} onChange={(e) => setF({ ...f, vehicleNo: e.target.value })} />
           <TextField label="Received by" value={f.receivedBy} onChange={(e) => setF({ ...f, receivedBy: e.target.value })} />
           <TextField label="Proof of delivery ref." value={f.podRef} onChange={(e) => setF({ ...f, podRef: e.target.value })} hint="Signed challan no., photo ref." />
           <TextAreaField label="Notes" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} rows={1} />
         </FieldGrid>
-        <label className="flex flex-col gap-1 text-xs font-semibold text-ink-muted">
-          Proof of delivery files
-          <input type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.webp" className="text-[13px] font-normal text-ink file:mr-3 file:h-9 file:rounded file:border file:border-line-strong file:bg-surface file:px-3" onChange={(e) => setFiles([...(e.target.files ?? [])])} />
-          <span className="font-normal text-ink-faint">Signed challan or photo, up to 8 MB each. More can be attached later on the challan.</span>
-        </label>
+        <ProofFiles label="Proof of delivery files" hint="Signed challan or photo." onChange={setFiles} />
         <LineTable head={["Item", "Ordered", "Delivered", "Reserved here", "Deliver now"]}>
           {lines.map((l) => (
             <tr key={l.id}>
@@ -352,7 +354,9 @@ export interface OrderDetails {
 /** Money paid ahead for the order; it pays the order's invoices by itself. */
 export function AdvanceDialog({ orderId, toPay, onClose }: { orderId: string; toPay: number; onClose: Close }) {
   const { pending, act } = useAction();
-  const [f, setF] = useState({ date: todayIso(), amount: "", method: "BANK", reference: "", notes: "" });
+  const lookups = useLookups();
+  const [f, setF] = useState({ date: todayIso(), amount: "", method: "BANK", accountId: "", reference: "", notes: "" });
+  const [files, setFiles] = useState<File[]>([]);
   const set = (p: Partial<typeof f>) => setF((x) => ({ ...x, ...p }));
   return (
     <Dialog
@@ -363,7 +367,10 @@ export function AdvanceDialog({ orderId, toPay, onClose }: { orderId: string; to
       onClose={() => onClose(false)}
       onSubmit={async (e) => {
         e.preventDefault();
-        if (await act("save", () => post(`/api/gifts/orders/${orderId}/advances`, f), "Advance received")) onClose(true);
+        const saved = await act("save", () => post<{ id: string; no: string }>(`/api/gifts/orders/${orderId}/advances`, { ...f, accountId: f.accountId || usualAccount(lookups, f.method) }));
+        if (!saved) return;
+        await act("save", () => uploadFiles("CUSTOMER_RECEIPT", saved.id, files), `Advance ${saved.no} received`);
+        onClose(true);
       }}
       footer={<Footer onClose={onClose} busy={pending === "save"} label="Save advance" />}
     >
@@ -377,9 +384,10 @@ export function AdvanceDialog({ orderId, toPay, onClose }: { orderId: string; to
           ))}
         </div>
         <TextField label="Date" type="date" required value={f.date} onChange={(e) => set({ date: e.target.value })} />
-        <SelectField label="Received by" required value={f.method} options={PAYMENT_METHODS} onChange={(e) => set({ method: e.target.value })} />
         <TextField label="Reference" value={f.reference} onChange={(e) => set({ reference: e.target.value })} hint="Cheque, transfer or transaction no." />
+        <MoneyFields direction="in" lookups={lookups} value={f} amount={f.amount} onChange={set} />
         <TextField label="Notes" value={f.notes} onChange={(e) => set({ notes: e.target.value })} />
+        <ProofFiles hint="Signed receipt, cheque or deposit slip." onChange={setFiles} />
       </FieldGrid>
     </Dialog>
   );
@@ -424,7 +432,9 @@ export function OrderDetailsDialog({ order: o, onClose }: { order: OrderDetails;
         <TextField label="Bill submission date" type="date" value={f.billSubmissionDate} onChange={(e) => set({ billSubmissionDate: e.target.value })} />
         <TextField label="VAT %" {...NUMBER} inputMode="decimal" value={f.vatPct} disabled={billed} onChange={(e) => set({ vatPct: e.target.value })} hint={billed ? "Locked: the order is already invoiced" : "Used on the invoices of this order"} />
         <TextField label="AIT %" {...NUMBER} inputMode="decimal" value={f.aitPct} onChange={(e) => set({ aitPct: e.target.value })} hint="Income tax the customer keeps back" />
-        <SearchSelectField label="Assign employee" value={f.ownerId} options={[{ value: "", label: "Not assigned" }, ...options(lookups?.users)]} onChange={(e) => set({ ownerId: e.target.value })} />
+        <WithCreate kind="employee" onCreated={(ownerId) => set({ ownerId })}>
+          <SearchSelectField label="Assign employee" value={f.ownerId} options={[{ value: "", label: "Not assigned" }, ...options(lookups?.users)]} onChange={(e) => set({ ownerId: e.target.value })} />
+        </WithCreate>
         <TextField label="Credit days" inputMode="numeric" value={f.creditDays} onChange={(e) => set({ creditDays: e.target.value })} hint="Empty = the customer's. Used for new invoices." />
         <TextField label="Payment terms" value={f.paymentTerms} onChange={(e) => set({ paymentTerms: e.target.value })} />
         <TextAreaField label="Delivery address" value={f.deliveryAddress} onChange={(e) => set({ deliveryAddress: e.target.value })} rows={2} />
@@ -434,30 +444,39 @@ export function OrderDetailsDialog({ order: o, onClose }: { order: OrderDetails;
   );
 }
 
-const EXPENSE_TYPES = ["PRINTING", "BRANDING", "PACKAGING", "FREIGHT", "CUSTOMS", "VAT", "OTHER"];
+const OWN_TYPE = "own";
 
-/** Actual cost on the order (printing, freight, …), posted to the ledger. */
-export function ExpenseDialog({ orderId, lines, onClose }: { orderId: string; lines: OrderLine[]; onClose: Close }) {
+/** Actual cost on the order (printing, transport, …), posted to the ledger. `used`: types typed on this order before. */
+export function ExpenseDialog({ orderId, lines, used, onClose }: { orderId: string; lines: OrderLine[]; used: { type: string; isDirect: boolean }[]; onClose: Close }) {
   const lookups = useLookups();
   const { pending, act } = useAction();
-  const [f, setF] = useState({ date: todayIso(), type: "PRINTING", description: "", orderItemId: "", allocationBasis: "VALUE", supplierId: "", amount: "", paidFrom: "PAYABLE" });
+  const [f, setF] = useState({ date: todayIso(), type: "PRINTING", ownType: "", isDirect: true, description: "", orderItemId: "", allocationBasis: "VALUE", supplierId: "", amount: "", paidFrom: "PAYABLE", accountId: "" });
   const set = (p: Partial<typeof f>) => setF((x) => ({ ...x, ...p }));
+  const own = f.type === OWN_TYPE;
+  const earlier = [...new Map(used.filter((u) => !COST_TYPES.some((t) => t.id === u.type)).map((u) => [u.type, u.isDirect]))];
+  const direct = own ? f.isDirect : (earlier.find(([type]) => type === f.type)?.[1] ?? costType(f.type, undefined).isDirect);
   return (
     <Dialog
       open
       size="lg"
       title="Add order cost"
-      description="Printing, branding, packaging, freight, customs and non-recoverable VAT are direct costs (in COGS). Other costs reduce the order contribution."
+      description={direct ? "This cost becomes part of the cost of the goods (gross profit)." : "This cost does not change the cost of the goods; it lowers the profit of the order."}
       onClose={() => onClose(false)}
       onSubmit={async (e) => {
         e.preventDefault();
-        if (await act("save", () => post(`/api/gifts/orders/${orderId}/expenses`, f), "Cost added")) onClose(true);
+        if (await act("save", () => post(`/api/gifts/orders/${orderId}/expenses`, { ...f, type: own ? f.ownType : f.type, isDirect: direct }), "Cost added")) onClose(true);
       }}
       footer={<Footer onClose={onClose} busy={pending === "save"} label="Add cost" />}
     >
       <FieldGrid>
-        <SelectField label="Type" required value={f.type} options={EXPENSE_TYPES.map((t) => ({ value: t, label: t === "VAT" ? "Non-recoverable VAT" : t.charAt(0) + t.slice(1).toLowerCase() }))} onChange={(e) => set({ type: e.target.value })} />
+        <SelectField label="Type" required value={f.type} options={[...COST_TYPES.map((t) => ({ value: t.id, label: t.label })), ...earlier.map(([type]) => ({ value: type, label: costTypeLabel(type) })), { value: OWN_TYPE, label: "+ Write my own…" }]} onChange={(e) => set({ type: e.target.value })} />
         <TextField label="Date" type="date" required value={f.date} onChange={(e) => set({ date: e.target.value })} />
+        {own && (
+          <>
+            <TextField label="Name of the cost" required maxLength={60} value={f.ownType} onChange={(e) => set({ ownType: e.target.value })} placeholder="e.g. Ribbon, Courier, Tips" />
+            <CheckboxField label="Part of the cost of the goods" hint="Off: it only lowers the profit of the order" checked={f.isDirect} onChange={(e) => set({ isDirect: e.target.checked })} />
+          </>
+        )}
         <SelectField label="For item" value={f.orderItemId} options={[{ value: "", label: "Whole order (shared)" }, ...lines.map((l) => ({ value: l.id, label: l.description }))]} onChange={(e) => set({ orderItemId: e.target.value })} />
         {!f.orderItemId && (
           <SelectField
@@ -471,17 +490,10 @@ export function ExpenseDialog({ orderId, lines, onClose }: { orderId: string; li
           />
         )}
         <TextField label="Amount (BDT)" required {...POSITIVE} inputMode="decimal" value={f.amount} onChange={(e) => set({ amount: e.target.value })} />
-        <SelectField
-          label="Paid from" required
-          value={f.paidFrom}
-          options={[
-            { value: "PAYABLE", label: "Owed to supplier" },
-            { value: "CASH", label: "Cash" },
-            { value: "BANK", label: "Bank" },
-          ]}
-          onChange={(e) => set({ paidFrom: e.target.value })}
-        />
-        <SearchSelectField label="Supplier" required={f.paidFrom === "PAYABLE"} value={f.supplierId} options={[{ value: "", label: "None" }, ...options(lookups?.suppliers)]} onChange={(e) => set({ supplierId: e.target.value })} />
+        <PaidFromField value={f} amount={f.amount} lookups={lookups} onChange={set} />
+        <WithCreate kind="supplier" onCreated={(supplierId) => set({ supplierId })}>
+          <SearchSelectField label="Supplier" required={f.paidFrom === "PAYABLE"} value={f.supplierId} options={[{ value: "", label: "None" }, ...options(lookups?.suppliers)]} onChange={(e) => set({ supplierId: e.target.value })} />
+        </WithCreate>
         <TextField label="Description" value={f.description} onChange={(e) => set({ description: e.target.value })} />
       </FieldGrid>
     </Dialog>

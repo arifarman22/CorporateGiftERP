@@ -7,6 +7,7 @@ export class ApiClientError extends Error {
     readonly code: ApiErrorCode | "NETWORK_ERROR",
     message: string,
     readonly fieldErrors: Record<string, string[]> = {},
+    readonly details: Record<string, unknown> = {},
   ) {
     super(message);
     this.name = "ApiClientError";
@@ -45,6 +46,7 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}): Promi
       error?.code ?? "INTERNAL_ERROR",
       error?.message ?? `Request failed (${response.status}).`,
       error?.fieldErrors,
+      error?.details,
     );
   }
   return payload.data;

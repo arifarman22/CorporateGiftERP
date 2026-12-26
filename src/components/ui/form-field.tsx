@@ -13,6 +13,7 @@ import {
 } from "react";
 import { cn } from "@/lib/cn";
 import { NativeDateInput } from "@/components/ui/date-input";
+import { plainNumber } from "@/lib/form-check";
 import { SearchSelect, type SearchSelectProps } from "@/components/ui/search-select";
 
 /** Purchase-style control: white, bordered, blue ring on focus. */
@@ -142,6 +143,11 @@ export function TextField({
             aria-describedby={describedBy}
             className={cn(CONTROL, "h-9", invalid && INVALID)}
             {...props}
+            onChange={(event) => {
+              // "1,50,000" and Bangla digits are numbers too.
+              if (props.inputMode === "decimal" || props.inputMode === "numeric") event.target.value = plainNumber(event.target.value);
+              props.onChange?.(event);
+            }}
           />
         )
       }

@@ -26,7 +26,7 @@ export default function UsersPage() {
   const [editing, setEditing] = useState<User | "new" | null>(null);
   return (
     <ListPage<User>
-      title="Users and roles"
+      title="Employees and users"
       subtitle="Each role sees only its modules; cost, margin and finance figures are hidden by the server for roles without that right."
       endpoint="/api/admin/users"
       actions={(reload) => (
@@ -34,7 +34,7 @@ export default function UsersPage() {
           {can("admin:create") && (
             <Button variant="primary" onClick={() => setEditing("new")}>
               <Plus aria-hidden="true" className="size-3.5" />
-              New user
+              New employee
             </Button>
           )}
           {editing && <UserDialog user={editing === "new" ? null : editing} self={editing !== "new" && editing.id === me?.id} onClose={(saved) => { setEditing(null); if (saved) reload(); }} />}
@@ -71,12 +71,12 @@ function UserDialog({ user, self, onClose }: { user: User | null; self: boolean;
   return (
     <Dialog
       open
-      title={user ? `Edit ${user.name}` : "New user"}
+      title={user ? `Edit ${user.name}` : "New employee"}
       description={user ? "Changing the role, deactivating or setting a password signs the user out everywhere." : undefined}
       onClose={() => onClose(false)}
       onSubmit={async (e) => {
         e.preventDefault();
-        if (await act("save", () => (user ? put(`/api/admin/users/${user.id}`, f) : post("/api/admin/users", f)), "User saved")) onClose(true);
+        if (await act("save", () => (user ? put(`/api/admin/users/${user.id}`, f) : post("/api/admin/users", f)), "Employee saved")) onClose(true);
       }}
       footer={
         <>

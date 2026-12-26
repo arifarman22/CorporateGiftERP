@@ -49,7 +49,7 @@ export default function InquiriesPage() {
         { id: "owner", header: "Employee", cell: (r) => r.ownerName ?? "—", sortValue: (r) => r.ownerName ?? "", hideBelow: "md" },
         {
           id: "due",
-          header: "Quotation Submission Due",
+          header: "Quotation Submission",
           cell: (r) => (r.dueDate ? <span className={["NEW", "SOURCING"].includes(r.status) && r.dueDate.slice(0, 10) < today ? "font-medium text-danger" : ""}>{date(r.dueDate)}</span> : "—"),
           sortValue: (r) => r.dueDate ?? "",
           hideBelow: "md",

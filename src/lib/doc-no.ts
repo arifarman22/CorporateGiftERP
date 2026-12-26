@@ -16,10 +16,14 @@ export const DOC = {
   INVOICE: "CG-INV",
   RECEIPT: "CG-RCV",
   SUPPLIER_PAYMENT: "CG-PAY",
+  OFFICE_EXPENSE: "CG-OFF",
+  TRANSFER: "CG-TRF",
   JOURNAL: "JV",
   /** Counter only; customers have a plain number (nextCustomerNo). */
   CUSTOMER: "CUS",
+  /** Counter only; suppliers have a plain number (nextSupplierNo). */
   SUPPLIER: "SUP",
+  WAREHOUSE: "WH",
   PRODUCT: "GFT",
 } as const;
 
@@ -42,22 +46,16 @@ export async function nextDocNo(tx: Tx, prefix: string, date: Date = new Date())
   return `${key}-${String(seq.lastNumber).padStart(5, "0")}`;
 }
 
-/** Customer numbers are six digits only: 100001, 100002, … */
-export async function nextCustomerNo(tx: Tx): Promise<string> {
-  const seq = await tx.documentSequence.upsert({
-    where: { key: DOC.CUSTOMER },
-    create: { key: DOC.CUSTOMER, lastNumber: 1 },
-    update: { lastNumber: { increment: 1 } },
-  });
-  return String(100_000 + seq.lastNumber);
+async function nextNumber(tx: Tx, key: string) {
+  return (await tx.documentSequence.upsert({ where: { key }, create: { key, lastNumber: 1 }, update: { lastNumber: { increment: 1 } } })).lastNumber;
 }
 
-/** Master codes without a year: SUP-00001. */
+/** Customer numbers are six digits only: 100001, 100002, … */
+export const nextCustomerNo = async (tx: Tx) => String(100_000 + (await nextNumber(tx, DOC.CUSTOMER)));
+/** Supplier (vendor) numbers too: 200001, 200002, … */
+export const nextSupplierNo = async (tx: Tx) => String(200_000 + (await nextNumber(tx, DOC.SUPPLIER)));
+
+/** Master codes without a year: GFT-00001. */
 export async function nextMasterCode(tx: Tx, prefix: string): Promise<string> {
-  const seq = await tx.documentSequence.upsert({
-    where: { key: prefix },
-    create: { key: prefix, lastNumber: 1 },
-    update: { lastNumber: { increment: 1 } },
-  });
-  return `${prefix}-${String(seq.lastNumber).padStart(5, "0")}`;
+  return `${prefix}-${String(await nextNumber(tx, prefix)).padStart(5, "0")}`;
 }

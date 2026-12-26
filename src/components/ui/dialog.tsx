@@ -69,7 +69,7 @@ export function Dialog({
 
   const standardBody = (
     <>
-      <div className="mb-4 flex items-center gap-3 border-b border-line bg-canvas py-2.5 pr-2 pl-4 sm:px-5 sm:py-3">
+      <div className="flex shrink-0 items-center gap-3 border-b border-line bg-canvas py-2.5 pr-2 pl-4 sm:px-5 sm:py-3">
         <div className="flex flex-1 flex-col gap-0.5">
           {title && (
             <h2 id={titleId} className={cn("text-sm font-bold tracking-tight text-ink", titleClassName)}>
@@ -82,10 +82,9 @@ export function Dialog({
           <X className="size-4" />
         </Button>
       </div>
-      <div className={cn("overflow-x-hidden overflow-y-auto overscroll-contain px-4 pb-4 max-sm:max-h-[calc(100dvh-11rem)] sm:px-5", size === "xl" || size === "2xl" ? "sm:max-h-[75vh]" : "sm:max-h-[65vh]")}>
-        {children}
-      </div>
-      {footer && <div className="flex flex-wrap justify-end gap-2 border-t border-line bg-canvas px-4 py-3 max-sm:pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5 max-sm:[&>button]:min-h-11 max-sm:[&>button]:flex-1">
+      {/* Only this part scrolls, so the buttons below it are always on the screen. */}
+      <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-4 py-4 sm:px-5">{children}</div>
+      {footer && <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-line bg-canvas px-4 py-3 max-sm:pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5 max-sm:[&>button]:min-h-11 max-sm:[&>button]:flex-1">
           {onSubmit && (
             <p className="mr-auto hidden self-center text-xs text-ink-faint group-has-[:required,[aria-required=true]]/form:block">
               <span className="font-semibold text-danger">*</span> must be filled in
@@ -110,6 +109,7 @@ export function Dialog({
     </div>
   );
 
+  const column = "flex max-h-[calc(100dvh-2rem)] flex-col";
   const content = isComposable ? composableBody : standardBody;
 
   return (
@@ -122,7 +122,7 @@ export function Dialog({
       }}
       className={cn(
         // The body scrolls, not the <dialog> itself (avoids a second scrollbar).
-        "m-auto w-[calc(100%-2rem)] overflow-hidden rounded-lg max-sm:mb-0 max-sm:w-full max-sm:max-w-none max-sm:rounded-b-none max-sm:border-x-0 max-sm:border-b-0 max-sm:open:animate-[sheetUp_220ms_cubic-bezier(0.32,0.72,0,1)] border border-line bg-surface p-0 text-ink shadow-dropdown backdrop:bg-slate-900/50",
+        "m-auto max-h-none w-[calc(100%-2rem)] overflow-hidden rounded-lg max-sm:mb-0 max-sm:w-full max-sm:max-w-none max-sm:rounded-b-none max-sm:border-x-0 max-sm:border-b-0 max-sm:open:animate-[sheetUp_220ms_cubic-bezier(0.32,0.72,0,1)] border border-line bg-surface p-0 text-ink shadow-dropdown backdrop:bg-slate-900/50",
         size === "2xl" ? "max-w-7xl" : size === "xl" ? "max-w-5xl" : size === "lg" ? "max-w-2xl" : "max-w-lg",
         className,
       )}
@@ -130,16 +130,20 @@ export function Dialog({
       {open &&
         (onSubmit ? (
           <form
-            className="group/form"
+            className={cn("group/form", !isComposable && column)}
             onSubmit={(event) => {
               event.preventDefault();
+              // A dialog opened from another form (through a portal) must not send that form too.
+              event.stopPropagation();
               onSubmit(event);
             }}
           >
             {content}
           </form>
-        ) : (
+        ) : isComposable ? (
           content
+        ) : (
+          <div className={column}>{content}</div>
         ))}
     </dialog>
   );

@@ -55,22 +55,22 @@ async function main() {
   ok("seeded chart of accounts, warehouse, settings, owner");
   // The margin rules are checked first without fixed stages; the stages have their own checks below.
   const stage = (who: string, limit: number | null = null, name = "") => ({ name, role: who.includes("-") ? null : who, userId: who.includes("-") ? who : null, limit });
-  const setStages = async (change: { quotationApproval?: unknown[]; poApproval?: unknown[] }) => saveSettings({ company: await getCompany(), gifts: giftsSettingsSchema.parse({ ...(await getGiftsSettings()), ...change }) });
+  const setStages = async (change: { quotationApproval?: unknown[]; poApproval?: unknown[]; paymentApproval?: unknown[]; autoPurchase?: boolean; autoInvoice?: boolean }) => saveSettings({ company: await getCompany(), gifts: giftsSettingsSchema.parse({ ...(await getGiftsSettings()), ...change }) });
   const shown = (list: { role: string | null; limit: number | null }[]) => list.map((x) => `${x.role}:${x.limit}`);
   // Limits saved before the stages could be arranged keep working.
   const { quotationApproval, poApproval, ...rules } = await getGiftsSettings();
-  assert.deepEqual([shown(quotationApproval), poApproval], [["BUSINESS_MANAGER:null", "GENERAL_MANAGER:null", "OWNER:5"], []]);
+  assert.deepEqual([shown(quotationApproval), shown(poApproval)], [["BUSINESS_MANAGER:null", "GENERAL_MANAGER:null", "OWNER:5"], ["ACCOUNTS_OFFICER:null", "OWNER:null"]]);
   await prisma.setting.update({ where: { key: "gifts" }, data: { value: { ...rules, minMarginPct: 15, gmMarginPct: 10, ownerMarginPct: null, quotationStages: 1, poApprovalLimit: 1000, poGmLimit: 0, poOwnerLimit: 9000 } } });
   const old = await getGiftsSettings();
   assert.deepEqual([shown(old.quotationApproval), shown(old.poApproval)], [["BUSINESS_MANAGER:null", "GENERAL_MANAGER:10"], ["BUSINESS_MANAGER:1000", "OWNER:9000"]]);
   ok("approval limits saved by the earlier version become stages");
-  await setStages({ quotationApproval: [stage("BUSINESS_MANAGER", 15), stage("GENERAL_MANAGER", 10), stage("OWNER", 5)], poApproval: [] });
+  await setStages({ quotationApproval: [stage("BUSINESS_MANAGER", 15), stage("GENERAL_MANAGER", 10), stage("OWNER", 5)], poApproval: [], autoPurchase: false, autoInvoice: false });
 
   const customer = await masters.createCustomer(masters.customerSchema.parse({ name: "Acme Pharma Ltd", creditDays: 30, contacts: [{ name: "Ms. Rahman", isPrimary: true }] }));
   const supA = await masters.createSupplier(masters.supplierSchema.parse({ name: "Dhaka Gifts" }));
   const supB = await masters.createSupplier(masters.supplierSchema.parse({ name: "Shenzhen Promo", country: "China" }));
-  assert.match(customer.code, /^\d{6}$/);
-  ok(`masters: ${customer.code}, ${supA.code}, ${supB.code}; the customer number is six digits`);
+  assert.deepEqual([customer.code, supA.code, supB.code], ["100001", "200001", "200002"]);
+  ok(`masters: ${customer.code}, ${supA.code}, ${supB.code}; customer and vendor numbers are six digits`);
 
   // ── Inquiry and sourcing
   const inquiry = await inq.createInquiry(
@@ -349,6 +349,8 @@ async function main() {
   assert.equal((await buy(10)).status, "ORDERED");
   const po8 = await buy(80);
   assert.equal(po8.status, "PENDING_APPROVAL");
+  await rejects("a manager signing before the giver released", () => pur.decidePurchaseOrder(po8.id, yes, bm), /Waiting for Buyer/);
+  await pur.decidePurchaseOrder(po8.id, yes, buyer);
   await rejects("receiving goods before approval", () => pur.receiveGoods(po8.id, pur.receiveSchema.parse({ date: today, warehouseId: wh.id, items: [{ poItemId: (po8 as never as { id: string }).id, qty: 1 }] }), buyer), /waiting for approval/i);
   const race = await Promise.allSettled([pur.decidePurchaseOrder(po8.id, yes, bm), pur.decidePurchaseOrder(po8.id, yes, bm)]);
   assert.deepEqual(race.map((r) => r.status).sort(), ["fulfilled", "rejected"]);
@@ -358,7 +360,7 @@ async function main() {
   assert.match((await inbox(buyer)).at(-1)!, /was approved/);
   ok("PO 1,000 needs nobody; 8,000 needs two levels; a double click cannot sign twice");
   const po9 = await buy(300);
-  assert.equal((await pur.getPurchaseOrder(po9.id)).approval!.steps.length, 3);
+  assert.equal((await pur.getPurchaseOrder(po9.id)).approval!.steps.length, 4); // the release and three stages
   await pur.cancelPurchaseOrder(po9.id, "Not needed");
   assert.equal((await listApprovals(actor)).waiting.length, 0);
   ok("30,000 needs three levels; cancelling the PO withdraws the approval");
@@ -572,6 +574,124 @@ async function main() {
   const unused = (await fin.listReceipts()).reduce((t, r) => t + r.unapplied, 0);
   assert.equal(Math.round((Number(advances._sum.credit) - Number(advances._sum.debit)) * 100), Math.round(unused * 100));
   ok("ledger still balanced; the advances account equals the unused advances");
+
+  // ── PO: the giver releases, then accounts, then the owner; goods and challan make the other papers
+  await setStages({ poApproval: [stage("ACCOUNTS_OFFICER", null, "Accounts check"), stage("OWNER", null, "Final approval")], autoPurchase: true, autoInvoice: true, quotationApproval: [] });
+  const auto = await inq.createInquiry(inq.inquirySchema.parse({ customerId: customer.id, date: today, items: [{ description: "Gift box", qty: 100 }] }), actor);
+  const boxItem = (await inq.getInquiry(auto.id)).items[0];
+  const [boxA, boxB] = [await inq.addOffer(boxItem.id, inq.offerSchema.parse({ supplierId: supA.id, unitPrice: 200 })), await inq.addOffer(boxItem.id, inq.offerSchema.parse({ supplierId: supB.id, unitPrice: 200 }))];
+  await inq.selectOffers(boxItem.id, { selections: [{ offerId: boxA.id, qty: 60 }, { offerId: boxB.id, qty: 40 }], reason: "Two sources" });
+  const boxQuote = await qt.createQuotationFromInquiry(auto.id, { pricingMethod: "MARKUP", pct: 50 }, actor);
+  await qt.submitQuotation(boxQuote.id, seller);
+  await qt.sendQuotation(boxQuote.id, seller);
+  const boxOrder = await qt.acceptQuotation(boxQuote.id, qt.acceptSchema.parse({ customerPoNo: "PO-BOX" }), seller);
+  const released = await ord.releaseOrder(boxOrder.id, { note: null }, bm);
+  const boxPos = await prisma.purchaseOrder.findMany({ where: { giftOrderId: boxOrder.id }, orderBy: { no: "asc" }, include: { items: true } });
+  assert.deepEqual([released.drafted.length, boxPos.map((p) => [p.supplierId, Number(p.items[0].qty), Number(p.items[0].unitCost), p.status])], [2, [[supA.id, 60, 200, "PENDING_APPROVAL"], [supB.id, 40, 200, "PENDING_APPROVAL"]]]);
+  ok("releasing the order drafts one PO per chosen supplier");
+  for (const p of boxPos) {
+    await rejects("accounts before the release", () => pur.decidePurchaseOrder(p.id, yes, accountant), /Waiting for/);
+    await pur.decidePurchaseOrder(p.id, yes, buyer);
+    await rejects("the general manager in place of accounts", () => pur.decidePurchaseOrder(p.id, yes, gm), /Accounts Officer/);
+    await pur.decidePurchaseOrder(p.id, yes, accountant);
+    assert.equal((await pur.getPurchaseOrder(p.id)).status, "PENDING_APPROVAL");
+    await pur.decidePurchaseOrder(p.id, yes, actor);
+    assert.equal((await pur.getPurchaseOrder(p.id)).status, "ORDERED");
+    await pur.receiveGoods(p.id, pur.receiveSchema.parse({ date: today, warehouseId: wh.id, items: [{ poItemId: p.items[0].id, qty: Number(p.items[0].qty) }] }), buyer);
+  }
+  ok("the giver releases the PO first, then accounts, then the owner");
+  await ord.receiveAdvance(boxOrder.id, ord.orderAdvanceSchema.parse({ date: today, amount: 10000, method: "BANK" }), accountant);
+  const boxLine = (await ord.getOrder(boxOrder.id)).items[0];
+  await ord.createDelivery(boxOrder.id, ord.deliverySchema.parse({ date: today, warehouseId: wh.id, items: [{ orderItemId: boxLine.id, qty: 60 }] }), buyer);
+  const autoInvoices = await prisma.giftInvoice.findMany({ where: { orderId: boxOrder.id } });
+  assert.deepEqual(autoInvoices.map((i) => [Number(i.total), i.status]), [[18000, "PARTIALLY_PAID"]]);
+  ok("a challan makes its invoice, and the advance is used on it");
+
+  // ── Money accounts: opening, plus and minus, transfer
+  const money = await import("@/features/finance/money");
+  const office = await import("@/features/finance/office");
+  const changes = await import("@/features/finance/payment-changes");
+  const { orderResults } = await import("@/features/finance/order-results");
+  const ever = { from: new Date("2000-01-01"), to: new Date(today), business: "CORPORATE_GIFTS" as const };
+  const bank = await money.createMoneyAccount(money.moneyAccountSchema.parse({ name: "City Bank", opening: 300000, date: today }), actor);
+  const bkash = await money.createMoneyAccount(money.moneyAccountSchema.parse({ name: "bKash 2", opening: 0, date: today }), actor);
+  await rejects("two accounts with one name", () => money.createMoneyAccount(money.moneyAccountSchema.parse({ name: "city bank", date: today }), actor), /already exists/);
+  const left = async (id: string) => (await money.moneyBook(ever)).accounts.find((a) => a.id === id)!.closing;
+  await money.setOpeningBalance(money.openingSchema.parse({ accountId: bank.id, opening: 250000, date: today }), actor);
+  assert.equal(await left(bank.id), 250000);
+  const totalOf = async () => (await money.moneyBook(ever)).accounts.reduce((t, a) => t + a.closing, 0);
+  const totalBefore = await totalOf();
+  await money.transferMoney(money.transferSchema.parse({ fromId: bank.id, toId: bkash.id, date: today, amount: 50000 }), actor);
+  assert.deepEqual([await left(bank.id), await left(bkash.id), await totalOf()], [200000, 50000, totalBefore]);
+  assert.equal((await money.moneyBalances("CORPORATE_GIFTS")).get(bank.id), 200000);
+  const edit = (id: string, more = {}) => money.updateMoneyAccount(id, money.moneyAccountUpdateSchema.parse({ name: "City Bank Ltd", accountNo: "0123-456", isActive: true, ...more }));
+  assert.equal((await edit(bank.id)).accountNo, "0123-456");
+  await rejects("closing an account with money in it", () => edit(bank.id, { isActive: false }), /still .*in this account/);
+  ok("a second opening balance replaces the first; a transfer is minus here, plus there and leaves the total");
+
+  // ── Paying a supplier too much, and correcting payments with approval
+  const [boxPo] = boxPos; // 60 × 200 = 12,000
+  const paySupplier = (amount: number, more = {}) => pur.createSupplierPayment(pur.supplierPaymentSchema.parse({ supplierId: supA.id, poId: boxPo.id, date: today, amount, method: "BANK", accountId: bank.id, ...more }), accountant);
+  const paid = await paySupplier(10000);
+  await rejects("paying more than the PO costs without a yes", () => paySupplier(5000), /already paid.*3,000\.00 of this is an extra payment/);
+  const extra = await paySupplier(5000, { confirmExtra: true });
+  assert.deepEqual([Number(paid.extra), Number(extra.extra), await left(bank.id)], [0, 3000, 185000]);
+  ok("paying above the cost warns first; confirmed, the extra is recorded and leaves the chosen account");
+  const correct = (kind: "SUPPLIER_PAYMENT" | "CUSTOMER_RECEIPT", id: string, amount: number, accountId = bank.id) => changes.requestPaymentChange(kind, id, changes.paymentChangeSchema.parse({ date: today, amount, method: "BANK", accountId, reason: "Typing error" }), accountant);
+  assert.equal((await correct("SUPPLIER_PAYMENT", extra.id, 2000, bkash.id)).status, "PENDING");
+  assert.equal(await left(bank.id), 185000);
+  await rejects("a second change while one waits", () => correct("SUPPLIER_PAYMENT", extra.id, 1000), /already waiting/);
+  await rejects("approving your own change", () => changes.decidePaymentChange("SUPPLIER_PAYMENT", extra.id, yes, accountant), /Waiting for|someone else/);
+  await changes.decidePaymentChange("SUPPLIER_PAYMENT", extra.id, yes, gm);
+  assert.deepEqual([await left(bank.id), await left(bkash.id), Number((await pur.getSupplierPayment(extra.id)).extra)], [190000, 48000, 0]);
+  await correct("SUPPLIER_PAYMENT", extra.id, 1500, bkash.id);
+  await changes.decidePaymentChange("SUPPLIER_PAYMENT", extra.id, { approve: false, reason: "First was right" }, gm);
+  assert.equal(await left(bkash.id), 48000);
+  ok("a corrected payment changes the accounts only after approval; a rejected one changes nothing");
+
+  const boxInvoice = autoInvoices[0];
+  const got2 = await fin.createReceipt(fin.receiptSchema.parse({ customerId: customer.id, date: today, amount: 9000, method: "BANK", accountId: bank.id, allocations: [{ invoiceId: boxInvoice.id, amount: 8000 }] }), accountant);
+  assert.deepEqual([await left(bank.id), (await fin.getInvoice(boxInvoice.id)).status], [199000, "PAID"]);
+  await correct("CUSTOMER_RECEIPT", got2.id, 5000);
+  await changes.decidePaymentChange("CUSTOMER_RECEIPT", got2.id, yes, gm);
+  assert.deepEqual([await left(bank.id), (await fin.getInvoice(boxInvoice.id)).outstanding], [195000, 3000]);
+  ok("a receipt of any amount is saved, the rest is an advance; corrected to less, the invoice is open again");
+
+  // ── Costs with own names, office cost on the goods, order results = balance sheet
+  const cost = (type: string, amount: number, more = {}) => ord.addOrderExpense(boxOrder.id, ord.expenseSchema.parse({ date: today, type, amount, paidFrom: "BANK", accountId: bkash.id, ...more }), accountant);
+  await cost("CARTON", 600);
+  await cost("Night guard", 400, { isDirect: true });
+  assert.equal(await left(bkash.id), 47000);
+  const rent = await office.createOfficeExpense(office.officeExpenseSchema.parse({ date: today, category: "Office rent", amount: 6000, method: "BANK", accountId: bank.id }), actor);
+  const wrong = await office.createOfficeExpense(office.officeExpenseSchema.parse({ date: today, category: "Tea", amount: 999, method: "BANK", accountId: bank.id }), actor);
+  await office.cancelOfficeExpense(wrong.id, "Twice", actor);
+  assert.equal(await left(bank.id), 189000);
+  const sheet = await fin.balanceSheet(ever.to, "CORPORATE_GIFTS");
+  const perOrder = await orderResults(ever.to, "CORPORATE_GIFTS");
+  const cents = (v: number) => Math.round(v * 100);
+  const profitLine = sheet.equity.find((l) => /profit/i.test(l.name))!;
+  assert.equal(cents(perOrder.total), cents(profitLine.amount));
+  const boxRow = perOrder.rows.find((r) => r.id === boxOrder.id)!;
+  assert.deepEqual([boxRow.sales, boxRow.goods, boxRow.direct, boxRow.profit], [18000, 12000, 1000, 5000]);
+  assert.equal(cents(perOrder.rows.reduce((t, r) => t + r.overhead, 0)), cents(Number(rent.amount)));
+  const boxProfit = (await ord.getOrder(boxOrder.id)).profit.order;
+  assert.deepEqual([boxProfit.contribution, boxProfit.overhead, boxProfit.netProfit], [5000, boxRow.overhead, boxRow.net]);
+  ok("own cost types; office rent is shared over the month's orders; the orders' results add up to the balance sheet");
+
+  const everything = await money.allTransactions(ever);
+  const book = await money.moneyBook(ever);
+  assert.equal(cents(everything.reduce((t, r) => t + r.money, 0)), cents(book.accounts.reduce((t, a) => t + a.closing, 0)));
+  assert.equal(cents(book.rows.at(-1)!.total), cents(book.accounts.reduce((t, a) => t + a.closing, 0)));
+  const cashInSheet = sheet.assets.filter((l) => l.code.startsWith("11")).reduce((t, l) => t + l.amount, 0);
+  assert.equal(cents(cashInSheet), cents(book.accounts.reduce((t, a) => t + a.closing, 0)));
+  ok("all transactions, the accounts page and the balance sheet show the same money");
+
+  const { customerReport } = await import("@/features/gifts/server/customer-report");
+  const whole = await customerReport(customer.id, actor);
+  assert.equal(whole.orders.length, await prisma.giftOrder.count({ where: { customerId: customer.id } }));
+  assert.equal(cents(whole.totals.received!), cents(Number((await prisma.customerReceipt.aggregate({ where: { customerId: customer.id }, _sum: { amount: true } }))._sum.amount)));
+  assert.deepEqual([(await customerReport(customer.id, seller)).totals.profit, (await customerReport(customer.id, buyer)).receipts], [null, null]);
+  ok("the customer report has every order and payment; profit and payments only for those who may see them");
 
   // ── Each business sees only its own records
   const all = { from: new Date("2000-01-01"), to: new Date(today) };

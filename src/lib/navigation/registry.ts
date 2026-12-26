@@ -42,6 +42,7 @@ const giftsWorkspace: Workspace = {
     {
       label: "Reports",
       links: [
+        { label: "Customer Report", href: "/gifts/reports/customer", description: "Everything about one customer: RFQs, orders, challans, invoices, payments, dues", keywords: ["client", "statement", "dues", "all data"] },
         { label: "Daily Quotation Report", href: "/gifts/reports/daily", description: "Inquiries received and quotations sent on a day", keywords: ["today", "rfq", "submitted"] },
         { label: "Inquiry Results", href: "/gifts/reports/inquiries", description: "Won, lost and pending per employee and customer, and why inquiries are lost", keywords: ["rfq", "lost", "conversion", "win rate", "employee"] },
         { label: "Targets & Condition", href: "/gifts/reports/targets", description: "Monthly targets and how the business stands", keywords: ["goal", "good", "bad", "score"], permission: "profit:view" },
@@ -85,7 +86,10 @@ const purchaseWorkspace: Workspace = {
       ],
     },
   ],
-  routes: [{ pattern: "/purchase/orders/[id]", label: "Purchase Order", parent: "/purchase/orders" }],
+  routes: [
+    { pattern: "/purchase/orders/[id]", label: "Purchase Order", parent: "/purchase/orders" },
+    { pattern: "/purchase/payments/[id]", label: "Supplier Payment", parent: "/purchase/payments" },
+  ],
 };
 
 const inventoryWorkspace: Workspace = {
@@ -146,6 +150,9 @@ const financeWorkspace: Workspace = {
     {
       label: "Transactions",
       links: [
+        { label: "Cash & Bank Accounts", href: "/finance/money", description: "Every plus and minus of each account, transfers and opening balances", keywords: ["balance", "bkash", "transfer", "account"] },
+        { label: "All Transactions", href: "/finance/transactions", description: "What happened, in plain words, and which accounts went up or down", keywords: ["history", "money"] },
+        { label: "Office Costs", href: "/finance/office-expenses", description: "Rent, salary and bills, and their effect on the goods", keywords: ["rent", "salary", "overhead", "expense"] },
         { label: "Customer Receipts", href: "/finance/receipts", keywords: ["payment", "collection", "advance"] },
         { label: "Journal Entries", href: "/finance/journals", keywords: ["voucher", "jv"] },
         { label: "Chart of Accounts", href: "/finance/accounts", keywords: ["coa", "ledger"] },
@@ -187,7 +194,7 @@ const adminWorkspace: Workspace = {
     {
       label: "Users & Controls",
       links: [
-        { label: "Users & Roles", href: "/admin/users" },
+        { label: "Employees & Users", href: "/admin/users", description: "New employee, role and sign-in", keywords: ["staff", "role", "password"] },
         { label: "Settings & Approval Stages", href: "/admin/settings", keywords: ["margin", "company"] },
         { label: "Audit Trail", href: "/admin/audit", keywords: ["log", "history"] },
       ],
@@ -241,7 +248,7 @@ export interface SearchEntry extends NavLink {
 export function searchEntries(list: readonly Workspace[] = workspaces): SearchEntry[] {
   const entries = new Map<string, SearchEntry>();
   entries.set("/", { label: "Dashboard", href: "/", group: "Workspaces", description: "Management dashboard", keywords: ["home"] });
-  entries.set("/approvals", { label: "Approvals", href: "/approvals", group: "Workspaces", description: "Quotations and purchase orders waiting for approval", keywords: ["approve", "pending"] });
+  entries.set("/approvals", { label: "Approvals", href: "/approvals", group: "Workspaces", description: "Quotations, purchase orders and payment changes waiting for approval", keywords: ["approve", "pending"] });
   entries.set("/notifications", { label: "Notifications", href: "/notifications", group: "Workspaces", description: "Everything that concerns you", keywords: ["alerts", "bell"] });
   entries.set("/profile", { label: "My profile", href: "/profile", group: "Workspaces", description: "Your name, contact details and password", keywords: ["account", "password", "phone", "email"] });
   for (const workspace of list) {

@@ -1,3 +1,4 @@
+import { orderResults } from "@/features/finance/order-results";
 import { accountLedger, balanceSheet, cashFlow, payableAging, profitAndLoss, receivableAging, trialBalance } from "@/features/finance/server";
 import { badRequest, notFound } from "@/lib/api/errors";
 import { apiHandler, ok, parseId } from "@/lib/api/handler";
@@ -23,7 +24,7 @@ export const GET = apiHandler("finance:view", async (request, { params }: Ctx) =
     case "profit-loss":
       return ok(await profitAndLoss(period));
     case "balance-sheet":
-      return ok(await balanceSheet(period.to, business));
+      return ok({ ...(await balanceSheet(period.to, business)), orders: await orderResults(period.to, business) });
     case "cash-flow":
       return ok(await cashFlow({ ...period, business }));
     case "receivables":

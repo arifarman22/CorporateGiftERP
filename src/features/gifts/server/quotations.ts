@@ -64,7 +64,11 @@ export async function getQuotation(id: string) {
   const lowMarginLines = lowMarginCount(q.items, q.discount, settings.minMarginPct);
   const aitPct = q.aitPct === null ? settings.aitPct : num(q.aitPct);
   const { minMarginPct, defaultMarginPct, defaultTerms } = settings;
-  return { ...q, aitPct, totals: quotationTotals({ ...q, aitPct }), revisions, approvals, approval, minMarginPct, defaultMarginPct, defaultTerms, approvalStages: await resolveStages(settings.quotationApproval), lowMarginLines };
+  // A line without a picture of its own shows the one of its product.
+  const products = await db().product.findMany({ where: { id: { in: q.items.flatMap((i) => i.productId ?? []) } }, select: { id: true, imageUrl: true } });
+  const photoOf = new Map(products.map((p) => [p.id, p.imageUrl]));
+  const items = q.items.map((i) => ({ ...i, photo: i.imageUrl ?? (i.productId ? (photoOf.get(i.productId) ?? null) : null) }));
+  return { ...q, items, aitPct, totals: quotationTotals({ ...q, aitPct }), revisions, approvals, approval, minMarginPct, defaultMarginPct, defaultTerms, approvalStages: await resolveStages(settings.quotationApproval), lowMarginLines };
 }
 
 export const newQuotationSchema = z.object({
@@ -92,7 +96,7 @@ export async function createQuotationFromInquiry(inquiryId: string, input: z.inf
     const sampleCost = goodsCost > 0 ? round4((samplePrice * unitCostOf(item)) / goodsCost) : 0;
     const unitCost = round4(unitCostOf(item) + sampleCost);
     const unitPrice = input.pricingMethod === "MARGIN" ? priceForMargin(unitCost, pct) : priceForMarkup(unitCost, pct);
-    return { lineNo: item.lineNo, inquiryItemId: item.id, productId: item.productId, description: item.description, qty: item.qty, sampleCost, ...priced(unitCost, unitPrice) };
+    return { lineNo: item.lineNo, inquiryItemId: item.id, productId: item.productId, description: item.description, details: [item.specifications, item.brandingNotes].filter(Boolean).join("\n") || null, qty: item.qty, sampleCost, ...priced(unitCost, unitPrice) };
   });
   const uncosted = inquiry.items.filter((_, i) => items[i].unitCost <= 0).map((i) => i.description);
   if (uncosted.length) throw badRequest(`Cost these items first (select a supplier offer or enter the purchase cost): ${uncosted.join(", ")}.`);
@@ -127,7 +131,7 @@ export const quotationUpdateSchema = z.object({
   terms: optionalText,
   paymentTerms: optionalText,
   notes: optionalText,
-  items: z.array(z.object({ id: uuid, unitPrice: amount, description: z.string().trim().min(1) })).min(1),
+  items: z.array(z.object({ id: uuid, unitPrice: amount, description: z.string().trim().min(1), details: optionalText.optional(), imageUrl: optionalText.refine((v) => !v || /^https?:\/\//.test(v) || v.startsWith("/api/"), "Use an http(s) link").optional() })).min(1),
 });
 
 /** Only drafts change. Approved versions are locked: a change needs a new revision. */
@@ -140,7 +144,7 @@ export async function updateQuotation(id: string, input: z.infer<typeof quotatio
     for (const line of input.items) {
       const item = byId.get(line.id);
       if (!item) throw badRequest("A quotation line was not found; reload and try again.");
-      await tx.giftQuotationItem.update({ where: { id: line.id }, data: { ...priced(num(item.unitCost), line.unitPrice), description: line.description } });
+      await tx.giftQuotationItem.update({ where: { id: line.id }, data: { ...priced(num(item.unitCost), line.unitPrice), description: line.description, details: line.details, imageUrl: line.imageUrl } });
     }
     const saved = await tx.giftQuotationItem.findMany({ where: { quotationId: id }, select: { qty: true, unitPrice: true } });
     if (input.discount > round2(saved.reduce((t, i) => t + num(i.qty) * num(i.unitPrice), 0))) throw badRequest("The discount is more than the quotation amount.");

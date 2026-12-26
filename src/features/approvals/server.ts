@@ -6,14 +6,16 @@ import type { Actor } from "@/lib/auth/actor";
 import type { RoleName } from "@/lib/permissions";
 import { db, type Tx } from "@/lib/prisma/client";
 
-export type ApprovalEntity = "GIFT_QUOTATION" | "PURCHASE_ORDER";
+export type ApprovalEntity = "GIFT_QUOTATION" | "PURCHASE_ORDER" | "SUPPLIER_PAYMENT" | "CUSTOMER_RECEIPT";
+/** The first stage of a purchase order: whoever gives it lets it go. */
+export type ReleaseStage = StageView & { release?: boolean };
 interface Subject {
   entityType: ApprovalEntity;
   entityId: string;
 }
 
-const LABEL: Record<ApprovalEntity, string> = { GIFT_QUOTATION: "Quotation", PURCHASE_ORDER: "Purchase order" };
-const PATH: Record<ApprovalEntity, string> = { GIFT_QUOTATION: "/gifts/quotations", PURCHASE_ORDER: "/purchase/orders" };
+const LABEL: Record<ApprovalEntity, string> = { GIFT_QUOTATION: "Quotation", PURCHASE_ORDER: "Purchase order", SUPPLIER_PAYMENT: "Change of payment", CUSTOMER_RECEIPT: "Change of receipt" };
+const PATH: Record<ApprovalEntity, string> = { GIFT_QUOTATION: "/gifts/quotations", PURCHASE_ORDER: "/purchase/orders", SUPPLIER_PAYMENT: "/purchase/payments", CUSTOMER_RECEIPT: "/finance/receipts" };
 const hrefOf = (s: Subject) => `${PATH[s.entityType]}/${s.entityId}`;
 const include = { steps: { orderBy: { level: "asc" as const } } };
 
@@ -56,13 +58,14 @@ async function askLevel(tx: Tx, actor: Actor, request: { entityType: string; ent
 const clearNotices = (tx: Tx, entityId: string) => tx.notification.updateMany({ where: { type: "APPROVAL_REQUEST", entityId, readAt: null }, data: { readAt: new Date() } });
 
 /** Opens the approval chain of a document and asks its first stage. */
-export async function openApproval(tx: Tx, actor: Actor, input: Subject & { docNo: string; party: string | null; reason: string; action: string; levels: StageView[] }) {
+export async function openApproval(tx: Tx, actor: Actor, input: Subject & { docNo: string; party: string | null; reason: string; action: string; levels: ReleaseStage[] }) {
   const { levels, action, ...data } = input;
   const request = await tx.approvalRequest.create({
-    data: { ...data, requestedById: actor.id, requestedByName: actor.name, steps: { create: levels.map(({ name, role, userId, userName }, i) => ({ level: i + 1, name, role, userId, userName })) } },
+    data: { ...data, requestedById: actor.id, requestedByName: actor.name, steps: { create: levels.map(({ name, role, userId, userName, release }, i) => ({ level: i + 1, name, role, userId, userName, release })) } },
   });
   await recordApproval(tx, actor, { entityType: input.entityType, entityId: input.entityId, action, decision: "REQUESTED", reason: `${input.reason}. Approval: ${levels.map(stageLabel).join(" → ")}` });
-  await askLevel(tx, actor, request, levels[0]);
+  // Their own release needs no message to themselves.
+  if (levels[0].userId !== actor.id) await askLevel(tx, actor, request, levels[0]);
 }
 
 /**
@@ -86,7 +89,8 @@ export async function decideApproval(tx: Tx, actor: Actor, subject: Subject, inp
   if (blocked) throw badRequest(blocked);
 
   const other = waiting.findIndex((s) => !canSign(s, actor));
-  const signed = input.approve ? waiting.slice(0, other < 0 ? undefined : other) : [waiting[0]];
+  // A release is a step of its own: it never signs the stages after it.
+  const signed = input.approve && !waiting[0].release ? waiting.slice(0, other < 0 ? undefined : other) : [waiting[0]];
   const now = new Date();
   await tx.approvalStep.updateMany({ where: { id: { in: signed.map((s) => s.id) } }, data: { status: decision, decidedById: actor.id, decidedByName: actor.name, decidedAt: now, reason } });
   const levels = signed.length > 1 ? `stages ${signed[0].level}–${signed.at(-1)!.level}` : `stage ${signed[0].level}`;

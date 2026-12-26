@@ -4,7 +4,9 @@ import { Link2, Plus } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { date, humanize, LineTable, ListPage, money, Num, post, Td, useAction } from "@/components/erp/kit";
-import { options, PAYMENT_METHODS, useLookups } from "@/components/erp/lookups";
+import { options, useLookups, usualAccount } from "@/components/erp/lookups";
+import { MoneyFields } from "@/components/erp/money-fields";
+import { ProofFiles, uploadFiles } from "@/components/erp/proof-files";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { SearchSelectField, SelectField, TextAreaField, TextField } from "@/components/ui/form-field";
@@ -12,7 +14,7 @@ import { FieldGrid } from "@/components/ui/section";
 import { apiRequest } from "@/lib/api/client";
 import { useSession } from "@/lib/auth/session";
 import { todayIso } from "@/lib/validation";
-import { POSITIVE } from "@/lib/form-check";
+import { plainNumber, POSITIVE } from "@/lib/form-check";
 
 interface Row {
   id: string;
@@ -20,6 +22,7 @@ interface Row {
   date: string;
   amount: number;
   method: string;
+  account: { name: string } | null;
   reference: string | null;
   applied: number;
   unapplied: number;
@@ -77,6 +80,7 @@ export default function ReceiptsPage() {
         { id: "date", header: "Date", cell: (r) => date(r.date), sortValue: (r) => r.date },
         { id: "customer", header: "Customer", cell: (r) => r.customer.name, sortValue: (r) => r.customer.name },
         { id: "method", header: "Method", cell: (r) => `${humanize(r.method)}${r.reference ? ` · ${r.reference}` : ""}`, hideBelow: "md" },
+        { id: "account", header: "Into account", cell: (r) => r.account?.name ?? "—", sortValue: (r) => r.account?.name ?? "", hideBelow: "md" },
         { id: "invoices", header: "Applied to", cell: (r) => <span className="font-mono text-xs text-ink-muted">{r.invoices.map((i) => i.no).join(", ") || "—"}</span>, hideBelow: "lg" },
         { id: "amount", header: "Amount", cell: (r) => <Num>{money(r.amount)}</Num>, sortValue: (r) => r.amount, className: "text-right" },
         { id: "unapplied", header: "Advance", cell: (r) => <Num tone={r.unapplied > 0 ? undefined : "muted"}>{money(r.unapplied)}</Num>, sortValue: (r) => r.unapplied, className: "text-right" },
@@ -89,13 +93,15 @@ export default function ReceiptsPage() {
 function ReceiptDialog({ customerId: initialCustomer, invoiceId, onClose }: { customerId: string; invoiceId: string; onClose: (saved: boolean) => void }) {
   const lookups = useLookups();
   const { pending, act } = useAction();
-  const [f, setF] = useState({ customerId: initialCustomer, date: todayIso(), amount: "", method: "BANK", reference: "", notes: "" });
+  const [f, setF] = useState({ customerId: initialCustomer, date: todayIso(), amount: "", method: "BANK", accountId: "", reference: "", notes: "" });
+  const [files, setFiles] = useState<File[]>([]);
   const open = useOpenItems(f.customerId);
   /** The split as typed; null = by itself, for whatever amount is entered. */
   const [typed, setAlloc] = useState<Record<string, string> | null>(null);
   const amount = Number(f.amount) || 0;
   const alloc = typed ?? autoAllocate(amount);
   const applied = Object.values(alloc).reduce((t, v) => t + (Number(v) || 0), 0);
+  const tooMuch = amount > 0 && applied > amount + 0.009;
 
   /** Oldest invoices first (or the one we came from). */
   function autoAllocate(total: number) {
@@ -117,15 +123,21 @@ function ReceiptDialog({ customerId: initialCustomer, invoiceId, onClose }: { cu
       size="xl"
       title="Customer receipt"
       onClose={() => onClose(false)}
-      onSubmit={async (e) => {
-        e.preventDefault();
+      onSubmit={async () => {
         const allocations = Object.entries(alloc).map(([id, v]) => ({ invoiceId: id, amount: Number(v) || 0 })).filter((a) => a.amount > 0);
-        if (await act("save", () => post("/api/finance/receipts", { ...f, allocations }), "Receipt recorded")) onClose(true);
+        const saved = await act("save", async () => {
+          if (!open) throw new Error("The open invoices are still loading. Try again in a moment.");
+          if (tooMuch) throw new Error(`You applied ${money(applied)} to the invoices, but only ${money(amount)} was received. Lower the split or choose "Apply oldest first".`);
+          return post<{ id: string; no: string }>("/api/finance/receipts", { ...f, accountId: f.accountId || usualAccount(lookups, f.method), allocations });
+        });
+        if (!saved) return;
+        await act("save", () => uploadFiles("CUSTOMER_RECEIPT", saved.id, files), `Receipt ${saved.no} recorded`);
+        onClose(true);
       }}
       footer={
         <>
           <Button onClick={() => onClose(false)}>Cancel</Button>
-          <Button type="submit" variant="primary" loading={pending === "save"} disabled={(!!f.customerId && !open) || (amount > 0 && applied > amount + 0.009)}>
+          <Button type="submit" variant="primary" loading={pending === "save"}>
             Save receipt
           </Button>
         </>
@@ -135,11 +147,12 @@ function ReceiptDialog({ customerId: initialCustomer, invoiceId, onClose }: { cu
         <FieldGrid className="lg:grid-cols-3">
           <SearchSelectField label="Customer" required value={f.customerId} options={[{ value: "", label: "Choose a customer" }, ...options(lookups?.customers)]} onChange={(e) => { setF({ ...f, customerId: e.target.value }); setAlloc(null); }} />
           <TextField label="Date" type="date" required value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
-          <TextField label="Amount received (BDT)" required {...POSITIVE} inputMode="decimal" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} />
-          <SelectField label="Received by" required value={f.method} options={PAYMENT_METHODS} onChange={(e) => setF({ ...f, method: e.target.value })} />
+          <TextField label="Amount received (BDT)" required {...POSITIVE} inputMode="decimal" value={f.amount} onChange={(e) => { setF({ ...f, amount: e.target.value }); setAlloc(null); }} hint="Any amount: part, full or more. More is held as an advance" />
+          <MoneyFields direction="in" lookups={lookups} value={f} amount={f.amount} onChange={(v) => setF({ ...f, ...v })} />
           <TextField label="Reference" value={f.reference} onChange={(e) => setF({ ...f, reference: e.target.value })} hint="Cheque, transfer or transaction no." />
           <TextAreaField label="Notes" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} rows={1} />
         </FieldGrid>
+        <ProofFiles hint="Signed receipt, cheque or deposit slip." onChange={setFiles} />
         {f.customerId && (
           <>
             <div className="flex items-center justify-between">
@@ -161,14 +174,14 @@ function ReceiptDialog({ customerId: initialCustomer, invoiceId, onClose }: { cu
                     <Td>{inv.dueDate ? date(inv.dueDate) : "—"}</Td>
                     <Td num>{money(inv.outstanding)}</Td>
                     <Td>
-                      <input aria-label={`Apply to ${inv.no}`} inputMode="decimal" className="h-9 w-28 rounded border border-line-strong bg-surface px-2 text-right text-[13px] tabular-nums" value={alloc[inv.id] ?? ""} onChange={(e) => setAlloc({ ...alloc, [inv.id]: e.target.value })} />
+                      <input aria-label={`Apply to ${inv.no}`} inputMode="decimal" className="h-9 w-28 rounded border border-line-strong bg-surface px-2 text-right text-[13px] tabular-nums" value={alloc[inv.id] ?? ""} onChange={(e) => setAlloc({ ...alloc, [inv.id]: plainNumber(e.target.value) })} />
                     </Td>
                   </tr>
                 ))}
               </LineTable>
             )}
-            <p className={applied > amount + 0.009 ? "text-[13px] text-danger" : "text-[13px] text-ink-muted"}>
-              Applied {money(applied)} · held as advance {money(Math.max(0, amount - applied))}
+            <p role={tooMuch ? "alert" : undefined} className={tooMuch ? "text-[13px] text-danger" : "text-[13px] text-ink-muted"}>
+              {tooMuch ? `Applied ${money(applied)}, which is more than the ${money(amount)} received.` : `Applied ${money(applied)} · held as advance ${money(Math.max(0, amount - applied))}`}
             </p>
           </>
         )}

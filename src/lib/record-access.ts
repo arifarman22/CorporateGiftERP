@@ -13,6 +13,10 @@ const ACCESS = {
   // Inventory officers attach the signed challan.
   GIFT_DELIVERY: { view: "gifts:view", files: ["gifts:edit", "inventory:edit"], remove: "gifts:delete" },
   GIFT_INVOICE: { view: "finance:view", files: ["finance:edit"], remove: "finance:delete" },
+  // Signed vouchers, cheque copies and bills.
+  SUPPLIER_PAYMENT: { view: "finance:view", files: ["finance:create", "finance:edit"], remove: "finance:delete" },
+  CUSTOMER_RECEIPT: { view: "finance:view", files: ["finance:create", "finance:edit"], remove: "finance:delete" },
+  OFFICE_EXPENSE: { view: "finance:view", files: ["finance:create", "finance:edit"], remove: "finance:delete" },
   PURCHASE_ORDER: { view: "purchase:view", files: ["purchase:edit"], remove: "purchase:delete" },
   GOODS_RECEIPT: { view: "purchase:view", files: ["purchase:edit"], remove: "purchase:delete" },
   CUSTOMER: { view: "masters:view", files: ["masters:create", "masters:edit"], remove: "masters:delete" },
