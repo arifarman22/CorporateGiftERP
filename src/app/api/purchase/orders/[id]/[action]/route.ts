@@ -13,8 +13,8 @@ export const POST = apiHandler("purchase:view", async (request, { params }: Ctx,
     case "receive":
       await requireActor(request, "purchase:edit");
       return ok(await receiveGoods(id, await parseJson(request, receiveSchema), actor), 201);
+    // Who may decide depends on the waiting stage; decideApproval checks it.
     case "decide":
-      await requireActor(request, "purchase:approve");
       return ok(await decidePurchaseOrder(id, await parseJson(request, poDecisionSchema), actor));
     case "cancel":
       await requireActor(request, "purchase:edit");

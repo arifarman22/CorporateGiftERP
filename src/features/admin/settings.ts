@@ -1,5 +1,8 @@
 import { z } from "zod";
 import { db, type Tx } from "@/lib/prisma/client";
+import { badRequest } from "@/lib/api/errors";
+import { signerLabel, type ApprovalStage } from "@/lib/approval-levels";
+import { can, ROLE_LABELS, type Permission, type RoleName } from "@/lib/permissions";
 import { optionalText } from "@/lib/validation";
 
 export const companySchema = z.object({
@@ -10,54 +13,59 @@ export const companySchema = z.object({
   binNo: optionalText,
 });
 
-/** "" or null = not set (0 is a real limit: only sales at a loss). */
-const optionalPct = z.preprocess((v) => (v === "" || v === undefined ? null : v), z.union([z.null(), z.coerce.number().min(0).max(99)]));
+/** The approval stages in their order. No stages = nothing needs approval. */
+const stages = (view: Permission, what: string, max: number) =>
+  z
+    .array(
+      z.object({
+        name: optionalText,
+        role: z.enum(Object.keys(ROLE_LABELS) as [RoleName, ...RoleName[]]).nullable(),
+        userId: z.uuid().nullable(),
+        /** null = always (0 is a real limit: only sales at a loss, or every purchase). */
+        limit: z.union([z.null(), z.coerce.number().min(0).max(max)]),
+      }),
+    )
+    .max(10, "Use at most 10 stages.")
+    .superRefine((list, ctx) => {
+      const seen = new Set<string>();
+      list.forEach((s, i) => {
+        const fail = (message: string) => ctx.addIssue({ code: "custom", path: [i], message: `${what} stage ${i + 1}: ${message}` });
+        if (!s.role === !s.userId) return fail("choose who approves.");
+        if (s.role && !can(s.role, view)) fail(`the ${ROLE_LABELS[s.role]} cannot open this document.`);
+        const who = s.userId ?? s.role!;
+        if (seen.has(who)) fail("this approver already has a stage.");
+        seen.add(who);
+      });
+    });
 
 /** Corporate Gifts rules management decides (proposal §12.3 approval limits). */
 export const giftsSettingsSchema = z
   .object({
-    /** Quotations with any line below this gross margin need approval, first by the business manager. */
+    /** Prices below this gross margin are marked, and only someone who can sign its stages accepts a PO or a direct order with them. */
     minMarginPct: z.coerce.number().min(0).max(99),
-    /** Below these margins the general manager, then the owner, must approve too. Empty = level not used. */
-    gmMarginPct: optionalPct,
-    ownerMarginPct: optionalPct,
-    /** Stages every quotation passes, whatever its margin: 0 = none, 1 = business manager, 2 = + general manager, 3 = + owner. */
-    quotationStages: z.coerce.number().int().min(0).max(3).default(2),
+    quotationApproval: stages("gifts:view", "Quotation", 99),
+    poApproval: stages("purchase:view", "Purchase order", 1e12),
     defaultMarginPct: z.coerce.number().min(0).max(99),
     defaultVatPct: z.coerce.number().min(0).max(100),
     quotationValidityDays: z.coerce.number().int().min(1).max(365),
-    /** Purchase orders above this amount need the business manager's approval. 0 = never. */
-    poApprovalLimit: z.coerce.number().min(0),
-    /** Above these amounts the general manager, then the owner, must approve too. 0 = level not used. */
-    poGmLimit: z.coerce.number().min(0).default(0),
-    poOwnerLimit: z.coerce.number().min(0).default(0),
     defaultTerms: optionalText,
     /** Advance income tax customers keep back from their payments; only forecasts use it. */
     aitPct: z.coerce.number().min(0).max(99).default(5),
-  })
-  .superRefine((g, ctx) => {
-    const fail = (path: string, message: string) => ctx.addIssue({ code: "custom", path: [path], message });
-    if (g.gmMarginPct !== null && g.gmMarginPct > g.minMarginPct) fail("gmMarginPct", "The general manager margin cannot be above the minimum margin.");
-    if (g.ownerMarginPct !== null && g.ownerMarginPct > (g.gmMarginPct ?? g.minMarginPct)) fail("ownerMarginPct", "The owner margin cannot be above the margins of the lower levels.");
-    if (g.poGmLimit && g.poGmLimit < g.poApprovalLimit) fail("poGmLimit", "The general manager limit cannot be under the business manager limit.");
-    if (g.poOwnerLimit && g.poOwnerLimit < Math.max(g.poApprovalLimit, g.poGmLimit)) fail("poOwnerLimit", "The owner limit cannot be under the limits of the lower levels.");
   });
 
 export type CompanySettings = z.infer<typeof companySchema>;
 export type GiftsSettings = z.infer<typeof giftsSettingsSchema>;
 
+const stage = (role: RoleName, limit: number | null = null): ApprovalStage => ({ name: null, role, userId: null, limit });
+
 export const DEFAULT_COMPANY: CompanySettings = { name: "Pharma Logics", address: null, phone: null, email: null, binNo: null };
 export const DEFAULT_GIFTS: GiftsSettings = {
   minMarginPct: 15,
-  gmMarginPct: 10,
-  ownerMarginPct: 5,
-  quotationStages: 2,
+  quotationApproval: [stage("BUSINESS_MANAGER"), stage("GENERAL_MANAGER"), stage("OWNER", 5)],
+  poApproval: [],
   defaultMarginPct: 25,
   defaultVatPct: 0,
   quotationValidityDays: 15,
-  poApprovalLimit: 0,
-  poGmLimit: 0,
-  poOwnerLimit: 0,
   aitPct: 5,
   defaultTerms: "Prices are in BDT. 50% advance with the order, balance on delivery. Delivery within the agreed date after artwork approval.",
 };
@@ -69,9 +77,50 @@ async function read<T>(key: string, fallback: T, tx?: Tx): Promise<T> {
 }
 
 export const getCompany = (tx?: Tx) => read("company", DEFAULT_COMPANY, tx);
-export const getGiftsSettings = (tx?: Tx) => read("gifts", DEFAULT_GIFTS, tx);
+
+/** Settings saved before stages could be arranged had one limit for each of the three managers. */
+interface OldLimits {
+  minMarginPct: number;
+  gmMarginPct?: number | null;
+  ownerMarginPct?: number | null;
+  quotationStages?: number;
+  poApprovalLimit?: number;
+  poGmLimit?: number;
+  poOwnerLimit?: number;
+}
+function stagesFromOldLimits(old: OldLimits): Pick<GiftsSettings, "quotationApproval" | "poApproval"> {
+  const fixed = old.quotationStages ?? 2;
+  const roles = ["BUSINESS_MANAGER", "GENERAL_MANAGER", "OWNER"] as const;
+  const margins = [old.minMarginPct, old.gmMarginPct === undefined ? 10 : old.gmMarginPct, old.ownerMarginPct === undefined ? 5 : old.ownerMarginPct];
+  const amounts = [old.poApprovalLimit, old.poGmLimit, old.poOwnerLimit];
+  return {
+    quotationApproval: roles.flatMap((role, i) => (i < fixed ? [stage(role)] : margins[i] === null ? [] : [stage(role, margins[i])])),
+    poApproval: roles.flatMap((role, i) => (amounts[i] ? [stage(role, amounts[i])] : [])),
+  };
+}
+
+export async function getGiftsSettings(tx?: Tx): Promise<GiftsSettings> {
+  const row = await (tx ?? db()).setting.findUnique({ where: { key: "gifts" } });
+  if (!row) return DEFAULT_GIFTS;
+  const saved = { ...DEFAULT_GIFTS, ...(row.value as object) };
+  return "quotationApproval" in (row.value as object) ? saved : { ...saved, ...stagesFromOldLimits(saved as unknown as OldLimits) };
+}
+
+/** A person given a stage must be able to open the document. */
+async function checkPeople(stages: ApprovalStage[], view: Permission) {
+  const ids = stages.flatMap((s) => s.userId ?? []);
+  if (!ids.length) return;
+  const people = await db().user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, role: true, isActive: true } });
+  for (const id of ids) {
+    const p = people.find((x) => x.id === id);
+    if (!p?.isActive) throw badRequest(`${p?.name ?? "A chosen approver"} is not an active user.`);
+    if (!can(p.role, view)) throw badRequest(`${signerLabel({ role: p.role, userId: id, userName: p.name })} (${ROLE_LABELS[p.role]}) cannot open ${view === "gifts:view" ? "quotations" : "purchase orders"}. Choose someone else or change their role.`);
+  }
+}
 
 export async function saveSettings(input: { company: CompanySettings; gifts: GiftsSettings }) {
+  await checkPeople(input.gifts.quotationApproval, "gifts:view");
+  await checkPeople(input.gifts.poApproval, "purchase:view");
   await db().$transaction([
     db().setting.upsert({ where: { key: "company" }, create: { key: "company", value: input.company }, update: { value: input.company } }),
     db().setting.upsert({ where: { key: "gifts" }, create: { key: "gifts", value: input.gifts }, update: { value: input.gifts } }),

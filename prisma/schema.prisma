@@ -138,7 +138,12 @@ model ApprovalStep {
   id            String          @id @default(uuid())
   requestId     String
   level         Int
+  /// What the stage is called in Settings, if it has a name.
+  name          String?
+  /// Who signs: this role, or only this person (then role is theirs).
   role          Role
+  userId        String?
+  userName      String?
   status        String          @default("PENDING")
   decidedById   String?
   decidedByName String?

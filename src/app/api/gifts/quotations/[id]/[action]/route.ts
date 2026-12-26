@@ -18,17 +18,18 @@ type Ctx = { params: Promise<{ id: string; action: string }> };
 /**
  * POST /api/gifts/quotations/:id/submit | decide | send | revise | reject | accept
  * - submit: draft → pending approval in stages, or approved when no stage is needed
- * - decide: { approve, reason } — owner / GM approval (gifts:approve)
+ * - decide: { approve, reason } — by whoever the waiting stage is for
  * - send, revise (new version), reject { reason } (customer said no), accept { customerPoNo, … } → sales order
  */
-export const POST = apiHandler("gifts:edit", async (request, { params }: Ctx, actor) => {
+export const POST = apiHandler("gifts:view", async (request, { params }: Ctx, actor) => {
   const { id: raw, action } = await params;
   const id = parseId(raw, "Quotation");
+  // Who may decide depends on the waiting stage; decideApproval checks it. The rest needs the right to edit.
+  if (action !== "decide") await requireActor(request, "gifts:edit");
   switch (action) {
     case "submit":
       return ok(await submitQuotation(id, actor));
     case "decide":
-      await requireActor(request, "gifts:approve");
       return ok(await decideQuotation(id, await parseJson(request, decisionSchema), actor));
     case "send":
       return ok(await sendQuotation(id, actor));

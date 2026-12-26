@@ -3,6 +3,7 @@
 import { Menu, Search } from "lucide-react";
 import Link from "next/link";
 import { Suspense } from "react";
+import { LogoMark } from "@/components/brand/logo-mark";
 import { Kbd } from "@/components/ui/kbd";
 import { cn } from "@/lib/cn";
 import { Breadcrumbs } from "./breadcrumbs";
@@ -41,9 +42,7 @@ export function Navbar({ collapsed, drawerOpen, onToggleSidebar, onToggleDrawer,
         <Menu className="size-5" />
       </button>
       <Link href="/" className="flex shrink-0 items-center gap-2 rounded-md px-1 focus-visible:outline-2 focus-visible:outline-white">
-        <span aria-hidden="true" className="flex size-7 items-center justify-center rounded-md bg-white text-[11px] font-bold text-[#12468a]">
-          PL
-        </span>
+        <LogoMark tone="light" />
         <span className="hidden text-[15px] font-semibold tracking-tight text-white sm:inline">Pharma Logics</span>
       </Link>
       <div className="hidden min-w-0 flex-1 md:block">

@@ -4,6 +4,7 @@ import { ShieldAlert, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Suspense, useCallback, useEffect, useState, type ReactNode } from "react";
+import { LogoMark } from "@/components/brand/logo-mark";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { PageLoader } from "@/components/ui/spinner";
 import { ToastProvider } from "@/components/ui/toast";
@@ -139,7 +140,10 @@ function ShellInner({ children }: { children: ReactNode }) {
             <button type="button" aria-label="Close menu" tabIndex={-1} className="drawer-backdrop absolute inset-0 bg-slate-900/40" onClick={() => setDrawerOpen(false)} />
             <div data-mobile-drawer className="drawer-panel absolute inset-y-0 left-0 flex w-[min(20rem,86vw)] flex-col bg-surface shadow-dropdown">
               <div className="flex h-14 shrink-0 items-center justify-between border-b border-line pr-1.5 pl-4">
-                <span className="text-base font-semibold tracking-tight text-ink">Pharma Logics</span>
+                <span className="flex items-center gap-2 text-base font-semibold tracking-tight text-ink">
+                  <LogoMark />
+                  Pharma Logics
+                </span>
                 <Button variant="ghost" size="icon" aria-label="Close menu" className="size-11" onClick={() => setDrawerOpen(false)}>
                   <X />
                 </Button>

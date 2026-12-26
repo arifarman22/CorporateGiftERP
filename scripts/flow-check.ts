@@ -54,9 +54,17 @@ async function main() {
   const wh = await prisma.warehouse.findFirstOrThrow({ where: { code: "MAIN" } });
   ok("seeded chart of accounts, warehouse, settings, owner");
   // The margin rules are checked first without fixed stages; the stages have their own checks below.
-  const stages = async (quotationStages: number) => saveSettings({ company: await getCompany(), gifts: giftsSettingsSchema.parse({ ...(await getGiftsSettings()), quotationStages }) });
-  assert.equal((await getGiftsSettings()).quotationStages, 2);
-  await stages(0);
+  const stage = (who: string, limit: number | null = null, name = "") => ({ name, role: who.includes("-") ? null : who, userId: who.includes("-") ? who : null, limit });
+  const setStages = async (change: { quotationApproval?: unknown[]; poApproval?: unknown[] }) => saveSettings({ company: await getCompany(), gifts: giftsSettingsSchema.parse({ ...(await getGiftsSettings()), ...change }) });
+  const shown = (list: { role: string | null; limit: number | null }[]) => list.map((x) => `${x.role}:${x.limit}`);
+  // Limits saved before the stages could be arranged keep working.
+  const { quotationApproval, poApproval, ...rules } = await getGiftsSettings();
+  assert.deepEqual([shown(quotationApproval), poApproval], [["BUSINESS_MANAGER:null", "GENERAL_MANAGER:null", "OWNER:5"], []]);
+  await prisma.setting.update({ where: { key: "gifts" }, data: { value: { ...rules, minMarginPct: 15, gmMarginPct: 10, ownerMarginPct: null, quotationStages: 1, poApprovalLimit: 1000, poGmLimit: 0, poOwnerLimit: 9000 } } });
+  const old = await getGiftsSettings();
+  assert.deepEqual([shown(old.quotationApproval), shown(old.poApproval)], [["BUSINESS_MANAGER:null", "GENERAL_MANAGER:10"], ["BUSINESS_MANAGER:1000", "OWNER:9000"]]);
+  ok("approval limits saved by the earlier version become stages");
+  await setStages({ quotationApproval: [stage("BUSINESS_MANAGER", 15), stage("GENERAL_MANAGER", 10), stage("OWNER", 5)], poApproval: [] });
 
   const customer = await masters.createCustomer(masters.customerSchema.parse({ name: "Acme Pharma Ltd", creditDays: 30, contacts: [{ name: "Ms. Rahman", isPrimary: true }] }));
   const supA = await masters.createSupplier(masters.supplierSchema.parse({ name: "Dhaka Gifts" }));
@@ -333,9 +341,9 @@ async function main() {
   await rejects("business manager accepting a PO that needs the owner", () => qt.acceptQuotation(both.id, qt.acceptSchema.parse({ items: [{ id: bothLine.id, qty: 10, unitPrice: 101 }] }), bm), /Owner/);
 
   const settings = await getGiftsSettings();
-  assert.equal(giftsSettingsSchema.safeParse({ ...settings, gmMarginPct: 40 }).success, false);
-  assert.equal(giftsSettingsSchema.parse({ ...settings, ownerMarginPct: "" }).ownerMarginPct, null);
-  await saveSettings({ company: await getCompany(), gifts: giftsSettingsSchema.parse({ ...settings, poApprovalLimit: 1000, poGmLimit: 5000, poOwnerLimit: 20000 }) });
+  const valid = (quotationApproval: unknown[], poApproval: unknown[] = []) => giftsSettingsSchema.safeParse({ ...settings, quotationApproval, poApproval }).success;
+  assert.deepEqual([valid([stage("OWNER"), stage("SALES_OFFICER")]), valid([stage("OWNER"), stage("OWNER", 5)]), valid([{ ...stage("OWNER"), role: null }]), valid([stage("TRANSPORT_COORDINATOR")]), valid([], [stage("SALES_OFFICER")])], [true, false, false, false, false]);
+  await setStages({ poApproval: [stage("BUSINESS_MANAGER", 1000), stage("GENERAL_MANAGER", 5000), stage("OWNER", 20000)] });
   await clearAll();
   const buy = (qty: number) => pur.createPurchaseOrder(pur.poSchema.parse({ supplierId: supA.id, date: today, items: [{ productId: mug.id, description: "Mug", qty, unitCost: 100 }] }), buyer);
   assert.equal((await buy(10)).status, "ORDERED");
@@ -354,6 +362,29 @@ async function main() {
   await pur.cancelPurchaseOrder(po9.id, "Not needed");
   assert.equal((await listApprovals(actor)).waiting.length, 0);
   ok("30,000 needs three levels; cancelling the PO withdraws the approval");
+
+  // Stages in an order of one's own: accounts first, then one person, then the business manager
+  const usual = await getGiftsSettings();
+  const driver = await prisma.user.create({ data: { name: "Driver", phone: "01811111111", role: "TRANSPORT_COORDINATOR", passwordHash: "-" } });
+  await rejects("a person who cannot open quotations as approver", () => setStages({ quotationApproval: [stage(driver.id)] }), /cannot open quotations/);
+  await setStages({ quotationApproval: [stage("ACCOUNTS_OFFICER", null, "Cost check"), stage(buyer.id, null, "Supplier check"), stage("BUSINESS_MANAGER")] });
+  await clearAll();
+  const own = await lowQuote(200);
+  assert.deepEqual((await qt.getQuotation(own.id)).approval!.steps.map((x) => [x.name, x.role, x.userName]), [["Cost check", "ACCOUNTS_OFFICER", null], ["Supplier check", "PROCUREMENT_OFFICER", "Buyer"], [null, "BUSINESS_MANAGER", null]]);
+  assert.deepEqual([(await inbox(accountant)).length, (await inbox(buyer)).length, (await inbox(bm)).length], [1, 0, 0]);
+  assert.equal((await listApprovals(accountant)).waiting.length, 1);
+  await rejects("a general manager signing the stage of the accountant", () => qt.decideQuotation(own.id, yes, gm), /Waiting for the Accounts Officer to approve \(Cost check\)/);
+  await setStages({ quotationApproval: [] });
+  await qt.decideQuotation(own.id, yes, accountant);
+  assert.deepEqual([(await inbox(buyer)).length, (await listApprovals(buyer)).waiting.length], [1, 1]);
+  await rejects("a general manager signing the stage of a person", () => qt.decideQuotation(own.id, yes, gm), /Waiting for Buyer/);
+  await qt.decideQuotation(own.id, yes, buyer);
+  await qt.decideQuotation(own.id, yes, gm);
+  assert.equal((await qt.getQuotation(own.id)).status, "APPROVED");
+  ok("own stages: accounts, then one person, then the manager, each told in turn; a waiting quotation keeps its stages");
+  assert.equal((await qt.getQuotation((await lowQuote(102)).id)).status, "APPROVED");
+  ok("without stages a submitted quotation is approved at once");
+  await setStages({ quotationApproval: usual.quotationApproval });
 
   await clearAll();
   const won = await qt.acceptQuotation(both.id, qt.acceptSchema.parse({ customerPoNo: "PO-N", deliveryDate: day(-1) }), gm);
@@ -478,7 +509,7 @@ async function main() {
   await qt.updateQuotation(sampled.id, qt.quotationUpdateSchema.parse({ date: today, pricingMethod: "MARKUP", vatPct: 15, aitPct: 3, items: sampled.items.map((i) => ({ id: i.id, unitPrice: 200, description: i.description })) }));
   const taxed = (await qt.getQuotation(sampled.id)).totals;
   assert.deepEqual([taxed.net, taxed.vat, taxed.total, taxed.ait, taxed.receivable], [22000, 3300, 25300, 660, 21340]);
-  await stages(2);
+  await setStages({ quotationApproval: [stage("BUSINESS_MANAGER"), stage("GENERAL_MANAGER"), stage("OWNER", 5)] });
   await qt.submitQuotation(sampled.id, seller);
   assert.deepEqual(await steps(sampled.id), ["BUSINESS_MANAGER:PENDING", "GENERAL_MANAGER:PENDING"]);
   await qt.decideQuotation(sampled.id, yes, bm);

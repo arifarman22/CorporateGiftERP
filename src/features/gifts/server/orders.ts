@@ -1,18 +1,18 @@
 import { z } from "zod";
 import { getGiftsSettings } from "@/features/admin/settings";
-import { cancelApproval } from "@/features/approvals/server";
+import { assertMaySign, cancelApproval } from "@/features/approvals/server";
 import { applyOrderAdvances, createReceipt, PAYMENT_METHODS } from "@/features/finance/server";
 import { notify } from "@/features/notifications/server";
 import { createPurchaseOrderTx } from "@/features/purchase/server";
 import { ACC, post } from "@/lib/accounting";
 import { AppError, badRequest, notFound } from "@/lib/api/errors";
 import { recordApproval } from "@/lib/approvals";
-import { approverRank, quotationLevels } from "@/lib/approval-levels";
+import { quotationStagesFor } from "@/lib/approval-levels";
 import type { Actor } from "@/lib/auth/actor";
 import { DOC, nextDocNo, nextMasterCode } from "@/lib/doc-no";
-import { discountLeft, invoiceDiscount, marginOf, num, round2, round4 } from "@/lib/money";
+import { discountLeft, invoiceDiscount, lowMarginCount, marginOf, num, round2, round4 } from "@/lib/money";
 import { assertReleased } from "@/lib/order-release";
-import { can, ROLE_LABELS } from "@/lib/permissions";
+import { can } from "@/lib/permissions";
 import { db, transaction, type Tx } from "@/lib/prisma/client";
 import { releaseOrderReservations, reserve, stockBalance, reservedQty, stockOut } from "@/lib/stock";
 import { amount, dateField, optionalDate, optionalText, optionalUuid, positiveQty, requiredText, uuid } from "@/lib/validation";
@@ -460,7 +460,7 @@ export const releaseSchema = z.object({ note: optionalText });
 /**
  * A manager releases the order; only then goods are bought, delivered and billed. No quotation
  * was approved for a direct order, so its release follows the same rules: someone other than who
- * entered it, holding the level its margin needs.
+ * entered it, who can sign the stages its margin needs.
  */
 export function releaseOrder(id: string, input: z.infer<typeof releaseSchema>, actor: Actor) {
   return transaction(async (tx) => {
@@ -470,8 +470,11 @@ export function releaseOrder(id: string, input: z.infer<typeof releaseSchema>, a
     if (order.releasedAt) throw badRequest("This order is already released.");
     if (!order.quotationId) {
       if (order.createdBy === actor.id && actor.role !== "OWNER") throw badRequest("You entered this direct order, so someone else has to release it.");
-      const top = quotationLevels(await getGiftsSettings(tx), order.items.map((i) => ({ qty: i.qty, unitPrice: i.unitPrice, unitCost: i.estUnitCost })), order.discount).at(-1);
-      if (top && approverRank(actor.role) < approverRank(top)) throw badRequest(`This order is below the minimum margin; the ${ROLE_LABELS[top]} has to release it.`);
+      const settings = await getGiftsSettings(tx);
+      const lines = order.items.map((i) => ({ qty: i.qty, unitPrice: i.unitPrice, unitCost: i.estUnitCost }));
+      if (lowMarginCount(lines, order.discount, settings.minMarginPct)) {
+        await assertMaySign(tx, quotationStagesFor(settings.quotationApproval, lines, order.discount), actor, (who) => `This order is below the minimum margin. It needs the release of: ${who}.`);
+      }
     }
     await recordApproval(tx, actor, { entityType: "GIFT_ORDER", entityId: id, action: "Release", decision: "DONE", reason: input.note });
     await notify(tx, actor, { users: [order.ownerId, order.createdBy], roles: ["PROCUREMENT_OFFICER"] }, { type: "ORDER", title: `Order ${order.no} for ${order.customer.name} is released`, body: "Goods can be purchased now.", href: `/gifts/orders/${id}` });

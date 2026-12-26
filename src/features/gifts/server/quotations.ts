@@ -1,14 +1,13 @@
 import { z } from "zod";
 import { getGiftsSettings } from "@/features/admin/settings";
-import { approvalOf, cancelApproval, decideApproval, openApproval } from "@/features/approvals/server";
+import { approvalOf, assertMaySign, cancelApproval, decideApproval, openApproval, resolveStages } from "@/features/approvals/server";
 import { notify } from "@/features/notifications/server";
 import { badRequest, notFound } from "@/lib/api/errors";
-import { approverRank, quotationLevels, submitLevels } from "@/lib/approval-levels";
+import { quotationStagesFor } from "@/lib/approval-levels";
 import { recordApproval } from "@/lib/approvals";
 import type { Actor } from "@/lib/auth/actor";
 import { DOC, nextDocNo } from "@/lib/doc-no";
 import { lowMarginCount, marginOf, markupOf, num, priceForMargin, priceForMarkup, round2, round4 } from "@/lib/money";
-import { ROLE_LABELS } from "@/lib/permissions";
 import { db, transaction, type Tx } from "@/lib/prisma/client";
 import { amount, dateField, optionalDate, optionalText, uuid } from "@/lib/validation";
 import { unitCostOf } from "./inquiries";
@@ -64,8 +63,8 @@ export async function getQuotation(id: string) {
   ]);
   const lowMarginLines = lowMarginCount(q.items, q.discount, settings.minMarginPct);
   const aitPct = q.aitPct === null ? settings.aitPct : num(q.aitPct);
-  const { minMarginPct, gmMarginPct, ownerMarginPct, quotationStages, defaultMarginPct, defaultTerms } = settings;
-  return { ...q, aitPct, totals: quotationTotals({ ...q, aitPct }), revisions, approvals, approval, minMarginPct, defaultMarginPct, defaultTerms, approvalLimits: { minMarginPct, gmMarginPct, ownerMarginPct, quotationStages }, lowMarginLines };
+  const { minMarginPct, defaultMarginPct, defaultTerms } = settings;
+  return { ...q, aitPct, totals: quotationTotals({ ...q, aitPct }), revisions, approvals, approval, minMarginPct, defaultMarginPct, defaultTerms, approvalStages: await resolveStages(settings.quotationApproval), lowMarginLines };
 }
 
 export const newQuotationSchema = z.object({
@@ -150,20 +149,20 @@ export async function updateQuotation(id: string, input: z.infer<typeof quotatio
   });
 }
 
-/** Draft → Pending approval in the stages from Settings and those its margin needs, or → Approved when there are none. */
+/** Draft → Pending approval in the stages from Settings that apply to its margin, or → Approved when there are none. */
 export async function submitQuotation(id: string, actor: Actor) {
   const settings = await getGiftsSettings();
   return transaction(async (tx) => {
     const q = await tx.giftQuotation.findUnique({ where: { id }, include: { items: true, customer: { select: { name: true } } } });
     if (!q) throw notFound("Quotation");
     if (q.status !== "DRAFT") throw badRequest("Only a draft can be submitted.");
-    const levels = submitLevels(settings, q.items, q.discount);
+    const levels = await resolveStages(quotationStagesFor(settings.quotationApproval, q.items, q.discount), tx);
+    const low = lowMarginCount(q.items, q.discount, settings.minMarginPct);
     if (levels.length) {
-      const low = lowMarginCount(q.items, q.discount, settings.minMarginPct);
       await openApproval(tx, actor, { entityType: "GIFT_QUOTATION", entityId: id, docNo: `${q.no} rev ${q.revision}`, party: q.customer.name, action: "Price approval", reason: low ? `${low} line(s) below the ${settings.minMarginPct}% minimum margin after discount` : "Prices and terms before they go to the customer", levels });
       return tx.giftQuotation.update({ where: { id }, data: { status: "PENDING_APPROVAL", approvedBy: null } });
     }
-    await recordApproval(tx, actor, { entityType: "GIFT_QUOTATION", entityId: id, action: "Price approval", decision: "DONE", reason: "Margins within policy" });
+    await recordApproval(tx, actor, { entityType: "GIFT_QUOTATION", entityId: id, action: "Price approval", decision: "DONE", reason: low ? "No approval stage is set up for these prices" : "Margins within policy" });
     return tx.giftQuotation.update({ where: { id }, data: { status: "APPROVED", approvedBy: "Policy" } });
   });
 }
@@ -273,10 +272,10 @@ async function confirmedLines<T extends { id: string; description: string; qty: 
   if (lines.length === 0) throw badRequest("Enter the quantity the customer ordered.");
   if (changes.length === 0) return lines;
   if (num(q.discount) > round2(lines.reduce((t, i) => t + i.qty * i.unitPrice, 0))) throw badRequest("The agreed discount is more than the PO amount. Make a new revision instead.");
-  // Whoever accepts must hold the highest level this margin would need as a quotation.
-  const top = quotationLevels(await getGiftsSettings(tx), lines, q.discount).at(-1);
-  if (top && approverRank(actor.role) < approverRank(top)) {
-    throw badRequest(`The PO goes below the minimum margin and needs the ${ROLE_LABELS[top]}. Make a new revision and submit it for approval.`);
+  // Under the minimum margin, whoever accepts must be able to sign every stage these prices need as a quotation.
+  const settings = await getGiftsSettings(tx);
+  if (lowMarginCount(lines, q.discount, settings.minMarginPct)) {
+    await assertMaySign(tx, quotationStagesFor(settings.quotationApproval, lines, q.discount), actor, (who) => `The PO goes below the minimum margin and needs the approval of: ${who}. Make a new revision and submit it for approval.`);
   }
   await recordApproval(tx, actor, { entityType: "GIFT_QUOTATION", entityId: q.id, action: "PO differs from quotation", decision: "DONE", reason: changes.join("; ") });
   return lines;

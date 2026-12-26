@@ -187,7 +187,7 @@ const adminWorkspace: Workspace = {
       label: "Users & Controls",
       links: [
         { label: "Users & Roles", href: "/admin/users" },
-        { label: "Settings & Approval Limits", href: "/admin/settings", keywords: ["margin", "company"] },
+        { label: "Settings & Approval Stages", href: "/admin/settings", keywords: ["margin", "company"] },
         { label: "Audit Trail", href: "/admin/audit", keywords: ["log", "history"] },
       ],
     },

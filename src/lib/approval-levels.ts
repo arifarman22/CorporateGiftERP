@@ -1,48 +1,58 @@
 import { lowMarginCount } from "@/lib/money";
-import { ROLE_LABELS } from "@/lib/permissions";
+import { ROLE_LABELS, type RoleName } from "@/lib/permissions";
 
-/** Approvers from the first level to the last. A higher one may also act for the lower ones. */
-export const APPROVER_ROLES = ["BUSINESS_MANAGER", "GENERAL_MANAGER", "OWNER"] as const;
-export type ApproverRole = (typeof APPROVER_ROLES)[number];
+/** Managers from the lowest to the highest. A higher one may also sign a stage of a lower one. */
+export const MANAGER_ROLES = ["BUSINESS_MANAGER", "GENERAL_MANAGER", "OWNER"] as const;
 
-/** 1 = Business Manager, 2 = General Manager, 3 = Owner, 0 = not an approver. */
-export const approverRank = (role: string) => APPROVER_ROLES.indexOf(role as ApproverRole) + 1;
+/** 1 = Business Manager, 2 = General Manager, 3 = Owner, 0 = not a manager. */
+export const managerRank = (role: string) => (MANAGER_ROLES as readonly string[]).indexOf(role) + 1;
 
-export interface ApprovalLimits {
-  minMarginPct: number;
-  /** null = this level is not used. */
-  gmMarginPct: number | null;
-  ownerMarginPct: number | null;
-  /** Stages every quotation passes, whatever its margin (0–3). */
-  quotationStages: number;
-  /** 0 = this level is not used. */
-  poApprovalLimit: number;
-  poGmLimit: number;
-  poOwnerLimit: number;
+/** Who signs a stage: everyone with a role, or one person. */
+export interface Signer {
+  role: string | null;
+  userId?: string | null;
+  userName?: string | null;
+  name?: string | null;
 }
 
-/** Levels the margin of a quotation needs: each one whose margin limit a line is below, after the discount. */
-export function quotationLevels(limits: Pick<ApprovalLimits, "minMarginPct" | "gmMarginPct" | "ownerMarginPct">, items: Parameters<typeof lowMarginCount>[0], discount: unknown): ApproverRole[] {
-  const pct = { BUSINESS_MANAGER: limits.minMarginPct, GENERAL_MANAGER: limits.gmMarginPct, OWNER: limits.ownerMarginPct };
-  return APPROVER_ROLES.filter((role) => pct[role] !== null && lowMarginCount(items, discount, pct[role]!) > 0);
+/** One approval stage as set up in Settings. */
+export interface ApprovalStage {
+  name: string | null;
+  /** Exactly one of the two is set. */
+  role: RoleName | null;
+  userId: string | null;
+  /** null = always; otherwise below this margin % (quotations) or above this amount (purchase orders). */
+  limit: number | null;
+}
+/** A stage with the person's name and role filled in. */
+export type StageView = ApprovalStage & { role: RoleName; userName: string | null };
+
+export const signerLabel = (s: Signer) => (s.userId ? (s.userName ?? "a person") : ROLE_LABELS[s.role as RoleName]);
+export const stageLabel = (s: Signer) => (s.name ? `${s.name} (${signerLabel(s)})` : signerLabel(s));
+
+/** The owner signs every stage; a stage of a person only that person; a stage of a manager also the managers above. */
+export function canSign(stage: Signer, actor: { id: string; role: string }): boolean {
+  if (actor.role === "OWNER") return true;
+  if (stage.userId) return stage.userId === actor.id;
+  const rank = managerRank(stage.role ?? "");
+  return stage.role === actor.role || (rank > 0 && managerRank(actor.role) > rank);
 }
 
-/** Stages a submitted quotation goes through: the fixed ones, and those its margin needs. */
-export function submitLevels(limits: Pick<ApprovalLimits, "minMarginPct" | "gmMarginPct" | "ownerMarginPct" | "quotationStages">, items: Parameters<typeof lowMarginCount>[0], discount: unknown): ApproverRole[] {
-  const byMargin = quotationLevels(limits, items, discount);
-  return APPROVER_ROLES.filter((role, i) => i < limits.quotationStages || byMargin.includes(role));
-}
+type Lines = Parameters<typeof lowMarginCount>[0];
 
-/** Levels a purchase order needs: each one whose amount limit it is above. */
-export function purchaseLevels(limits: ApprovalLimits, total: number): ApproverRole[] {
-  const above = { BUSINESS_MANAGER: limits.poApprovalLimit, GENERAL_MANAGER: limits.poGmLimit, OWNER: limits.poOwnerLimit };
-  return APPROVER_ROLES.filter((role) => above[role] > 0 && total > above[role]);
-}
+/** Stages a quotation goes through with these prices, in the order of Settings. */
+export const quotationStagesFor = <T extends ApprovalStage>(stages: readonly T[], items: Lines, discount: unknown): T[] => stages.filter((s) => s.limit === null || lowMarginCount(items, discount, s.limit) > 0);
+
+/** Stages a purchase order of this amount goes through. */
+export const purchaseStagesFor = <T extends ApprovalStage>(stages: readonly T[], total: number): T[] => stages.filter((s) => s.limit === null || total > s.limit);
 
 export interface ApprovalStepView {
   id: string;
   level: number;
+  name: string | null;
   role: string;
+  userId: string | null;
+  userName: string | null;
   status: string;
   decidedByName: string | null;
   decidedAt: string | Date | null;
@@ -55,10 +65,10 @@ export interface ApprovalView<Step = ApprovalStepView> {
 }
 
 /** Why this person cannot decide the waiting level, or null when they can. Used by the server and the buttons. */
-export function approvalBlock(request: ApprovalView<{ role: string; status: string }>, actor: { id: string; role: string }): string | null {
+export function approvalBlock(request: ApprovalView<Signer & { status: string }>, actor: { id: string; role: string }): string | null {
   const step = request.steps.find((s) => s.status === "PENDING");
   if (request.status !== "PENDING" || !step) return "This is not waiting for approval.";
-  if (approverRank(actor.role) < approverRank(step.role)) return `Waiting for the ${ROLE_LABELS[step.role as ApproverRole]} to approve.`;
+  if (!canSign(step, actor)) return `Waiting for ${step.userId ? "" : "the "}${signerLabel(step)} to approve${step.name ? ` (${step.name})` : ""}.`;
   if (request.requestedById === actor.id && actor.role !== "OWNER") return "You asked for this approval, so someone else has to decide.";
   return null;
 }

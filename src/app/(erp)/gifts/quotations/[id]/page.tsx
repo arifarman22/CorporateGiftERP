@@ -15,12 +15,11 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { SelectField, TextAreaField, TextField } from "@/components/ui/form-field";
 import { FieldGrid } from "@/components/ui/section";
-import { approvalBlock, submitLevels, type ApprovalLimits, type ApprovalView } from "@/lib/approval-levels";
+import { approvalBlock, type ApprovalView, quotationStagesFor, stageLabel, type StageView } from "@/lib/approval-levels";
 import { useSession } from "@/lib/auth/session";
 import { cn } from "@/lib/cn";
 import { formatDateTime } from "@/lib/format";
 import { lowMarginCount, marginOf, markupOf, priceForMargin, priceForMarkup } from "@/lib/money";
-import { ROLE_LABELS } from "@/lib/permissions";
 import { toDateInput, todayIso } from "@/lib/validation";
 import { formComplete, NUMBER } from "@/lib/form-check";
 
@@ -57,7 +56,7 @@ interface Quotation {
   revisions: { id: string; revision: number; status: string; date: string }[];
   approvals: { id: string; action: string; decision: string; reason: string | null; userName: string; at: string }[];
   approval: ApprovalView | null;
-  approvalLimits: Pick<ApprovalLimits, "minMarginPct" | "gmMarginPct" | "ownerMarginPct" | "quotationStages">;
+  approvalStages: StageView[];
   minMarginPct: number;
   defaultMarginPct: number;
   defaultTerms: string | null;
@@ -66,7 +65,7 @@ interface Quotation {
 
 /** What to do with a quotation in each status. */
 const NEXT: Record<string, string> = {
-  PENDING_APPROVAL: "the managers approve it, stage by stage.",
+  PENDING_APPROVAL: "it is approved stage by stage, in the order below.",
   APPROVED: "print it or save the PDF, give it to the customer, then choose Mark sent.",
   SENT: "wait for the customer's answer. When they agree, choose Accept → sales order.",
   REJECTED: "make a new revision with better terms, or mark the inquiry lost.",
@@ -132,7 +131,7 @@ function QuotationView({ q, reload }: { q: Quotation; reload: () => void }) {
     if (saved) reload();
   }
 
-  const levels = submitLevels(q.approvalLimits, q.items.map((i) => ({ ...i, unitPrice: edit.prices[i.id] })), discount);
+  const levels = quotationStagesFor(q.approvalStages, q.items.map((i) => ({ ...i, unitPrice: edit.prices[i.id] })), discount);
   const block = q.approval && user ? approvalBlock(q.approval, user) : null;
   const action = (name: string, body?: unknown, message?: string) => act(name, () => post<{ id: string }>(`/api/gifts/quotations/${q.id}/${name}`, body), message);
 
@@ -174,7 +173,7 @@ function QuotationView({ q, reload }: { q: Quotation; reload: () => void }) {
                     </Button>
                   </>
                 )}
-                {q.status === "PENDING_APPROVAL" && can("gifts:approve") && !block && (
+                {q.status === "PENDING_APPROVAL" && (q.approval ? !block : can("gifts:approve")) && (
                   <>
                     <Button onClick={() => setDialog("reject-approval")}>
                       <X aria-hidden="true" className="size-3.5" />
@@ -235,7 +234,7 @@ function QuotationView({ q, reload }: { q: Quotation; reload: () => void }) {
             )}
             {draft && levels.length > 0 && (
               <p className="rounded border border-line bg-surface px-3 py-2 text-[13px] text-ink-muted">
-                Approval stages: <span className="font-medium text-ink">{levels.map((r, i) => `${i + 1}. ${ROLE_LABELS[r]}`).join(" → ")}</span>
+                Approval stages: <span className="font-medium text-ink">{levels.map((r, i) => `${i + 1}. ${stageLabel(r)}`).join(" → ")}</span>
               </p>
             )}
             {q.status === "PENDING_APPROVAL" && q.approval && (

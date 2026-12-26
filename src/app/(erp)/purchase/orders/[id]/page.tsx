@@ -71,7 +71,7 @@ function PoView({ po, reload }: { po: Po; reload: () => void }) {
                   <Printer aria-hidden="true" className="size-3.5" />
                   Print / PDF
                 </Button>
-                {po.status === "PENDING_APPROVAL" && can("purchase:approve") && !block && (
+                {po.status === "PENDING_APPROVAL" && (po.approval ? !block : can("purchase:approve")) && (
                   <>
                     <Button onClick={() => setDialog("reject")}>
                       <X aria-hidden="true" className="size-3.5" />

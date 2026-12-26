@@ -35,7 +35,7 @@ export default function PurchaseOrdersPage() {
     <>
       <ListPage<Row>
         title="Purchase orders"
-        subtitle="Supplier orders for gift orders and for stock. Orders above the approval limit wait for approval."
+        subtitle="Supplier orders for gift orders and for stock. Orders wait for the approval stages set up in Settings."
         endpoint="/api/purchase/orders"
         actions={
           can("purchase:create") && (

@@ -2,11 +2,11 @@ import { z } from "zod";
 import type { Business } from "@/generated/prisma/client";
 import { getGiftsSettings } from "@/features/admin/settings";
 import { assertReleased } from "@/lib/order-release";
-import { approvalOf, cancelApproval, decideApproval, openApproval } from "@/features/approvals/server";
+import { approvalOf, cancelApproval, decideApproval, openApproval, resolveStages } from "@/features/approvals/server";
 import { notify } from "@/features/notifications/server";
 import { ACC, cashAccountFor, post } from "@/lib/accounting";
 import { badRequest, notFound } from "@/lib/api/errors";
-import { purchaseLevels } from "@/lib/approval-levels";
+import { purchaseStagesFor } from "@/lib/approval-levels";
 import type { Actor } from "@/lib/auth/actor";
 import { DOC, nextDocNo } from "@/lib/doc-no";
 import { formatMoney, num, round2, round4 } from "@/lib/money";
@@ -83,8 +83,8 @@ export async function getPurchaseOrder(id: string) {
 }
 
 /**
- * Creates a PO in the caller's transaction (also used by Corporate Gifts orders). Above the
- * approval limits in Settings it waits for each level's approval before goods can be received.
+ * Creates a PO in the caller's transaction (also used by Corporate Gifts orders). It waits
+ * for the approval stages in Settings that apply to its amount before goods can be received.
  */
 export async function createPurchaseOrderTx(tx: Tx, input: PoInput, actor: Actor) {
   if (input.giftOrderId) {
@@ -93,7 +93,7 @@ export async function createPurchaseOrderTx(tx: Tx, input: PoInput, actor: Actor
     assertReleased(order);
   }
   const total = poTotal(input.items);
-  const levels = purchaseLevels(await getGiftsSettings(tx), total);
+  const levels = await resolveStages(purchaseStagesFor((await getGiftsSettings(tx)).poApproval, total), tx);
   const po = await tx.purchaseOrder.create({
     data: {
       no: await nextDocNo(tx, DOC.PURCHASE_ORDER, input.date),
@@ -110,7 +110,7 @@ export async function createPurchaseOrderTx(tx: Tx, input: PoInput, actor: Actor
     include: { supplier: { select: { name: true } } },
   });
   if (levels.length) {
-    await openApproval(tx, actor, { entityType: "PURCHASE_ORDER", entityId: po.id, docNo: po.no, party: po.supplier.name, action: "Purchase value", reason: `Total ${formatMoney(total)} is above the approval limit`, levels });
+    await openApproval(tx, actor, { entityType: "PURCHASE_ORDER", entityId: po.id, docNo: po.no, party: po.supplier.name, action: "Purchase value", reason: `Total ${formatMoney(total)}`, levels });
   }
   return po;
 }

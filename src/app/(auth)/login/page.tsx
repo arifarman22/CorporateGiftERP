@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
+import { LogoMark } from "@/components/brand/logo-mark";
 import { Button } from "@/components/ui/button";
 import { TextField } from "@/components/ui/form-field";
 import { useSession, type LoginStep } from "@/lib/auth/session";
@@ -43,6 +44,7 @@ export default function LoginPage() {
     <main className="flex min-h-dvh items-center justify-center bg-canvas px-4 py-10">
       <div className="w-full max-w-sm">
         <div className="mb-6 flex flex-col gap-1">
+          <LogoMark className="mb-2 size-12" />
           <p className="text-xs font-semibold tracking-[0.2em] text-accent-strong">PHARMA LOGICS</p>
           <h1 className="text-2xl font-bold tracking-tight text-ink">Integrated ERP</h1>
           <p className="text-[13px] text-ink-muted">Module 01 · Corporate Gifts</p>
