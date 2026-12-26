@@ -79,6 +79,9 @@ export async function dashboard(filter: DashboardFilter, role: string) {
   const live = orders.filter((o) => o.status !== "CLOSED" && o.status !== "CANCELLED");
   const overduePos = await db().purchaseOrder.count({ where: { business: BUSINESS, status: { in: ["ORDERED", "PARTIALLY_RECEIVED"] }, expectedDate: { lt: today }, ...(filter.customerId ? { giftOrder: { customerId: filter.customerId } } : {}) } });
   const fulfilment = {
+    withRfq: live.filter((o) => !o.direct).length,
+    direct: live.filter((o) => o.direct).length,
+    toRelease: live.filter((o) => !o.released && o.status !== "DELIVERED").length,
     confirmed: live.filter((o) => o.status === "CONFIRMED").length,
     inProcurement: live.filter((o) => o.status === "IN_PROCUREMENT").length,
     partiallyDelivered: live.filter((o) => o.status === "PARTIALLY_DELIVERED").length,

@@ -1,6 +1,6 @@
 "use client";
 
-import { AlarmClock, Boxes, CalendarClock, ChevronRight, CircleCheck, FileClock, HandCoins, PhoneCall, Plus, ReceiptText, RefreshCw, ShoppingCart, Stamp, Truck, UserPlus } from "lucide-react";
+import { AlarmClock, Boxes, CalendarClock, ChevronRight, CircleCheck, FileClock, HandCoins, PackageCheck, PhoneCall, Plus, ReceiptText, RefreshCw, ShoppingCart, Stamp, Truck, UserPlus } from "lucide-react";
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import { Departments } from "@/components/dashboard/departments";
@@ -28,7 +28,7 @@ interface RfqCount {
 }
 interface Dashboard {
   pipeline: { received: number; pending: number; submitted: number; won: number; lost: number; byEmployee: ({ id: string; name: string } & RfqCount)[]; openInquiries: number; openQuotationValue: number; openQuotations: number; pendingApproval: number; conversionRate: number | null; followUpsDue: number; quotesOverdue: number };
-  fulfilment: { confirmed: number; inProcurement: number; partiallyDelivered: number; deliveredNotClosed: number; lateDeliveries: number; overduePurchaseOrders: number; pendingApprovalPos: number };
+  fulfilment: { withRfq: number; direct: number; toRelease: number; confirmed: number; inProcurement: number; partiallyDelivered: number; deliveredNotClosed: number; lateDeliveries: number; overduePurchaseOrders: number; pendingApprovalPos: number };
   reminders: Record<"deliveries" | "bills" | "payments" | "followUps", { count: number; late: number }>;
   profitability: null | {
     orders: number;
@@ -70,7 +70,8 @@ function greeting() {
 function QuickActions() {
   const { can } = useSession();
   const all: { label: string; href: string; icon: ReactNode; permission: Permission }[] = [
-    { label: "New inquiry", href: "/gifts/inquiries/new", icon: <Plus />, permission: "gifts:create" },
+    { label: "New inquiry (RFQ)", href: "/gifts/inquiries/new", icon: <Plus />, permission: "gifts:create" },
+    { label: "Order without RFQ", href: "/gifts/orders/new", icon: <PackageCheck />, permission: "gifts:create" },
     { label: "New customer", href: "/masters/customers/new", icon: <UserPlus />, permission: "masters:create" },
     { label: "Purchase orders", href: "/purchase/orders", icon: <ShoppingCart />, permission: "purchase:create" },
     { label: "Customer payments", href: "/finance/receipts", icon: <HandCoins />, permission: "finance:create" },
@@ -79,9 +80,9 @@ function QuickActions() {
   const mine = all.filter((a) => can(a.permission));
   if (mine.length === 0) return null;
   return (
-    <nav aria-label="Quick actions" className="flex flex-wrap gap-2">
+    <nav aria-label="Quick actions" className="mb-4 flex flex-wrap gap-2">
       {mine.map((a, i) => (
-        <Link key={a.href} href={a.href} className={buttonClasses(i === 0 ? "primary" : "secondary")}>
+        <Link key={a.href} href={a.href} className={buttonClasses(a.permission === "gifts:create" || i === 0 ? "primary" : "secondary")}>
           {a.icon}
           {a.label}
         </Link>
@@ -184,7 +185,8 @@ function GiftsDashboard() {
 
   return (
     <PageContainer>
-      <PageHead title={`${greeting()}, ${user?.name ?? ""}`} subtitle="Corporate Gifts at a glance" actions={<QuickActions />} />
+      <PageHead title={`${greeting()}, ${user?.name ?? ""}`} subtitle="Corporate Gifts at a glance" />
+      <QuickActions />
       <Departments />
       <div className="mb-4 flex flex-wrap items-end gap-3 rounded border border-line bg-surface p-3 shadow-xs">
         <div className="flex flex-col gap-1">
@@ -264,7 +266,10 @@ function GiftsDashboard() {
             </Group>
             {f.show === "open" && <TileRecords f={f} of="inquiries" onClose={close} />}
 
-            <Group title="Orders now" href="/gifts/orders" className="lg:grid-cols-5">
+            <Group title="Orders now" href="/gifts/orders" className="lg:grid-cols-4">
+              <Stat label="With RFQ" value={d.fulfilment.withRfq} hint="Open orders from a quotation" {...opens("withRfq", d.fulfilment.withRfq)} />
+              <Stat label="Without RFQ" value={d.fulfilment.direct} hint="Open orders confirmed directly" {...opens("direct", d.fulfilment.direct)} />
+              <Stat label="To release" value={d.fulfilment.toRelease} tone={d.fulfilment.toRelease > 0 ? "warn" : undefined} hint="Work starts after the release" {...opens("release", d.fulfilment.toRelease)} />
               <Stat label="Confirmed" value={d.fulfilment.confirmed} {...opens("confirmed", d.fulfilment.confirmed)} />
               <Stat label="Being purchased" value={d.fulfilment.inProcurement} {...opens("purchasing", d.fulfilment.inProcurement)} />
               <Stat label="Partly delivered" value={d.fulfilment.partiallyDelivered} {...opens("partly", d.fulfilment.partiallyDelivered)} />

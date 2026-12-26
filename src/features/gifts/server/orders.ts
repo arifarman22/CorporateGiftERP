@@ -258,6 +258,8 @@ export async function listOrders() {
         date: order.date,
         status: order.status,
         customer: order.customer,
+        /** Entered without inquiry and quotation. */
+        direct: !order.quotationId,
         customerPoNo: order.customerPoNo,
         /** Our purchase orders for it, so an order is found by either PO number. */
         supplierPos: order.purchaseOrders.map((p) => p.no),

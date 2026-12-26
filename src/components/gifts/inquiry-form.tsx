@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Facts, money, Panel, post, put, useAction } from "@/components/erp/kit";
 import { options, useLookups } from "@/components/erp/lookups";
+import { OrderRoute } from "@/components/gifts/order-route";
 import { PageContainer, PageHead } from "@/components/layout/page";
 import { Button } from "@/components/ui/button";
 import { SearchSelectField, RequiredNote, TextAreaField, TextField } from "@/components/ui/form-field";
@@ -125,6 +126,7 @@ export function InquiryForm({ id, initial, title, onDone }: { id?: string; initi
           </>
         }
       />
+      {!id && <OrderRoute current="rfq" />}
       <form id="inquiry-form"
         className="flex flex-col gap-4"
         onSubmit={(e) => {

@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronDown, X } from "lucide-react";
+import { ChevronDown, Eye, EyeOff, X } from "lucide-react";
 import {
   useEffect,
   useId,
@@ -95,6 +95,21 @@ function FieldShell({ label, required, error: givenError, hint, className, value
 
 type Common = { label: string; error?: string; hint?: string; className?: string };
 
+/** A password with an eye button that shows what is typed. Edge's own eye is hidden, so there is only one. */
+function PasswordInput({ className, ...props }: InputHTMLAttributes<HTMLInputElement>) {
+  const [shown, setShown] = useState(false);
+  const Icon = shown ? EyeOff : Eye;
+  const label = shown ? "Hide password" : "Show password";
+  return (
+    <span className="relative block">
+      <input {...props} type={shown ? "text" : "password"} autoCapitalize="none" autoCorrect="off" spellCheck={false} className={cn(className, "[&::-ms-reveal]:hidden")} />
+      <button type="button" aria-label={label} title={label} onClick={() => setShown(!shown)} className="absolute inset-y-0 right-0 grid w-10 cursor-pointer place-items-center rounded text-ink-muted hover:text-ink focus-visible:outline-2 focus-visible:-outline-offset-2">
+        <Icon aria-hidden="true" className="size-4" />
+      </button>
+    </span>
+  );
+}
+
 export function TextField({
   label,
   error,
@@ -117,6 +132,8 @@ export function TextField({
             type={props.type as "date" | "datetime-local"}
             className={cn(CONTROL, "h-9 w-full", invalid && INVALID)}
           />
+        ) : props.type === "password" ? (
+          <PasswordInput id={id} required={required} aria-invalid={invalid || undefined} aria-describedby={describedBy} {...props} className={cn(CONTROL, "h-9 w-full pr-10", invalid && INVALID)} />
         ) : (
           <input
             id={id}

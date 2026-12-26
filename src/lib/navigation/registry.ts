@@ -6,7 +6,7 @@ import type { Breadcrumb, NavLink, NavRoute, Workspace } from "./types";
 
 const giftsWorkspace: Workspace = {
   id: "gifts",
-  label: "Corporate Gifts",
+  label: "RFQ Management",
   icon: Gift,
   href: "/gifts",
   description: "Inquiry → sourcing → costing → quotation → order → delivery → invoice → profit.",
@@ -17,11 +17,12 @@ const giftsWorkspace: Workspace = {
     { label: "Inquiries", href: "/gifts/inquiries" },
     { label: "Quotations", href: "/gifts/quotations" },
     { label: "Sales Orders", href: "/gifts/orders" },
+    { label: "New Order without RFQ", href: "/gifts/orders/new", permission: "gifts:create" },
     { label: "Order Profitability", href: "/gifts/reports/profitability", permission: "profit:view" },
   ],
   cards: [
     {
-      label: "RFQ Management",
+      label: "Inquiries & Quotations",
       links: [
         { label: "Inquiries", href: "/gifts/inquiries", description: "Customer requirements, sourcing and costing", keywords: ["rfq", "request", "sourcing", "costing"] },
         { label: "Quotations", href: "/gifts/quotations", description: "Versions, approvals and PDF quotations" },
@@ -32,7 +33,7 @@ const giftsWorkspace: Workspace = {
     {
       label: "Fulfilment",
       links: [
-        { label: "Sales Orders", href: "/gifts/orders", description: "Procurement, reservations, delivery and billing", keywords: ["so", "direct order", "release", "po"] },
+        { label: "Sales Orders", href: "/gifts/orders", description: "Procurement, reservations, delivery and billing", keywords: ["so", "direct order", "without rfq", "release", "po"] },
         { label: "Delivery Challans", href: "/gifts/deliveries", description: "Partial and full deliveries", keywords: ["challan", "dc"] },
         { label: "Invoices", href: "/gifts/invoices", description: "Customer invoices", permission: "finance:view" },
         { label: "Credit Notes", href: "/gifts/credit-notes", description: "Returns and price corrections", permission: "finance:view" },
@@ -54,7 +55,7 @@ const giftsWorkspace: Workspace = {
     { pattern: "/gifts/inquiries/new", label: "New Inquiry", parent: "/gifts/inquiries" },
     { pattern: "/gifts/inquiries/[id]", label: "Inquiry", parent: "/gifts/inquiries" },
     { pattern: "/gifts/quotations/[id]", label: "Quotation", parent: "/gifts/quotations" },
-    { pattern: "/gifts/orders/new", label: "New Sales Order", parent: "/gifts/orders" },
+    { pattern: "/gifts/orders/new", label: "New Order without RFQ", parent: "/gifts/orders" },
     { pattern: "/gifts/orders/[id]", label: "Sales Order", parent: "/gifts/orders" },
     { pattern: "/gifts/deliveries/[id]", label: "Delivery Challan", parent: "/gifts/deliveries" },
     { pattern: "/gifts/invoices/[id]", label: "Invoice", parent: "/gifts/invoices" },

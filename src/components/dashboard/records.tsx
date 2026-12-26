@@ -23,6 +23,8 @@ interface Order {
   status: string;
   deliveryDate: string | null;
   deliveredPct: number;
+  released: boolean;
+  direct: boolean;
   total: number;
   customer: { id: string; name: string };
   owner: { id: string; name: string | null } | null;
@@ -37,14 +39,18 @@ const INQUIRIES: Record<string, { title: string; anyDate?: boolean; statuses?: s
   lost: { title: "Inquiries lost", statuses: ["LOST"] },
   open: { title: "All open inquiries, any date", statuses: ["NEW", "SOURCING", "QUOTED"], anyDate: true },
 };
+const live = (o: Order) => o.status !== "CLOSED" && o.status !== "CANCELLED";
 const ORDERS: Record<string, { title: string; match: (o: Order, today: string) => boolean }> = {
+  withRfq: { title: "Open orders with RFQ", match: (o) => live(o) && !o.direct },
+  direct: { title: "Open orders without RFQ", match: (o) => live(o) && o.direct },
+  release: { title: "Orders to release", match: (o) => live(o) && !o.released && o.status !== "DELIVERED" },
   confirmed: { title: "Confirmed orders", match: (o) => o.status === "CONFIRMED" },
   purchasing: { title: "Orders being purchased", match: (o) => o.status === "IN_PROCUREMENT" },
   partly: { title: "Orders partly delivered", match: (o) => o.status === "PARTIALLY_DELIVERED" },
   delivered: { title: "Orders delivered, not closed", match: (o) => o.status === "DELIVERED" },
   late: {
     title: "Late deliveries",
-    match: (o, today) => o.status !== "CLOSED" && o.status !== "CANCELLED" && !!o.deliveryDate && o.deliveryDate.slice(0, 10) < today && o.deliveredPct < 100,
+    match: (o, today) => live(o) && !!o.deliveryDate && o.deliveryDate.slice(0, 10) < today && o.deliveredPct < 100,
   },
 };
 

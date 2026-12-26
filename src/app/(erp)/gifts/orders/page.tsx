@@ -22,6 +22,7 @@ interface Row {
   invoicedPct: number;
   outstanding: number;
   released: boolean;
+  direct: boolean;
   supplierPos: string[];
   paymentStatus: string;
   paidPct: number;
@@ -42,35 +43,49 @@ export default function OrdersPage() {
   const { can } = useSession();
   const profit = can("profit:view");
   const [view, setView] = useState("all");
+  const [route, setRoute] = useState("");
   const today = todayIso();
   return (
     <ListPage<Row>
       title="Sales orders"
       subtitle="Confirmed customer orders: procurement, delivery, billing and profit per order."
       endpoint="/api/gifts/orders"
-      actions={<NewButton href="/gifts/orders/new" label="Direct order" permission="gifts:create" />}
-      rowFilter={VIEWS[view]}
+      actions={<NewButton href="/gifts/orders/new" label="New order" permission="gifts:create" />}
+      rowFilter={(r) => VIEWS[view](r) && (!route || (route === "direct") === r.direct)}
       above={(rows) => (
-        <SelectField
-          label="Show"
-          value={view}
-          options={[
-            { value: "all", label: "All orders" },
-            { value: "release", label: `Waiting for release (${rows.filter(VIEWS.release).length})` },
-            { value: "pending", label: `Pending orders (${rows.filter(VIEWS.pending).length})` },
-            { value: "unbilled", label: `Delivered, not billed (${rows.filter(VIEWS.unbilled).length})` },
-            { value: "unpaid", label: `Payment outstanding (${rows.filter(VIEWS.unpaid).length})` },
-          ]}
-          onChange={(e) => setView(e.target.value)}
-          className="w-64"
-        />
+        <div className="flex flex-wrap gap-3">
+          <SelectField
+            label="Show"
+            value={view}
+            options={[
+              { value: "all", label: "All orders" },
+              { value: "release", label: `Waiting for release (${rows.filter(VIEWS.release).length})` },
+              { value: "pending", label: `Pending orders (${rows.filter(VIEWS.pending).length})` },
+              { value: "unbilled", label: `Delivered, not billed (${rows.filter(VIEWS.unbilled).length})` },
+              { value: "unpaid", label: `Payment outstanding (${rows.filter(VIEWS.unpaid).length})` },
+            ]}
+            onChange={(e) => setView(e.target.value)}
+            className="w-64"
+          />
+          <SelectField
+            label="RFQ"
+            value={route}
+            options={[
+              { value: "", label: "With and without RFQ" },
+              { value: "rfq", label: `With RFQ (${rows.filter((r) => !r.direct).length})` },
+              { value: "direct", label: `Without RFQ (${rows.filter((r) => r.direct).length})` },
+            ]}
+            onChange={(e) => setRoute(e.target.value)}
+            className="w-52"
+          />
+        </div>
       )}
       rowHref={(r) => `/gifts/orders/${r.id}`}
       rowLabel={(r) => r.no}
-      searchText={(r) => `${r.no} ${r.customer.name} ${r.customerPoNo ?? ""} ${r.supplierPos.join(" ")} ${r.status}`}
+      searchText={(r) => `${r.no} ${r.customer.name} ${r.customerPoNo ?? ""} ${r.supplierPos.join(" ")} ${r.status} ${r.direct ? "direct without rfq" : "with rfq"}`}
       searchPlaceholder="Search order, customer or PO…"
       columns={[
-        { id: "no", header: "Order", cell: (r) => <span className="font-mono text-xs font-semibold">{r.no}</span>, sortValue: (r) => r.no },
+        { id: "no", header: "Order", cell: (r) => <span className="flex flex-col"><span className="font-mono text-xs font-semibold">{r.no}</span><span className="text-xs text-ink-faint">{r.direct ? "Without RFQ" : "With RFQ"}</span></span>, sortValue: (r) => r.no },
         { id: "customer", header: "Customer", cell: (r) => <span className="flex flex-col"><span>{r.customer.name}</span>{r.customerPoNo && <span className="text-xs text-ink-faint">PO {r.customerPoNo}</span>}</span>, sortValue: (r) => r.customer.name },
         { id: "delivery", header: "Delivery by", cell: (r) => (r.deliveryDate ? <span className={PENDING.includes(r.status) && r.deliveryDate.slice(0, 10) < today ? "font-medium text-danger" : ""}>{date(r.deliveryDate)}</span> : "—"), sortValue: (r) => r.deliveryDate ?? "", hideBelow: "md" },
         { id: "total", header: "Value", cell: (r) => <Num>{money(r.total)}</Num>, sortValue: (r) => r.total, className: "text-right" },

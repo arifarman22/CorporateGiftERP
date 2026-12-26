@@ -471,7 +471,7 @@ async function main() {
   await saveTarget(targetSchema.parse({ month: thisMonth, remove: true }));
   goals = await targetReport("OWNER");
   assert.equal(goals.months[0].target.orderValue, 100000);
-  const quiet = { ...(await dashboard({ from: new Date("2001-01-01"), to: new Date("2001-01-31") }, "SALES_OFFICER")), fulfilment: { confirmed: 0, inProcurement: 0, partiallyDelivered: 0, deliveredNotClosed: 0, lateDeliveries: 0, overduePurchaseOrders: 0, pendingApprovalPos: 0 } };
+  const quiet = { ...(await dashboard({ from: new Date("2001-01-01"), to: new Date("2001-01-31") }, "SALES_OFFICER")), fulfilment: { withRfq: 0, direct: 0, toRelease: 0, confirmed: 0, inProcurement: 0, partiallyDelivered: 0, deliveredNotClosed: 0, lateDeliveries: 0, overduePurchaseOrders: 0, pendingApprovalPos: 0 } };
   assert.equal(conditionOf(quiet, null, { orderValue: 0, profit: 0, target: { orderValue: 0, profit: 0 }, part: 0.5 }).level, null);
   ok("targets: usual and own month; condition is not guessed without figures");
 
@@ -535,6 +535,11 @@ async function main() {
   await ord.releaseOrder(walkIn.id, { note: null }, bm);
   assert.deepEqual([walkIn.inquiryId, walkIn.quotationId, walkIn.ownerName], [null, null, "Seller"]);
   assert.ok((await listReminders({ days: 60, ownerId: seller.id })).deliveries.some((r) => r.recordId === walkIn.id));
+  assert.deepEqual((await ord.listOrders()).filter((o) => [walkIn.id, order.id].includes(o.id)).map((o) => [o.id === walkIn.id, o.direct]), [[true, true], [false, false]]);
+  const quick = await direct(actor, 200);
+  await ord.releaseOrder(quick.id, { note: null }, actor);
+  await ord.setOrderStatus(quick.id, ord.orderStatusSchema.parse({ status: "CANCELLED", reason: "Check only" }), actor);
+  ok("the list tells orders with and without RFQ apart; the owner releases their own direct order");
   ok("a direct order needs no inquiry; its release checks the margin and a second person");
 
   const pay = (amount: number) => ord.receiveAdvance(walkIn.id, ord.orderAdvanceSchema.parse({ date: today, amount, method: "BANK" }), accountant);

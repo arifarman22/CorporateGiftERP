@@ -29,7 +29,7 @@ export default function InquiriesPage() {
   return (
     <ListPage<Row>
       title="Inquiries"
-      subtitle="Customer requests from first contact to won or lost."
+      subtitle="Customer requests from first contact to won or lost. A customer who has already confirmed needs no inquiry: enter the order without RFQ."
       endpoint="/api/gifts/inquiries"
       actions={<NewButton href="/gifts/inquiries/new" label="New inquiry" permission="gifts:create" />}
       rowFilter={(r) => (!status || r.status === status) && (!owner || (r.ownerName ?? "Not assigned") === owner)}

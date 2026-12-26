@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { LineTable, Loaded, money, Panel, post, Td, useAction, useApi } from "@/components/erp/kit";
 import { options, useLookups } from "@/components/erp/lookups";
+import { OrderRoute } from "@/components/gifts/order-route";
 import { PageContainer, PageHead } from "@/components/layout/page";
 import { Button } from "@/components/ui/button";
 import { RequiredNote, SearchSelectField, TextAreaField, TextField } from "@/components/ui/form-field";
@@ -37,28 +38,40 @@ function DirectOrderForm({ rates }: { rates: Rates }) {
   const vat = (net * (Number(f.vatPct) || 0)) / 100;
   const cell = "h-9 w-full rounded border border-line-strong bg-surface px-2 text-[13px]";
 
-  async function save() {
+  // Everyone else needs a second person for the release; the owner may release their own order.
+  const mayRelease = user?.role === "OWNER";
+
+  async function save(release = false) {
     if (!formComplete("direct-order-form")) return;
     const body = { ...f, creditDays: f.creditDays === "" ? null : f.creditDays, discount: f.discount || 0, vatPct: f.vatPct || 0, aitPct: f.aitPct || 0, items };
-    const order = await act("save", () => post<{ id: string }>("/api/gifts/orders", body), "Sales order created. It waits for release");
-    if (order) router.push(`/gifts/orders/${order.id}`);
+    const order = await act(release ? "release" : "save", () => post<{ id: string }>("/api/gifts/orders", body), release ? undefined : "Sales order created. It waits for release");
+    if (!order) return;
+    // If only the release fails, the order is saved and can be released from its own page.
+    if (release) await act("release", () => post(`/api/gifts/orders/${order.id}/release`, {}), "Sales order confirmed and released");
+    router.push(`/gifts/orders/${order.id}`);
   }
   useSaveShortcut(() => void save());
 
   return (
     <PageContainer>
       <PageHead
-        title="Direct sales order"
-        subtitle="For a customer who orders without inquiry and quotation. A manager releases it before work starts."
+        title="New order without RFQ"
+        subtitle="For a customer who has already confirmed the order. A manager releases it before work starts."
         actions={
           <>
             <Button onClick={() => router.back()}>Cancel</Button>
-            <Button variant="primary" loading={pending === "save"} onClick={() => void save()}>
+            <Button variant={mayRelease ? undefined : "primary"} loading={pending === "save"} disabled={!!pending} onClick={() => void save()}>
               Save
             </Button>
+            {mayRelease && (
+              <Button variant="primary" loading={pending === "release"} disabled={!!pending} onClick={() => void save(true)}>
+                Save and release
+              </Button>
+            )}
           </>
         }
       />
+      <OrderRoute current="direct" />
       <form id="direct-order-form" className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); void save(); }}>
         <RequiredNote />
         <Panel title="Order">

@@ -247,7 +247,7 @@ function OrderView({ order: o, reload }: { order: Order; reload: () => void }) {
               ["Payment expected by", o.expected.date ? date(o.expected.date) : null],
               ["Expected after tax kept back", <span key="e">{money(o.expected.amount)}<span className="block text-xs text-ink-faint">Without VAT {money(o.expected.vat)} and {o.expected.aitPct}% AIT {money(o.expected.ait)}</span></span>],
               ["Payment terms", o.paymentTerms],
-              ["Quotation", !o.quotation ? "Direct order" : <Link key="q" href={`/gifts/quotations/${o.quotation.id}`} className="text-accent-strong hover:underline">{o.quotation.no} rev {o.quotation.revision}</Link>],
+              ["Quotation", !o.quotation ? "Without RFQ (direct order)" : <Link key="q" href={`/gifts/quotations/${o.quotation.id}`} className="text-accent-strong hover:underline">{o.quotation.no} rev {o.quotation.revision}</Link>],
               ["Inquiry", o.inquiry && <Link key="i" href={`/gifts/inquiries/${o.inquiry.id}`} className="text-accent-strong hover:underline">{o.inquiry.no}</Link>],
               ["Deliver to", o.deliveryAddress],
               ["Notes", o.notes],
