@@ -29,6 +29,7 @@ interface Row {
   customerPoNo: string | null;
   owner: { id: string; name: string | null } | null;
   customer: { id: string; name: string };
+  company: { id: string; name: string };
   total: number;
   profit: P;
 }
@@ -38,7 +39,7 @@ const KEYS: (keyof P)[] = ["estRevenue", "estCost", "estProfit", "revenue", "cog
 const add = (a: P, b: P) => Object.fromEntries(KEYS.map((k) => [k, a[k] + b[k]])) as unknown as P;
 const zero = Object.fromEntries(KEYS.map((k) => [k, 0])) as unknown as P;
 
-const GROUPS = { order: "Order / PO", week: "Week", month: "Month", customer: "Customer", employee: "Employee" } as const;
+const GROUPS = { order: "Order / PO", week: "Week", month: "Month", company: "Our company", customer: "Customer", employee: "Employee" } as const;
 type GroupBy = keyof typeof GROUPS;
 
 /** Weeks run Sunday to Saturday (Bangladesh working week). */
@@ -52,6 +53,7 @@ const plusDays = (iso: string, n: number) => new Date(Date.parse(iso) + n * 86_4
 /** What a row is grouped under. */
 function bucketOf(r: Row, by: Exclude<GroupBy, "order">): { key: string; label: string; href?: string } {
   if (by === "customer") return { key: r.customer.id, label: r.customer.name, href: `/masters/customers/${r.customer.id}` };
+  if (by === "company") return { key: r.company.id, label: r.company.name };
   if (by === "employee") return { key: r.owner?.id ?? "none", label: r.owner?.name ?? "Not assigned" };
   if (by === "month") return { key: r.date.slice(0, 7), label: new Date(`${r.date.slice(0, 7)}-01T00:00:00Z`).toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" }) };
   const start = weekStart(r.date);
@@ -73,8 +75,8 @@ function group(rows: Row[], by: GroupBy): Line[] {
 export default function ProfitabilityPage() {
   const lookups = useLookups();
   const [by, setBy] = useState<GroupBy>("order");
-  const [who, setWho] = useState({ customerId: "", ownerId: "" });
-  const shown = (rows: Row[]) => rows.filter((r) => (!who.customerId || r.customer.id === who.customerId) && (!who.ownerId || r.owner?.id === who.ownerId));
+  const [who, setWho] = useState({ customerId: "", ownerId: "", companyId: "" });
+  const shown = (rows: Row[]) => rows.filter((r) => (!who.companyId || r.company.id === who.companyId) && (!who.customerId || r.customer.id === who.customerId) && (!who.ownerId || r.owner?.id === who.ownerId));
   return (
     <ReportPage<Row[], Line>
       title="Order profitability"
@@ -82,6 +84,7 @@ export default function ProfitabilityPage() {
       extraFilters={
         <>
           <SelectField label="Group by" value={by} options={Object.entries(GROUPS).map(([value, label]) => ({ value, label }))} onChange={(e) => setBy(e.target.value as GroupBy)} className="w-40" />
+          <SelectField label="Our company" value={who.companyId} options={[{ value: "", label: "All companies" }, ...(lookups?.companies ?? []).map((c) => ({ value: c.id, label: c.name }))]} onChange={(e) => setWho({ ...who, companyId: e.target.value })} className="w-48" />
           <SearchSelectField label="Customer" value={who.customerId} options={[{ value: "", label: "All customers" }, ...options(lookups?.customers)]} onChange={(e) => setWho({ ...who, customerId: e.target.value })} className="w-56" />
           <SearchSelectField label="Employee" value={who.ownerId} options={[{ value: "", label: "Everyone" }, ...options(lookups?.users)]} onChange={(e) => setWho({ ...who, ownerId: e.target.value })} className="w-48" />
         </>

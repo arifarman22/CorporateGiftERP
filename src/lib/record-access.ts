@@ -21,6 +21,8 @@ const ACCESS = {
   GOODS_RECEIPT: { view: "purchase:view", files: ["purchase:edit"], remove: "purchase:delete" },
   CUSTOMER: { view: "masters:view", files: ["masters:create", "masters:edit"], remove: "masters:delete" },
   SUPPLIER: { view: "masters:view", files: ["masters:create", "masters:edit"], remove: "masters:delete" },
+  // The logo is on every printed document.
+  COMPANY: { view: "authenticated", files: ["masters:create", "masters:edit"], remove: "masters:delete" },
   PRODUCT: { view: "masters:view", files: ["masters:create", "masters:edit"], remove: "masters:delete" },
 } as const satisfies Record<string, { view: Permission; files: readonly Permission[]; remove: Permission }>;
 

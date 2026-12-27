@@ -1,5 +1,7 @@
 "use client";
 
+import { useState } from "react";
+import { CompanyFilter, type CompanyName } from "@/components/erp/company-field";
 import { date, ListPage, money, Num, Status } from "@/components/erp/kit";
 
 interface Row {
@@ -13,6 +15,7 @@ interface Row {
   credited: number;
   outstanding: number;
   customer: { name: string };
+  company: CompanyName;
   order: { no: string };
 }
 
@@ -20,18 +23,22 @@ const daysLate = (r: Row, today: string) => (r.outstanding > 0 && r.dueDate ? Ma
 
 export default function InvoicesPage() {
   const today = new Date().toISOString().slice(0, 10);
+  const [companyId, setCompanyId] = useState("");
   return (
     <ListPage<Row>
       title="Invoices"
       subtitle="Customer invoices. Create one from the sales order; record payments under Finance › Receipts."
       endpoint="/api/finance/invoices"
+      rowFilter={(r) => !companyId || r.company.id === companyId}
+      above={(rows) => <CompanyFilter rows={rows} value={companyId} onChange={setCompanyId} />}
       rowHref={(r) => `/gifts/invoices/${r.id}`}
       rowLabel={(r) => r.no}
-      searchText={(r) => `${r.no} ${r.customer.name} ${r.order.no} ${r.status}`}
+      searchText={(r) => `${r.no} ${r.customer.name} ${r.company.name} ${r.order.no} ${r.status}`}
       columns={[
         { id: "no", header: "Invoice", cell: (r) => <span className="font-mono text-xs font-semibold">{r.no}</span>, sortValue: (r) => r.no },
         { id: "date", header: "Date", cell: (r) => date(r.date), sortValue: (r) => r.date, hideBelow: "sm" },
         { id: "customer", header: "Customer", cell: (r) => r.customer.name, sortValue: (r) => r.customer.name },
+        { id: "company", header: "Ordered By", cell: (r) => r.company.name, sortValue: (r) => r.company.name, hideBelow: "lg" },
         { id: "due", header: "Due", cell: (r) => (r.dueDate ? <span className={r.outstanding > 0 && r.dueDate.slice(0, 10) < today ? "font-medium text-danger" : ""}>{date(r.dueDate)}</span> : "—"), sortValue: (r) => r.dueDate ?? "", hideBelow: "md" },
         { id: "late", header: "Days late", cell: (r) => <Num tone={daysLate(r, today) ? "bad" : "muted"}>{daysLate(r, today) || "—"}</Num>, sortValue: (r) => daysLate(r, today), className: "text-right", hideBelow: "md" },
         { id: "total", header: "Total", cell: (r) => <Num>{money(r.total)}</Num>, sortValue: (r) => r.total, className: "text-right" },

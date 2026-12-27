@@ -6,7 +6,7 @@ import { useParams } from "next/navigation";
 import { date, Facts, humanize, LineTable, Loaded, money, Panel, Stat, Td, useApi } from "@/components/erp/kit";
 import { Attachments } from "@/components/erp/record-extras";
 import { usePaymentChange } from "@/components/finance/payment-change";
-import { PrintDoc, PrintTable } from "@/components/erp/print-doc";
+import { PrintDoc, PrintTable, type PrintCompany } from "@/components/erp/print-doc";
 import { PageContainer, PageHead } from "@/components/layout/page";
 import { Button } from "@/components/ui/button";
 
@@ -22,6 +22,7 @@ interface Receipt {
   unapplied: number;
   account: { id: string; name: string } | null;
   giftOrder: { id: string; no: string } | null;
+  company: PrintCompany;
   customer: { id: string; name: string; billingAddress: string | null; phone: string | null };
   allocations: { id: string; date: string; amount: number; invoice: { id: string; no: string; total: number; order: { no: string; customerPoNo: string | null } } }[];
 }
@@ -62,6 +63,7 @@ function ReceiptView({ receipt: r, reload }: { receipt: Receipt; reload: () => v
               <Facts
                 items={[
                   ["Customer", <Link key="c" href={`/masters/customers/${r.customer.id}`} className="text-accent-strong hover:underline">{r.customer.name}</Link>],
+                  ["Received by", r.company.name],
                   ["Date", date(r.date)],
                   ["Method", humanize(r.method)],
                   ["Into account", r.account && `${r.account.name} (+)`],
@@ -95,6 +97,7 @@ function ReceiptView({ receipt: r, reload }: { receipt: Receipt; reload: () => v
         </PageContainer>
       </div>
       <PrintDoc
+        company={r.company}
         title="Money receipt"
         meta={[
           ["Receipt no.", r.no],

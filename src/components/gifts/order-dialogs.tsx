@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { apiRequest } from "@/lib/api/client";
+import { CompanyField, type CompanyName } from "@/components/erp/company-field";
 import { LineTable, money, post, put, qty, Td, useAction } from "@/components/erp/kit";
 import { options, useLookups, usualAccount } from "@/components/erp/lookups";
 import { MoneyFields, PaidFromField } from "@/components/erp/money-fields";
@@ -349,6 +350,11 @@ export interface OrderDetails {
   vatPct: number;
   expected: { aitPct: number };
   invoices: { status: string }[];
+  company: CompanyName;
+  deliveries: unknown[];
+  advances: unknown[];
+  /** Left out for those who may not see the costs. */
+  purchaseOrders?: { status: string }[];
 }
 
 /** Money paid ahead for the order; it pays the order's invoices by itself. */
@@ -398,7 +404,9 @@ export function OrderDetailsDialog({ order: o, onClose }: { order: OrderDetails;
   const { pending, act } = useAction();
   const lookups = useLookups();
   const billed = o.invoices.some((i) => i.status !== "CANCELLED");
+  const inUse = billed || o.deliveries.length > 0 || o.advances.length > 0 || !!o.purchaseOrders?.some((p) => p.status !== "CANCELLED");
   const [f, setF] = useState({
+    companyId: o.company.id,
     ownerId: o.ownerId ?? "",
     vatPct: String(o.vatPct),
     aitPct: String(o.expected.aitPct),
@@ -426,6 +434,7 @@ export function OrderDetailsDialog({ order: o, onClose }: { order: OrderDetails;
       footer={<Footer onClose={onClose} busy={pending === "save"} label="Save" />}
     >
       <FieldGrid>
+        <CompanyField lookups={lookups} value={f.companyId} current={o.company} disabled={inUse} hint={inUse ? "Locked: documents or advances are already in its name" : undefined} onChange={(companyId) => set({ companyId })} />
         <TextField label="Customer PO / work order no." value={f.customerPoNo} onChange={(e) => set({ customerPoNo: e.target.value })} />
         <TextField label="Customer PO date" type="date" value={f.customerPoDate} onChange={(e) => set({ customerPoDate: e.target.value })} />
         <TextField label="Delivery date" type="date" value={f.deliveryDate} onChange={(e) => set({ deliveryDate: e.target.value })} />

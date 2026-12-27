@@ -5,17 +5,21 @@ import { LogoMark } from "@/components/brand/logo-mark";
 import { cn } from "@/lib/cn";
 import { useApi } from "./kit";
 
-interface Company {
+/** The company of ours a document comes from. */
+export interface PrintCompany {
   name: string;
   address: string | null;
   registeredAddress: string | null;
   phone: string | null;
   email: string | null;
   binNo: string | null;
+  code?: string;
+  logoUrl?: string | null;
+  isDefault?: boolean;
 }
 
 export function useCompany() {
-  return useApi<{ company: Company; gifts: { minMarginPct: number; defaultTerms: string } }>("/api/settings", { live: false }).data;
+  return useApi<{ company: PrintCompany; gifts: { minMarginPct: number; defaultTerms: string } }>("/api/settings", { live: false }).data;
 }
 
 /**
@@ -23,6 +27,7 @@ export function useCompany() {
  * instead of the page (Print → Save as PDF gives the PDF).
  */
 export function PrintDoc({
+  company: own,
   title,
   meta,
   party,
@@ -31,6 +36,8 @@ export function PrintDoc({
   footer,
   signatures = ["Prepared by", "Authorised signature"],
 }: {
+  /** Left out: the main company. */
+  company?: PrintCompany | null;
   title: string;
   meta: [string, ReactNode][];
   party: { name: string; lines: (string | null | undefined)[] };
@@ -39,13 +46,20 @@ export function PrintDoc({
   footer?: ReactNode;
   signatures?: string[];
 }) {
-  const company = useCompany()?.company;
+  const main = useCompany()?.company;
+  const company = own ?? main;
   return (
     <div className="hidden bg-white text-[12px] text-black print:block">
       <header className="flex items-start justify-between border-b-2 border-[#12468a] pb-3">
         <div>
           <p className="flex items-center gap-2 text-xl font-bold text-[#0b2b5c]">
-            <LogoMark className="[print-color-adjust:exact]" />
+            {company?.logoUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element -- private upload; the optimizer cannot fetch it
+              <img src={company.logoUrl} alt="" className="max-h-12 max-w-40 object-contain" />
+            ) : (
+              // The mark is that of the main company only.
+              company?.isDefault !== false && <LogoMark className="[print-color-adjust:exact]" />
+            )}
             {company?.name ?? "Pharma Logics"}
           </p>
           {company?.address && <p className="whitespace-pre-line">{company.address}</p>}

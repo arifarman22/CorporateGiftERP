@@ -714,6 +714,64 @@ async function main() {
   assert.equal(businessFromCookies("pl_business=nonsense"), "CORPORATE_GIFTS");
   ok("businesses are kept apart: another business's entry changes nothing in Corporate Gifts, and the group total has both");
 
+  // ── Our own companies: the one chosen goes through to every document
+  const companies = await import("@/features/masters/companies");
+  const [main, exim] = [await prisma.company.findFirstOrThrow({ where: { isDefault: true } }), await prisma.company.findFirstOrThrow({ where: { name: "Exim Hut" } })];
+  assert.equal(await prisma.giftOrder.count({ where: { companyId: { not: main.id } } }), 0);
+  const made = await companies.createCompany(companies.companyRecordSchema.parse({ name: "Hut International" }));
+  assert.equal(made.code, "HI2");
+  await rejects("the same company twice", () => companies.createCompany(companies.companyRecordSchema.parse({ name: "exim hut" })), /already exists/);
+  await rejects("the main company cannot be switched off", () => companies.updateCompany(main.id, companies.companyRecordSchema.parse({ name: main.name, isActive: false })), /main company/);
+  await setStages({ quotationApproval: [], poApproval: [], autoPurchase: true, autoInvoice: true });
+  const buyerCo = await masters.createCustomer(masters.customerSchema.parse({ name: "Company Test Buyer" }));
+  const rfq = { customerId: buyerCo.id, date: today, items: [{ description: "Company test mug", qty: 10 }] };
+  const ask = await inq.createInquiry(inq.inquirySchema.parse({ ...rfq, companyId: made.id }), actor);
+  const askItem = (await inq.getInquiry(ask.id)).items[0];
+  const askOffer = await inq.addOffer(askItem.id, inq.offerSchema.parse({ supplierId: supA.id, unitPrice: 100 }));
+  await inq.selectOffers(askItem.id, { selections: [{ offerId: askOffer.id, qty: 10 }], reason: null });
+  const coQuote = await qt.createQuotationFromInquiry(ask.id, { pricingMethod: "MARGIN", pct: 50 }, actor);
+  await inq.updateInquiry(ask.id, inq.inquirySchema.parse({ ...rfq, companyId: exim.id, items: [{ ...rfq.items[0], id: askItem.id }] }), actor);
+  const coDraft = await qt.getQuotation(coQuote.id);
+  assert.deepEqual([coDraft.company.name, coDraft.terms!.includes('"{company}"')], ["Exim Hut", true]);
+  await qt.submitQuotation(coQuote.id, actor);
+  await qt.sendQuotation(coQuote.id, actor);
+  const coOrder = await qt.acceptQuotation(coQuote.id, qt.acceptSchema.parse({}), actor);
+  const moveTo = (companyId: string) => ord.updateOrder(coOrder.id, ord.orderUpdateSchema.parse({ companyId }));
+  await moveTo(made.id);
+  await moveTo(exim.id);
+  await ord.releaseOrder(coOrder.id, { note: null }, actor);
+  const coPo = await prisma.purchaseOrder.findFirstOrThrow({ where: { giftOrderId: coOrder.id }, include: { items: true } });
+  assert.equal(coPo.companyId, exim.id);
+  await rejects("changing the company once a PO is made", () => moveTo(main.id), /in the name of Exim Hut/);
+  await pur.decidePurchaseOrder(coPo.id, pur.poDecisionSchema.parse({ approve: true }), actor);
+  await pur.receiveGoods(coPo.id, pur.receiveSchema.parse({ date: today, warehouseId: wh.id, items: [{ poItemId: coPo.items[0].id, qty: 10 }] }), actor);
+  const coLine = (await ord.getOrder(coOrder.id)).items[0];
+  const coChallan = await ord.createDelivery(coOrder.id, ord.deliverySchema.parse({ date: today, warehouseId: wh.id, items: [{ orderItemId: coLine.id, qty: 10 }] }), actor);
+  const coInvoice = await fin.getInvoice(coChallan.invoice!.id);
+  assert.deepEqual([coInvoice.company.name, (await ord.getDelivery(coChallan.id)).order.company.name], ["Exim Hut", "Exim Hut"]);
+  ok("inquiry → quotation → order → PO → challan → invoice are all in the name of the chosen company");
+
+  const payTo = (body: object) => fin.createReceipt(fin.receiptSchema.parse({ customerId: buyerCo.id, date: today, method: "BANK", amount: 500, ...body }), actor);
+  const owed = async (companyId?: string) => (await fin.receivableAging(all.to, "CORPORATE_GIFTS", companyId)).rows.find((r) => r.id === buyerCo.id);
+  assert.deepEqual([(await owed(exim.id))?.total, await owed(main.id)], [2000, undefined]);
+  await rejects("a receipt of one company for the invoice of another", () => payTo({ companyId: main.id, allocations: [{ invoiceId: coInvoice.id, amount: 500 }] }), /different companies/);
+  const mainAdvance = await payTo({ companyId: main.id });
+  await rejects("an advance of one company on the invoice of another", () => fin.applyAdvance({ receiptId: mainAdvance.id, invoiceId: coInvoice.id, amount: 500, date: new Date(today) }, actor), /different companies/);
+  assert.equal((await fin.getReceipt((await payTo({ allocations: [{ invoiceId: coInvoice.id, amount: 500 }] })).id)).company.name, "Exim Hut");
+  assert.deepEqual([(await owed(exim.id))?.total, (await owed(main.id))?.advance, (await owed())?.total, (await owed())?.advance], [1500, 500, 1500, 500]);
+  const byCompany = (await ord.listOrders()).filter((o) => o.company.id === exim.id);
+  assert.deepEqual([byCompany.length, byCompany[0].profit.revenue, byCompany[0].profit.grossProfit], [1, 2000, 1000]);
+  const stockPo = await pur.createPurchaseOrder(pur.poSchema.parse({ supplierId: supA.id, companyId: made.id, date: today, items: [{ productId: coLine.productId, description: "x", qty: 1, unitCost: 1 }] }), actor);
+  assert.equal((await pur.getPurchaseOrder(stockPo.id)).company.id, made.id);
+  await companies.updateCompany(made.id, companies.companyRecordSchema.parse({ name: made.name, isActive: false }));
+  await rejects("ordering by an inactive company", () => inq.createInquiry(inq.inquirySchema.parse({ ...rfq, companyId: made.id }), actor), /not active/);
+  ok("receipts, receivables and profit are kept apart per company");
+
+  const asSold = await ord.getOrder(coOrder.id);
+  const asShown = forOrderViewer(asSold, { ...actor, role: "SALES_OFFICER" });
+  assert.deepEqual([String(asShown.vatPct), String(asShown.items[0].qty), "profit" in asShown], [String(asSold.vatPct), String(asSold.items[0].qty), false]);
+  ok("a sales officer sees the VAT and quantities of an order as numbers, without its profit");
+
   console.log(`\nAll ${step} checks passed.`);
   await prisma.$disconnect();
 }

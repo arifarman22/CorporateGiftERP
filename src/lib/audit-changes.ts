@@ -11,13 +11,14 @@ const byId = (id: string) => ({ where: { id } });
 
 /** Records whose old and new values are kept, by API path. New documents need no "before": the request holds them. */
 const LOADERS: [RegExp, (id: string) => Promise<unknown>][] = [
-  [/^\/api\/admin\/settings$/, async () => Object.fromEntries((await db().setting.findMany()).map((s) => [s.key, s.value]))],
+  [/^\/api\/admin\/settings$/, async () => ({ ...Object.fromEntries((await db().setting.findMany()).map((s) => [s.key, s.value])), company: await db().company.findFirst({ where: { isDefault: true } }) })],
   [/^\/api\/gifts\/targets$/, async () => (await db().setting.findUnique({ where: { key: "giftTargets" } }))?.value],
   // No id in the path: the record is the signed-in user.
   [/^\/api\/account\/profile$/, (id) => db().user.findUnique({ ...byId(id), select: USER_FIELDS })],
   [/^\/api\/admin\/users\/([^/]+)/, (id) => db().user.findUnique({ ...byId(id), select: USER_FIELDS })],
   [/^\/api\/masters\/customers\/([^/]+)/, (id) => db().customer.findUnique({ ...byId(id), include: { contacts: true } })],
   [/^\/api\/masters\/suppliers\/([^/]+)/, (id) => db().supplier.findUnique(byId(id))],
+  [/^\/api\/masters\/companies\/([^/]+)/, (id) => db().company.findUnique(byId(id))],
   [/^\/api\/masters\/products\/([^/]+)/, (id) => db().product.findUnique(byId(id))],
   [/^\/api\/masters\/warehouses\/([^/]+)/, (id) => db().warehouse.findUnique(byId(id))],
   [/^\/api\/finance\/accounts\/([^/]+)/, (id) => db().account.findUnique(byId(id))],

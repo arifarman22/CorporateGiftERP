@@ -4,7 +4,7 @@ import { Printer } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { date, Facts, humanize, Loaded, money, Panel, useApi } from "@/components/erp/kit";
-import { PrintDoc, PrintTable } from "@/components/erp/print-doc";
+import { PrintDoc, PrintTable, type PrintCompany } from "@/components/erp/print-doc";
 import { Attachments } from "@/components/erp/record-extras";
 import { usePaymentChange } from "@/components/finance/payment-change";
 import { PageContainer, PageHead } from "@/components/layout/page";
@@ -21,7 +21,7 @@ interface Payment {
   notes: string | null;
   supplier: { id: string; name: string; address: string | null; phone: string | null };
   account: { id: string; name: string } | null;
-  po: { id: string; no: string; giftOrder: { id: string; no: string } | null } | null;
+  po: { id: string; no: string; company: PrintCompany; giftOrder: { id: string; no: string } | null } | null;
 }
 
 export default function SupplierPaymentPage() {
@@ -61,6 +61,7 @@ function PaymentView({ payment: p, reload }: { payment: Payment; reload: () => v
                   ["Method", humanize(p.method)],
                   ["Date", date(p.date)],
                   ["Supplier", <Link key="s" href={`/masters/suppliers/${p.supplier.id}`} className={link}>{p.supplier.name}</Link>],
+                  ["Ordered By", p.po?.company.name],
                   ["Purchase order", p.po && <Link key="p" href={`/purchase/orders/${p.po.id}`} className={link}>{p.po.no}</Link>],
                   ["Sales order", p.po?.giftOrder && <Link key="o" href={`/gifts/orders/${p.po.giftOrder.id}`} className={link}>{p.po.giftOrder.no}</Link>],
                   ["Reference", p.reference],
@@ -74,6 +75,7 @@ function PaymentView({ payment: p, reload }: { payment: Payment; reload: () => v
         </PageContainer>
       </div>
       <PrintDoc
+        company={p.po?.company}
         title="Payment voucher"
         meta={[
           ["Voucher no.", p.no],

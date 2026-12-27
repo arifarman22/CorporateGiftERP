@@ -3,7 +3,7 @@
 import { Printer } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { PrintDoc, PrintTable } from "@/components/erp/print-doc";
+import { PrintDoc, PrintTable, type PrintCompany } from "@/components/erp/print-doc";
 import { Activities, Attachments } from "@/components/erp/record-extras";
 import { date, Facts, LineTable, Loaded, Panel, qty, Td, useApi } from "@/components/erp/kit";
 import { PageContainer, PageHead } from "@/components/layout/page";
@@ -18,7 +18,7 @@ interface Delivery {
   podRef: string | null;
   notes: string | null;
   warehouse: { name: string };
-  order: { id: string; no: string; customerPoNo: string | null; deliveryAddress: string | null; customer: { name: string; billingAddress: string | null; deliveryAddress: string | null; phone: string | null } };
+  order: { id: string; no: string; customerPoNo: string | null; deliveryAddress: string | null; company: PrintCompany; customer: { name: string; billingAddress: string | null; deliveryAddress: string | null; phone: string | null } };
   items: { id: string; qty: number; orderItem: { description: string; lineNo: number; qty: number; product: { unit: string } } }[];
 }
 
@@ -35,7 +35,7 @@ export default function DeliveryPage() {
               <PageContainer>
                 <PageHead
                   title={d.no}
-                  subtitle={`Delivery challan · ${d.order.customer.name}`}
+                  subtitle={`Delivery challan · ${d.order.customer.name} · by ${d.order.company.name}`}
                   actions={
                     <Button variant="primary" onClick={() => window.print()}>
                       <Printer aria-hidden="true" className="size-3.5" />
@@ -78,6 +78,7 @@ export default function DeliveryPage() {
               </PageContainer>
             </div>
             <PrintDoc
+              company={d.order.company}
               title="Delivery challan"
               meta={[
                 ["Challan no.", d.no],

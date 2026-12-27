@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { db, type Tx } from "@/lib/prisma/client";
+import { COMPANY_PRINT } from "@/features/masters/companies";
 import { badRequest } from "@/lib/api/errors";
 import { signerLabel, type ApprovalStage } from "@/lib/approval-levels";
 import { can, ROLE_LABELS, type Permission, type RoleName } from "@/lib/permissions";
@@ -82,18 +83,13 @@ export const DEFAULT_GIFTS: GiftsSettings = {
   defaultTerms: [
     "Validity Clause: Price is valid for only {days} days from the date of quotation.",
     "Vat-Taxes: Applicable taxes as per govt. rules will be applicable.",
-    'Payment System: All payments will be made by A/C Payee cheque in favor of "Pharma Logics".',
+    'Payment System: All payments will be made by A/C Payee cheque in favor of "{company}".',
     "Delivery Period: Within 10-15 working days from the date of received Purchase Order.",
   ].join("\n"),
 };
 
-/** Pass the transaction when reading inside one, so the read does not wait for a second connection. */
-async function read<T>(key: string, fallback: T, tx?: Tx): Promise<T> {
-  const row = await (tx ?? db()).setting.findUnique({ where: { key } });
-  return row ? { ...fallback, ...(row.value as object) } : fallback;
-}
-
-export const getCompany = (tx?: Tx) => read("company", DEFAULT_COMPANY, tx);
+/** The main one of our companies. The others are under CRM & Masters › Our Companies. */
+export const getCompany = async () => (await db().company.findFirst({ where: { isDefault: true }, ...COMPANY_PRINT })) ?? DEFAULT_COMPANY;
 
 /** Settings saved before stages could be arranged had one limit for each of the three managers. */
 interface OldLimits {
@@ -116,6 +112,7 @@ function stagesFromOldLimits(old: OldLimits): Pick<GiftsSettings, "quotationAppr
   };
 }
 
+/** Pass the transaction when reading inside one, so the read does not wait for a second connection. */
 export async function getGiftsSettings(tx?: Tx): Promise<GiftsSettings> {
   const row = await (tx ?? db()).setting.findUnique({ where: { key: "gifts" } });
   if (!row) return DEFAULT_GIFTS;
@@ -140,7 +137,7 @@ export async function saveSettings(input: { company: CompanySettings; gifts: Gif
   await checkPeople(input.gifts.poApproval, "purchase:view");
   await checkPeople(input.gifts.paymentApproval, "finance:view");
   await db().$transaction([
-    db().setting.upsert({ where: { key: "company" }, create: { key: "company", value: input.company }, update: { value: input.company } }),
+    db().company.updateMany({ where: { isDefault: true }, data: input.company }),
     db().setting.upsert({ where: { key: "gifts" }, create: { key: "gifts", value: input.gifts }, update: { value: input.gifts } }),
   ]);
   return input;

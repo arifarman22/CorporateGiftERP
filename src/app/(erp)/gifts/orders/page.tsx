@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { CompanyFilter, type CompanyName } from "@/components/erp/company-field";
 import { Bar, date, ListPage, money, NewButton, Num, Profit, Status } from "@/components/erp/kit";
 import { paymentLabel } from "@/components/gifts/payment";
 import { SelectField } from "@/components/ui/form-field";
@@ -13,6 +14,7 @@ interface Row {
   date: string;
   status: string;
   customer: { name: string };
+  company: CompanyName;
   customerPoNo: string | null;
   deliveryDate: string | null;
   total: number;
@@ -44,6 +46,7 @@ export default function OrdersPage() {
   const profit = can("profit:view");
   const [view, setView] = useState("all");
   const [route, setRoute] = useState("");
+  const [companyId, setCompanyId] = useState("");
   const today = todayIso();
   return (
     <ListPage<Row>
@@ -51,7 +54,7 @@ export default function OrdersPage() {
       subtitle="Confirmed customer orders: procurement, delivery, billing and profit per order."
       endpoint="/api/gifts/orders"
       actions={<NewButton href="/gifts/orders/new" label="New order" permission="gifts:create" />}
-      rowFilter={(r) => VIEWS[view](r) && (!route || (route === "direct") === r.direct)}
+      rowFilter={(r) => VIEWS[view](r) && (!companyId || r.company.id === companyId) && (!route || (route === "direct") === r.direct)}
       above={(rows) => (
         <div className="flex flex-wrap gap-3">
           <SelectField
@@ -78,15 +81,17 @@ export default function OrdersPage() {
             onChange={(e) => setRoute(e.target.value)}
             className="w-52"
           />
+          <CompanyFilter rows={rows} value={companyId} onChange={setCompanyId} />
         </div>
       )}
       rowHref={(r) => `/gifts/orders/${r.id}`}
       rowLabel={(r) => r.no}
-      searchText={(r) => `${r.no} ${r.customer.name} ${r.customerPoNo ?? ""} ${r.supplierPos.join(" ")} ${r.status} ${r.direct ? "direct without rfq" : "with rfq"}`}
+      searchText={(r) => `${r.no} ${r.customer.name} ${r.company.name} ${r.customerPoNo ?? ""} ${r.supplierPos.join(" ")} ${r.status} ${r.direct ? "direct without rfq" : "with rfq"}`}
       searchPlaceholder="Search order, customer or PO…"
       columns={[
         { id: "no", header: "Order", cell: (r) => <span className="flex flex-col"><span className="font-mono text-xs font-semibold">{r.no}</span><span className="text-xs text-ink-faint">{r.direct ? "Without RFQ" : "With RFQ"}</span></span>, sortValue: (r) => r.no },
         { id: "customer", header: "Customer", cell: (r) => <span className="flex flex-col"><span>{r.customer.name}</span>{r.customerPoNo && <span className="text-xs text-ink-faint">PO {r.customerPoNo}</span>}</span>, sortValue: (r) => r.customer.name },
+        { id: "company", header: "Ordered By", cell: (r) => r.company.name, sortValue: (r) => r.company.name, hideBelow: "lg" },
         { id: "delivery", header: "Delivery by", cell: (r) => (r.deliveryDate ? <span className={PENDING.includes(r.status) && r.deliveryDate.slice(0, 10) < today ? "font-medium text-danger" : ""}>{date(r.deliveryDate)}</span> : "—"), sortValue: (r) => r.deliveryDate ?? "", hideBelow: "md" },
         { id: "total", header: "Value", cell: (r) => <Num>{money(r.total)}</Num>, sortValue: (r) => r.total, className: "text-right" },
         { id: "delivered", header: "Delivered", cell: (r) => <Bar value={r.deliveredPct} label={`Purchased ${r.purchasedPct}%, received ${r.receivedPct}%, delivered ${r.deliveredPct}%`} />, sortValue: (r) => r.deliveredPct, hideBelow: "md" },

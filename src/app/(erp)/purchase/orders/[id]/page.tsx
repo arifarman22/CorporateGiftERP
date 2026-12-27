@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState } from "react";
 import { ApprovalSteps } from "@/components/approvals/approval-steps";
-import { PrintDoc, PrintTable } from "@/components/erp/print-doc";
+import { PrintDoc, PrintTable, type PrintCompany } from "@/components/erp/print-doc";
 import { ReasonDialog } from "@/components/erp/reason-dialog";
 import { Activities, Attachments } from "@/components/erp/record-extras";
 import { date, Facts, LineTable, Loaded, money, Panel, post, qty, Stat, Status, Td, useAction, useApi } from "@/components/erp/kit";
@@ -32,6 +32,7 @@ interface Po {
   notes: string | null;
   cancelReason: string | null;
   supplier: { id: string; name: string; address: string | null; phone: string | null; email: string | null; paymentTerms: string | null };
+  company: PrintCompany;
   giftOrder: { id: string; no: string; customer: { name: string } } | null;
   items: { id: string; lineNo: number; description: string; qty: number; unitCost: number; receivedQty: number; rejectedQty: number; damagedQty: number; outstandingQty: number; giftOrderItem: { description: string } | null }[];
   receipts: { id: string; no: string; date: string; supplierRef: string | null; warehouse: { name: string }; items: { qty: number; rejectedQty: number; damagedQty: number; unitCost: number }[] }[];
@@ -124,6 +125,7 @@ function PoView({ po, reload }: { po: Po; reload: () => void }) {
             <Panel>
               <Facts
                 items={[
+                  ["Ordered By", po.company.name],
                   ["Supplier", po.supplier.name],
                   ["PO date", date(po.date)],
                   ["Expected", po.expectedDate ? date(po.expectedDate) : null],
@@ -204,6 +206,7 @@ function PoView({ po, reload }: { po: Po; reload: () => void }) {
       </div>
 
       <PrintDoc
+        company={po.company}
         title="Purchase order"
         meta={[
           ["PO no.", po.no],

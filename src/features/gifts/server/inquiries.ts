@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { COMPANY_NAME, companyIdFor } from "@/features/masters/companies";
 import { notify } from "@/features/notifications/server";
 import type { Actor } from "@/lib/auth/actor";
 import { badRequest, notFound } from "@/lib/api/errors";
@@ -37,6 +38,8 @@ const itemSchema = z.object({
 
 export const inquirySchema = z.object({
   customerId: uuid,
+  /** "Ordered By": one of our companies. Left out: the main one, or not changed. */
+  companyId: optionalUuid,
   date: dateField,
   contactPerson: optionalText,
   ownerId: optionalUuid,
@@ -57,6 +60,7 @@ export async function listInquiries() {
     orderBy: { createdAt: "desc" },
     include: {
       customer: { select: { id: true, name: true } },
+      company: COMPANY_NAME,
       items: { select: { qty: true, specifications: true, ...Object.fromEntries(COST_FIELDS.map((f) => [f, true])) } },
       _count: { select: { quotations: true, samples: true } },
     },
@@ -74,6 +78,7 @@ export async function getInquiry(id: string) {
     where: { id },
     include: {
       customer: { select: { id: true, code: true, name: true, contactPerson: true, phone: true } },
+      company: COMPANY_NAME,
       items: {
         orderBy: { lineNo: "asc" },
         include: { offers: { orderBy: { createdAt: "asc" }, include: { supplier: { select: { id: true, name: true } } } } },
@@ -137,7 +142,7 @@ export async function createInquiry(input: InquiryInput, actor: Actor) {
     const no = await nextDocNo(tx, DOC.INQUIRY, input.date);
     const { items, ...header } = input;
     const inquiry = await tx.giftInquiry.create({
-      data: { ...header, ownerId: owner, ownerName: name, no, createdBy: actor.id, items: { create: items.map((item, i) => itemData(item, i + 1)) } },
+      data: { ...header, companyId: await companyIdFor(input.companyId, tx), ownerId: owner, ownerName: name, no, createdBy: actor.id, items: { create: items.map((item, i) => itemData(item, i + 1)) } },
       include: { customer: { select: { name: true } } },
     });
     await notifyAssigned(tx, actor, inquiry);
@@ -149,11 +154,14 @@ export async function createInquiry(input: InquiryInput, actor: Actor) {
 export async function updateInquiry(id: string, input: InquiryInput, actor: Actor) {
   const name = await ownerName(input.ownerId);
   return transaction(async (tx) => {
-    const current = await tx.giftInquiry.findUnique({ where: { id }, select: { status: true, ownerId: true, items: { select: { id: true } } } });
+    const current = await tx.giftInquiry.findUnique({ where: { id }, select: { status: true, ownerId: true, companyId: true, items: { select: { id: true } } } });
     if (!current) throw notFound("Inquiry");
     if (!(OPEN_STATUSES as readonly string[]).includes(current.status)) throw badRequest("This inquiry is closed and can no longer be changed.");
 
     const { items, ...header } = input;
+    const companyId = input.companyId && input.companyId !== current.companyId ? await companyIdFor(input.companyId, tx) : current.companyId;
+    // Quotations that went out keep their company; a new revision takes the new one.
+    if (companyId !== current.companyId) await tx.giftQuotation.updateMany({ where: { inquiryId: id, status: "DRAFT" }, data: { companyId } });
     const keep = new Set(items.map((i) => i.id).filter(Boolean) as string[]);
     const known = new Set(current.items.map((i) => i.id));
     await tx.giftInquiryItem.deleteMany({ where: { inquiryId: id, id: { notIn: [...keep] } } });
@@ -169,7 +177,7 @@ export async function updateInquiry(id: string, input: InquiryInput, actor: Acto
         await tx.giftInquiryItem.create({ data: { ...data, inquiryId: id } });
       }
     }
-    const inquiry = await tx.giftInquiry.update({ where: { id }, data: { ...header, ownerName: name ?? undefined }, include: { customer: { select: { name: true } } } });
+    const inquiry = await tx.giftInquiry.update({ where: { id }, data: { ...header, companyId, ownerName: name ?? undefined }, include: { customer: { select: { name: true } } } });
     if (inquiry.ownerId !== current.ownerId) await notifyAssigned(tx, actor, inquiry);
     return inquiry;
   });

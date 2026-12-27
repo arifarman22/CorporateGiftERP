@@ -59,6 +59,7 @@ interface Order {
   vatPct: number;
   notes: string | null;
   customer: { id: string; code: string; name: string; creditDays: number; phone: string | null };
+  company: { id: string; code: string; name: string };
   inquiry: { id: string; no: string } | null;
   quotation: { id: string; no: string; revision: number } | null;
   items: OrderLine[];
@@ -242,6 +243,7 @@ function OrderView({ order: o, reload }: { order: Order; reload: () => void }) {
           <Facts
             items={[
               ["Customer", <Link key="c" href={`/masters/customers/${o.customer.id}`} className="text-accent-strong hover:underline">{o.customer.name}</Link>],
+              ["Ordered By", o.company.name],
               ["Order date", date(o.date)],
               ["Assigned employee", o.ownerName],
               ["Released", o.releasedAt ? `${date(o.releasedAt)} · ${o.releasedBy}` : "Not yet"],

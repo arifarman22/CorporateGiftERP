@@ -2,7 +2,7 @@
 
 import { Mail, MapPin, Phone } from "lucide-react";
 import type { ReactNode } from "react";
-import { useCompany } from "@/components/erp/print-doc";
+import type { PrintCompany } from "@/components/erp/print-doc";
 import { cn } from "@/lib/cn";
 import { takaInWords } from "@/lib/amount-words";
 import { round2 } from "@/lib/money";
@@ -16,6 +16,7 @@ interface PrintedQuotation {
   vatPct: number;
   aitPct: number;
   terms: string | null;
+  company: PrintCompany;
   customer: { name: string; billingAddress: string | null };
   items: { id: string; lineNo: number; description: string; details: string | null; photo: string | null; qty: number; unitPrice: number }[];
   totals: { total: number };
@@ -23,10 +24,10 @@ interface PrintedQuotation {
 
 const bdt = (v: number) => v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-/** CG-QT-26-00003 rev 1 → PL/QTD/2026/003-R1. */
-export function quotationId(no: string, revision: number) {
+/** CG-QT-26-00003 rev 1 → PL/QTD/2026/003-R1, with the short code of the company. */
+export function quotationId(no: string, revision: number, code = "PL") {
   const [, year, serial] = /-(\d{2})-(\d+)$/.exec(no) ?? [];
-  return `${year ? `PL/QTD/20${year}/${String(Number(serial)).padStart(3, "0")}` : no}${revision ? `-R${revision}` : ""}`;
+  return `${year ? `${code}/QTD/20${year}/${String(Number(serial)).padStart(3, "0")}` : no}${revision ? `-R${revision}` : ""}`;
 }
 
 /** "17th day of December,2026" with the ending raised. */
@@ -55,18 +56,24 @@ function printedPrices(q: PrintedQuotation) {
   return { lines, sum, less: round2(sum - q.totals.total) };
 }
 
-/** Company quotation on the letterhead: hidden on screen, printed instead of the page. */
+/** Quotation on the letterhead of its company: hidden on screen, printed instead of the page. */
 export function QuotationPrint({ q }: { q: PrintedQuotation }) {
-  const company = useCompany()?.company;
+  const { company } = q;
+  // The drawn letterhead is that of the main company; the others have their logo, or just their name.
+  const letterhead = company.logoUrl ?? (company.isDefault ? "/brand/letterhead.svg" : null);
   const { lines, sum, less } = printedPrices(q);
   const days = q.validUntil ? Math.round((Date.parse(q.validUntil) - Date.parse(q.date)) / 86_400_000) : null;
-  const terms = (q.terms ?? "").replaceAll("{days}", days === null ? "15" : String(days)).split("\n").map((l) => l.trim().replace(/^\d+[.)]\s*/, "")).filter(Boolean);
+  const terms = (q.terms ?? "").replaceAll("{days}", days === null ? "15" : String(days)).replaceAll("{company}", company.name).split("\n").map((l) => l.trim().replace(/^\d+[.)]\s*/, "")).filter(Boolean);
   const taxes = [q.vatPct > 0 && "VAT", q.aitPct > 0 && "AIT"].filter(Boolean).join(" & ");
-  const address = (company?.registeredAddress ?? company?.address ?? "").split("\n").filter(Boolean);
+  const address = (company.registeredAddress ?? company.address ?? "").split("\n").filter(Boolean);
   return (
     <div className="quotation-print hidden min-h-[297mm] flex-col bg-white pt-[7mm] pb-[9mm] font-[Calibri,Carlito,Arial,sans-serif] text-[14px] leading-[1.35] text-black [print-color-adjust:exact] print:flex">
-      {/* eslint-disable-next-line @next/next/no-img-element -- printed at once; the optimizer cannot help an SVG */}
-      <img src="/brand/letterhead.svg" alt="Pharma Logics" className="ml-[6mm] w-[61mm] self-start" />
+      {letterhead ? (
+        // eslint-disable-next-line @next/next/no-img-element -- printed at once; the optimizer cannot help an SVG or a private upload
+        <img src={letterhead} alt={company.name} className="ml-[6mm] max-h-[30mm] w-[61mm] self-start object-contain object-left" />
+      ) : (
+        <p className="ml-[8.5mm] text-[30px] leading-tight font-bold">{company.name}</p>
+      )}
       <div className="mt-[7mm] mr-[4.5mm] ml-[8.5mm] flex items-start justify-between gap-6">
         <div className="max-w-[90mm]">
           <p className="mb-2 font-[Arial,sans-serif] font-bold">To,</p>
@@ -78,14 +85,14 @@ export function QuotationPrint({ q }: { q: PrintedQuotation }) {
           <p>
             Date: <LongDate value={q.date} />
           </p>
-          <p>ID: {quotationId(q.no, q.revision)}</p>
+          <p>ID: {quotationId(q.no, q.revision, company.code)}</p>
         </div>
       </div>
       <Gap className="max-h-[25mm]" />
 
       <div className="relative mx-[4.5mm]">
         {/* eslint-disable-next-line @next/next/no-img-element -- as above */}
-        <img src="/brand/letterhead.svg" alt="" className="absolute top-[62%] left-[53%] w-[142mm] max-w-none -translate-x-1/2 -translate-y-1/2 opacity-15" />
+        {letterhead && <img src={letterhead} alt="" className="absolute top-[62%] left-[53%] w-[142mm] max-w-none -translate-x-1/2 -translate-y-1/2 opacity-15" />}
         <table className="relative w-full border-collapse text-[13px]">
           <thead className="font-[Arial,sans-serif]">
             <tr className="h-[17mm] text-center font-bold">
@@ -146,16 +153,16 @@ export function QuotationPrint({ q }: { q: PrintedQuotation }) {
       <div className="mx-[9.5mm] break-inside-avoid font-[Arial,sans-serif]">
         <p>Thanking You,</p>
         <p>Operation Team</p>
-        <p className="font-bold">{company?.name ?? "Pharma Logics"}</p>
+        <p className="font-bold">{company.name}</p>
       </div>
 
       <div className="mt-auto break-inside-avoid pt-6">
         <p className="text-center font-[Arial,sans-serif] text-[15.5px]">Note: This is computer generate copy no need any seal or signature</p>
         <div className="mt-[6mm] flex items-start justify-between border-t-[2.5px] border-black pt-1 pr-[4mm] pl-[8.5mm]">
           <div className="flex flex-col pt-1 text-[18px] leading-[1.38]">
-            {company?.phone && <Contact icon={<Phone />}>{company.phone}</Contact>}
-            {company?.email && <Contact icon={<Mail />}>{company.email}</Contact>}
-            {company?.address && <Contact icon={<MapPin />}>{company.address}</Contact>}
+            {company.phone && <Contact icon={<Phone />}>{company.phone}</Contact>}
+            {company.email && <Contact icon={<Mail />}>{company.email}</Contact>}
+            {company.address && <Contact icon={<MapPin />}>{company.address}</Contact>}
           </div>
           {address.length > 0 && (
             <div className="text-[16.5px] leading-[1.25]">

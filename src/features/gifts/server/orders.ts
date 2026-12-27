@@ -3,6 +3,7 @@ import { getGiftsSettings } from "@/features/admin/settings";
 import { assertMaySign, cancelApproval } from "@/features/approvals/server";
 import { overheadShares } from "@/features/finance/order-results";
 import { applyOrderAdvances, createReceipt, PAYMENT_METHODS } from "@/features/finance/server";
+import { COMPANY_NAME, COMPANY_PRINT, companyIdFor } from "@/features/masters/companies";
 import { notify } from "@/features/notifications/server";
 import { createPurchaseOrderTx } from "@/features/purchase/server";
 import { ACC, moneyAccount, post } from "@/lib/accounting";
@@ -21,6 +22,7 @@ import { amount, dateField, optionalDate, optionalText, optionalUuid, positiveQt
 
 const ORDER_INCLUDE = {
   customer: { select: { id: true, code: true, name: true, billingAddress: true, deliveryAddress: true, phone: true, creditDays: true } },
+  company: COMPANY_NAME,
   inquiry: { select: { id: true, no: true } },
   quotation: { select: { id: true, no: true, revision: true } },
   items: {
@@ -264,6 +266,7 @@ export async function listOrders() {
         date: order.date,
         status: order.status,
         customer: order.customer,
+        company: order.company,
         /** Entered without inquiry and quotation. */
         direct: !order.quotationId,
         customerPoNo: order.customerPoNo,
@@ -385,6 +388,7 @@ export const orderUpdateSchema = z.object({
   notes: optionalText,
   /** Left out: not changed. */
   ownerId: uuid.optional(),
+  companyId: uuid.optional(),
   vatPct: z.coerce.number().min(0).max(100).optional(),
   aitPct: z.coerce.number().min(0).max(99).optional(),
 });
@@ -396,12 +400,18 @@ async function ownerOf(ownerId: string, client: Tx = db()) {
 }
 
 export async function updateOrder(id: string, input: z.infer<typeof orderUpdateSchema>) {
-  const order = await db().giftOrder.findUnique({ where: { id }, select: { status: true, customerId: true, customerPoNo: true, vatPct: true, ownerId: true, _count: { select: { invoices: { where: { status: { not: "CANCELLED" } } } } } } });
+  const order = await db().giftOrder.findUnique({ where: { id }, select: { status: true, customerId: true, customerPoNo: true, vatPct: true, ownerId: true, companyId: true, company: { select: { name: true } }, _count: { select: { invoices: { where: { status: { not: "CANCELLED" } } }, purchaseOrders: { where: { status: { not: "CANCELLED" } } }, deliveries: true, advances: true } } } });
   if (!order) throw notFound("Order");
   if (!isOpen(order.status)) throw badRequest("This order is closed.");
   if (input.customerPoNo !== order.customerPoNo) await assertNewPo(db(), order.customerId, input.customerPoNo, id);
   // Invoices of one order must not carry different VAT rates.
   if (input.vatPct !== undefined && input.vatPct !== num(order.vatPct) && order._count.invoices > 0) throw badRequest("This order is already invoiced, so its VAT can no longer be changed. Cancel the invoice first.");
+  if (input.companyId && input.companyId !== order.companyId) {
+    await companyIdFor(input.companyId);
+    // These documents are already in the name of the first company.
+    const made = [order._count.purchaseOrders && "purchase orders", order._count.deliveries && "challans", order._count.invoices && "invoices", order._count.advances && "advances"].filter(Boolean);
+    if (made.length) throw badRequest(`This order already has ${made.join(", ")} in the name of ${order.company.name}, so its company can no longer be changed.`);
+  }
   const owner = input.ownerId && input.ownerId !== order.ownerId ? await ownerOf(input.ownerId) : {};
   return db().giftOrder.update({ where: { id }, data: { ...input, ...owner } });
 }
@@ -419,6 +429,8 @@ export async function productFor(tx: Tx, item: { productId: string | null; descr
 
 export const directOrderSchema = z.object({
   customerId: uuid,
+  /** "Ordered By": one of our companies. Left out: the main one. */
+  companyId: optionalUuid,
   date: dateField,
   /** Left out: the person entering it. */
   ownerId: optionalUuid,
@@ -451,6 +463,7 @@ export function createDirectOrder(input: z.infer<typeof directOrderSchema>, acto
     const order = await tx.giftOrder.create({
       data: {
         ...header,
+        companyId: await companyIdFor(input.companyId, tx),
         ...(await ownerOf(input.ownerId ?? actor.id, tx)),
         no: await nextDocNo(tx, DOC.ORDER, input.date),
         deliveryAddress: input.deliveryAddress ?? customer.deliveryAddress,
@@ -546,7 +559,7 @@ export async function receiveAdvance(orderId: string, input: z.infer<typeof orde
   if (!isOpen(order.status)) throw badRequest("This order is closed.");
   const { toPay } = invoiceState(order);
   if (input.amount > toPay + 0.009) throw badRequest(`Only ${toPay.toFixed(2)} of this order is still to be paid.`);
-  return createReceipt({ ...input, customerId: order.customerId, giftOrderId: orderId, allocations: [] }, actor);
+  return createReceipt({ ...input, customerId: order.customerId, companyId: order.companyId, giftOrderId: orderId, allocations: [] }, actor);
 }
 
 export const orderStatusSchema = z.object({ status: z.enum(["CLOSED", "CANCELLED", "REOPEN"]), reason: optionalText });
@@ -638,6 +651,7 @@ async function orderPurchaseTx(tx: Tx, orderId: string, input: z.infer<typeof or
       date: input.date,
       expectedDate: input.expectedDate,
       notes: input.notes,
+      companyId: order.companyId,
       giftOrderId: orderId,
       items: lines.map((line) => {
         const item = byId.get(line.orderItemId);
@@ -822,7 +836,7 @@ export async function getDelivery(id: string) {
     where: { id },
     include: {
       warehouse: { select: { name: true } },
-      order: { select: { id: true, no: true, customerPoNo: true, deliveryAddress: true, customer: { select: { name: true, billingAddress: true, deliveryAddress: true, phone: true } } } },
+      order: { select: { id: true, no: true, customerPoNo: true, deliveryAddress: true, company: COMPANY_PRINT, customer: { select: { name: true, billingAddress: true, deliveryAddress: true, phone: true } } } },
       items: { include: { orderItem: { select: { description: true, lineNo: true, qty: true, product: { select: { unit: true } } } } } },
     },
   });
@@ -833,7 +847,7 @@ export async function getDelivery(id: string) {
 export function listDeliveries() {
   return db().giftDelivery.findMany({
     orderBy: { createdAt: "desc" },
-    include: { order: { select: { id: true, no: true, customer: { select: { name: true } } } }, warehouse: { select: { name: true } }, items: { select: { qty: true } } },
+    include: { order: { select: { id: true, no: true, company: COMPANY_NAME, customer: { select: { name: true } } } }, warehouse: { select: { name: true } }, items: { select: { qty: true } } },
   });
 }
 
@@ -904,7 +918,7 @@ async function createInvoiceTx(tx: Tx, orderId: string, input: z.infer<typeof in
   const dueDate = input.dueDate ?? new Date(input.date.getTime() + (order.creditDays ?? order.customer.creditDays) * 86_400_000);
   const no = await nextDocNo(tx, DOC.INVOICE, input.date);
   const invoice = await tx.giftInvoice.create({
-    data: { no, date: input.date, dueDate, orderId, customerId: order.customerId, subtotal, discount, vatPct, vatAmount, total, notes: input.notes, createdBy: actor.id, items: { create: items } },
+    data: { no, date: input.date, dueDate, orderId, customerId: order.customerId, companyId: order.companyId, subtotal, discount, vatPct, vatAmount, total, notes: input.notes, createdBy: actor.id, items: { create: items } },
   });
   if (extra) {
     await recordApproval(tx, actor, { entityType: "GIFT_INVOICE", entityId: invoice.id, action: `Extra discount ${round2(discount - agreed).toFixed(2)}`, decision: "APPROVED", reason: input.discountReason });

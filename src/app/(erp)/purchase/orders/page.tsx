@@ -3,6 +3,7 @@
 import { Plus, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { chosenCompany, CompanyField, CompanyFilter, type CompanyName } from "@/components/erp/company-field";
 import { Bar, date, LineTable, ListPage, money, Num, post, Status, Td, useAction } from "@/components/erp/kit";
 import { options, useLookups } from "@/components/erp/lookups";
 import { Button } from "@/components/ui/button";
@@ -20,6 +21,7 @@ interface Row {
   expectedDate: string | null;
   status: string;
   supplier: { name: string };
+  company: CompanyName;
   giftOrder: { id: string; no: string; customerPoNo: string | null } | null;
   total: number;
   paid: number;
@@ -30,6 +32,7 @@ interface Row {
 export default function PurchaseOrdersPage() {
   const { can } = useSession();
   const [creating, setCreating] = useState(false);
+  const [companyId, setCompanyId] = useState("");
   const today = todayIso();
   return (
     <>
@@ -45,14 +48,17 @@ export default function PurchaseOrdersPage() {
             </Button>
           )
         }
+        rowFilter={(r) => !companyId || r.company.id === companyId}
+        above={(rows) => <CompanyFilter rows={rows} value={companyId} onChange={setCompanyId} />}
         rowHref={(r) => `/purchase/orders/${r.id}`}
         rowLabel={(r) => r.no}
-        searchText={(r) => `${r.no} ${r.supplier.name} ${r.giftOrder?.no ?? ""} ${r.giftOrder?.customerPoNo ?? ""} ${r.status}`}
+        searchText={(r) => `${r.no} ${r.supplier.name} ${r.company.name} ${r.giftOrder?.no ?? ""} ${r.giftOrder?.customerPoNo ?? ""} ${r.status}`}
         searchPlaceholder="Search PO, order or supplier…"
         columns={[
           { id: "no", header: "PO", cell: (r) => <span className="font-mono text-xs font-semibold">{r.no}</span>, sortValue: (r) => r.no },
           { id: "date", header: "Date", cell: (r) => date(r.date), sortValue: (r) => r.date, hideBelow: "sm" },
           { id: "supplier", header: "Supplier", cell: (r) => r.supplier.name, sortValue: (r) => r.supplier.name },
+          { id: "company", header: "Ordered By", cell: (r) => r.company.name, sortValue: (r) => r.company.name, hideBelow: "lg" },
           { id: "for", header: "For", cell: (r) => (r.giftOrder ? <span className="flex flex-col"><span className="font-mono text-xs">{r.giftOrder.no}</span>{r.giftOrder.customerPoNo && <span className="text-xs text-ink-faint">PO {r.giftOrder.customerPoNo}</span>}</span> : <span className="text-ink-faint">Stock</span>), hideBelow: "md" },
           { id: "expected", header: "Expected", cell: (r) => (r.expectedDate ? <span className={["ORDERED", "PARTIALLY_RECEIVED"].includes(r.status) && r.expectedDate.slice(0, 10) < today ? "font-medium text-danger" : ""}>{date(r.expectedDate)}</span> : "—"), sortValue: (r) => r.expectedDate ?? "", hideBelow: "md" },
           { id: "total", header: "Value", cell: (r) => <Num>{money(r.total)}</Num>, sortValue: (r) => r.total, className: "text-right" },
@@ -71,7 +77,7 @@ function StockPoDialog({ onClose }: { onClose: () => void }) {
   const lookups = useLookups();
   const router = useRouter();
   const { pending, act } = useAction();
-  const [f, setF] = useState({ supplierId: "", date: todayIso(), expectedDate: "", notes: "" });
+  const [f, setF] = useState({ supplierId: "", companyId: "", date: todayIso(), expectedDate: "", notes: "" });
   const [items, setItems] = useState([{ productId: "", description: "", qty: "1", unitCost: "0" }]);
   const setItem = (i: number, p: Partial<(typeof items)[number]>) => setItems((rows) => rows.map((r, j) => (j === i ? { ...r, ...p } : r)));
   const total = items.reduce((t, i) => t + (Number(i.qty) || 0) * (Number(i.unitCost) || 0), 0);
@@ -84,7 +90,7 @@ function StockPoDialog({ onClose }: { onClose: () => void }) {
       onClose={onClose}
       onSubmit={async (e) => {
         e.preventDefault();
-        const po = await act("save", () => post<{ id: string }>("/api/purchase/orders", { ...f, expectedDate: f.expectedDate || null, items }), "Purchase order created");
+        const po = await act("save", () => post<{ id: string }>("/api/purchase/orders", { ...f, companyId: chosenCompany(lookups, f.companyId), expectedDate: f.expectedDate || null, items }), "Purchase order created");
         if (po) router.push(`/purchase/orders/${po.id}`);
       }}
       footer={
@@ -99,9 +105,10 @@ function StockPoDialog({ onClose }: { onClose: () => void }) {
       <div className="flex flex-col gap-4">
         <FieldGrid className="lg:grid-cols-3">
           <SearchSelectField label="Supplier" required value={f.supplierId} options={[{ value: "", label: "Choose a supplier" }, ...options(lookups?.suppliers)]} onChange={(e) => setF({ ...f, supplierId: e.target.value })} />
+          <CompanyField lookups={lookups} value={f.companyId} hint="The PO is made in its name" onChange={(id) => setF((x) => ({ ...x, companyId: id }))} />
           <TextField label="PO date" type="date" required value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
           <TextField label="Expected" type="date" value={f.expectedDate} onChange={(e) => setF({ ...f, expectedDate: e.target.value })} />
-          <TextAreaField label="Notes" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} rows={1} className="lg:col-span-3" />
+          <TextAreaField label="Notes" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} rows={1} className="lg:col-span-2" />
         </FieldGrid>
         <LineTable head={["Material Name *", "Description *", "Qty *", "Unit cost *", ""]}>
           {items.map((it, i) => (

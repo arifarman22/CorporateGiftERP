@@ -128,6 +128,7 @@ const mastersWorkspace: Workspace = {
         { label: "Customers", href: "/masters/customers", keywords: ["crm", "client"] },
         { label: "Suppliers", href: "/masters/suppliers", keywords: ["vendor"] },
         { label: "Gift Catalogue", href: "/masters/products", keywords: ["product", "item", "sku"] },
+        { label: "Our Companies", href: "/masters/companies", description: "Whose name is on the PO, challan and invoice", keywords: ["ordered by", "letterhead", "logo", "pharma logics"] },
       ],
     },
   ],

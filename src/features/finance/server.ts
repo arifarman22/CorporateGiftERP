@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Business } from "@/generated/prisma/client";
+import { COMPANY_NAME, COMPANY_PRINT, companyIdFor } from "@/features/masters/companies";
 import { notify } from "@/features/notifications/server";
 import { ACC, MONEY_ACCOUNTS, moneyAccount, post, reverse, versionedId } from "@/lib/accounting";
 import { badRequest, notFound } from "@/lib/api/errors";
@@ -35,7 +36,7 @@ function openAmount(inv: { total: unknown; status: string; allocations: { amount
 export async function listInvoices() {
   const rows = await db().giftInvoice.findMany({
     orderBy: { createdAt: "desc" },
-    include: { customer: { select: { id: true, name: true } }, order: { select: { id: true, no: true } }, allocations: { select: { amount: true } }, creditNotes: { select: { total: true } } },
+    include: { customer: { select: { id: true, name: true } }, company: COMPANY_NAME, order: { select: { id: true, no: true } }, allocations: { select: { amount: true } }, creditNotes: { select: { total: true } } },
   });
   return rows.map(({ allocations, creditNotes, ...inv }) => ({
     ...inv,
@@ -63,6 +64,7 @@ export async function getInvoice(id: string) {
     where: { id },
     include: {
       customer: true,
+      company: COMPANY_PRINT,
       order: { select: { id: true, no: true, customerPoNo: true } },
       items: { include: { orderItem: { select: { lineNo: true, product: { select: { unit: true } } } } } },
       allocations: { orderBy: { date: "asc" }, include: { receipt: { select: { id: true, no: true, method: true, reference: true } } } },
@@ -110,6 +112,8 @@ export const PAYMENT_METHODS = ["CASH", "BANK", "MOBILE_BANKING", "CHEQUE"] as c
 
 export const receiptSchema = z.object({
   customerId: uuid,
+  /** Our company that received it. Left out: that of the invoices or the order, else the main one. */
+  companyId: optionalUuid,
   date: dateField,
   amount: z.coerce.number().positive("Enter the amount"),
   method: z.enum(PAYMENT_METHODS),
@@ -141,19 +145,25 @@ export function createReceipt(input: z.infer<typeof receiptSchema>, actor: Actor
     const applied = round2(allocations.reduce((t, a) => t + a.amount, 0));
     if (applied > input.amount + 0.009) throw badRequest("More is applied to invoices than was received.");
     if (new Set(allocations.map((a) => a.invoiceId)).size !== allocations.length) throw badRequest("An invoice appears twice.");
-    for (const a of allocations) await checkAllocation(tx, input.customerId, a.invoiceId, a.amount);
+    // One receipt is from one of our companies, so everything it pays belongs to that company.
+    const companies = new Set<string>();
+    for (const a of allocations) companies.add((await checkAllocation(tx, input.customerId, a.invoiceId, a.amount)).companyId);
 
     if (input.giftOrderId) {
-      const order = await tx.giftOrder.findUnique({ where: { id: input.giftOrderId }, select: { customerId: true, status: true } });
+      const order = await tx.giftOrder.findUnique({ where: { id: input.giftOrderId }, select: { customerId: true, status: true, companyId: true } });
       if (!order || order.customerId !== input.customerId) throw badRequest("This sales order does not belong to the customer.");
       if (order.status === "CANCELLED") throw badRequest("This order is cancelled.");
+      companies.add(order.companyId);
     }
+    const companyId = input.companyId ?? [...companies][0] ?? (await companyIdFor(null, tx));
+    if (!companies.size) await companyIdFor(companyId, tx);
+    if ([...companies].some((c) => c !== companyId)) throw badRequest("These invoices belong to different companies of ours. Record one receipt for each company.");
 
     const no = await nextDocNo(tx, DOC.RECEIPT, input.date);
     const { allocations: _a, ...data } = input;
     const account = await moneyAccount(tx, input.accountId, input.method);
     const receipt = await tx.customerReceipt.create({
-      data: { ...data, accountId: account.id, no, business: "CORPORATE_GIFTS", createdBy: actor.id, allocations: { create: allocations.map((a) => ({ ...a, date: input.date, createdBy: actor.id })) } },
+      data: { ...data, companyId, accountId: account.id, no, business: "CORPORATE_GIFTS", createdBy: actor.id, allocations: { create: allocations.map((a) => ({ ...a, date: input.date, createdBy: actor.id })) } },
     });
     const advance = round2(input.amount - applied);
     await postReceipt(tx, receipt, account.code, applied, actor);
@@ -224,7 +234,8 @@ export async function applyAdvanceTx(tx: Tx, input: z.infer<typeof applyAdvanceS
   if (!receipt) throw notFound("Receipt");
   const unapplied = round2(num(receipt.amount) - receipt.allocations.reduce((t, a) => t + num(a.amount), 0));
   if (input.amount > unapplied + 0.009) throw badRequest(`Only ${unapplied.toFixed(2)} of this receipt is unapplied.`);
-  await checkAllocation(tx, receipt.customerId, input.invoiceId, input.amount);
+  const invoice = await checkAllocation(tx, receipt.customerId, input.invoiceId, input.amount);
+  if (invoice.companyId !== receipt.companyId) throw badRequest(`Receipt ${receipt.no} and invoice ${invoice.no} belong to different companies of ours.`);
   const allocation = await tx.receiptAllocation.create({ data: { receiptId: receipt.id, invoiceId: input.invoiceId, amount: input.amount, date: input.date, createdBy: actor.id } });
   await post(tx, {
     date: input.date,
@@ -247,7 +258,7 @@ export async function listReceipts(business?: Business) {
   const rows = await db().customerReceipt.findMany({
     where: { business },
     orderBy: { createdAt: "desc" },
-    include: { customer: { select: { id: true, name: true } }, account: { select: { id: true, code: true, name: true } }, allocations: { select: { amount: true, invoice: { select: { id: true, no: true } } } } },
+    include: { customer: { select: { id: true, name: true } }, company: COMPANY_NAME, account: { select: { id: true, code: true, name: true } }, allocations: { select: { amount: true, invoice: { select: { id: true, no: true } } } } },
   });
   return rows.map(({ allocations, ...r }) => {
     const applied = round2(allocations.reduce((t, a) => t + num(a.amount), 0));
@@ -261,6 +272,7 @@ export async function getReceipt(id: string) {
     where: { id },
     include: {
       customer: { select: { id: true, name: true, billingAddress: true, phone: true } },
+      company: COMPANY_PRINT,
       account: { select: { id: true, code: true, name: true } },
       giftOrder: { select: { id: true, no: true } },
       allocations: { orderBy: { date: "asc" }, select: { id: true, date: true, amount: true, invoice: { select: { id: true, no: true, total: true, order: { select: { no: true, customerPoNo: true } } } } } },
@@ -277,14 +289,14 @@ export async function customerOpenItems(customerId: string) {
     db().giftInvoice.findMany({
       where: { customerId, status: { in: ["UNPAID", "PARTIALLY_PAID"] } },
       orderBy: { date: "asc" },
-      include: { allocations: { select: { amount: true } }, creditNotes: { select: { total: true } } },
+      include: { company: COMPANY_NAME, allocations: { select: { amount: true } }, creditNotes: { select: { total: true } } },
     }),
-    db().customerReceipt.findMany({ where: { customerId }, orderBy: { date: "asc" }, include: { allocations: { select: { amount: true } } } }),
+    db().customerReceipt.findMany({ where: { customerId }, orderBy: { date: "asc" }, include: { company: COMPANY_NAME, allocations: { select: { amount: true } } } }),
   ]);
   return {
-    invoices: invoices.map((i) => ({ id: i.id, no: i.no, date: i.date, dueDate: i.dueDate, total: num(i.total), outstanding: openAmount(i) })),
+    invoices: invoices.map((i) => ({ id: i.id, no: i.no, company: i.company, date: i.date, dueDate: i.dueDate, total: num(i.total), outstanding: openAmount(i) })),
     advances: receipts
-      .map((r) => ({ id: r.id, no: r.no, date: r.date, unapplied: round2(num(r.amount) - r.allocations.reduce((t, a) => t + num(a.amount), 0)) }))
+      .map((r) => ({ id: r.id, no: r.no, company: r.company, date: r.date, unapplied: round2(num(r.amount) - r.allocations.reduce((t, a) => t + num(a.amount), 0)) }))
       .filter((r) => r.unapplied > 0.009),
   };
 }
@@ -583,14 +595,22 @@ function bucketOf(daysOverdue: number) {
   return 4;
 }
 
-/** Customer receivable aging by due date, net of advances held. */
-export async function receivableAging(asOf: Date, business?: Business) {
+/** Advances still held per customer, of one of our companies (the ledger is not split by company). */
+async function advancesOfCompany(asOf: Date, companyId: string, business?: Business) {
+  const receipts = await db().customerReceipt.findMany({ where: { companyId, business, date: { lte: asOf } }, select: { customerId: true, amount: true, allocations: { where: { date: { lte: asOf } }, select: { amount: true } } } });
+  const held = new Map<string, number>();
+  for (const r of receipts) held.set(r.customerId, round2((held.get(r.customerId) ?? 0) + num(r.amount) - r.allocations.reduce((t, a) => t + num(a.amount), 0)));
+  return [...held].map(([partyId, credit]) => ({ partyId, _sum: { credit, debit: 0 } }));
+}
+
+/** Customer receivable aging by due date, net of advances held; for all our companies or one. */
+export async function receivableAging(asOf: Date, business?: Business, companyId?: string) {
   // Gift invoices are the only sales invoices so far; they belong to Corporate Gifts.
   const invoices = business && business !== "CORPORATE_GIFTS" ? [] : await db().giftInvoice.findMany({
-    where: { status: { in: ["UNPAID", "PARTIALLY_PAID"] }, date: { lte: asOf } },
+    where: { status: { in: ["UNPAID", "PARTIALLY_PAID"] }, date: { lte: asOf }, companyId },
     include: { customer: { select: { id: true, name: true } }, allocations: { select: { amount: true } }, creditNotes: { select: { total: true } } },
   });
-  const advances = await db().journalLine.groupBy({ by: ["partyId"], where: { business, account: { code: ACC.CUSTOMER_ADVANCES }, entry: { date: { lte: asOf } } }, _sum: { debit: true, credit: true } });
+  const advances = companyId ? await advancesOfCompany(asOf, companyId, business) : await db().journalLine.groupBy({ by: ["partyId"], where: { business, account: { code: ACC.CUSTOMER_ADVANCES }, entry: { date: { lte: asOf } } }, _sum: { debit: true, credit: true } });
   const rows = new Map<string, { id: string; name: string; buckets: number[]; total: number; advance: number }>();
   for (const inv of invoices) {
     const open = openAmount(inv);

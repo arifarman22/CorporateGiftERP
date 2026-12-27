@@ -10,7 +10,8 @@ const ORDER_COST_KEYS = new Set(["profit", "estUnitCost", "estSampleCost", "sour
 
 function strip(value: unknown, keys: Set<string>): unknown {
   if (Array.isArray(value)) return value.map((v) => strip(v, keys));
-  if (value && typeof value === "object" && !(value instanceof Date)) {
+  // Only plain records: a Decimal or Date is a value and must reach the response as it is.
+  if (value && typeof value === "object" && [Object.prototype, null].includes(Object.getPrototypeOf(value))) {
     return Object.fromEntries(Object.entries(value).filter(([k]) => !keys.has(k)).map(([k, v]) => [k, strip(v, keys)]));
   }
   return value;

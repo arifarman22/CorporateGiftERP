@@ -14,6 +14,7 @@ interface Row {
   followUpDate: string | null;
   occasion: string | null;
   customer: { name: string };
+  company: { name: string };
   itemCount: number;
   estCost: number;
   missingSpecs: number;
@@ -41,11 +42,12 @@ export default function InquiriesPage() {
       )}
       rowHref={(r) => `/gifts/inquiries/${r.id}`}
       rowLabel={(r) => r.no}
-      searchText={(r) => `${r.no} ${r.customer.name} ${r.occasion ?? ""} ${r.ownerName ?? ""} ${r.status}`}
+      searchText={(r) => `${r.no} ${r.customer.name} ${r.company.name} ${r.occasion ?? ""} ${r.ownerName ?? ""} ${r.status}`}
       columns={[
         { id: "no", header: "Inquiry", cell: (r) => <span className="font-mono text-xs font-semibold">{r.no}</span>, sortValue: (r) => r.no },
         { id: "date", header: "Date", cell: (r) => date(r.date), sortValue: (r) => r.date, hideBelow: "sm" },
         { id: "customer", header: "Customer", cell: (r) => <span className="flex flex-col"><span>{r.customer.name}</span>{r.occasion && <span className="text-xs text-ink-faint">{r.occasion}</span>}</span>, sortValue: (r) => r.customer.name },
+        { id: "company", header: "Ordered By", cell: (r) => r.company.name, sortValue: (r) => r.company.name, hideBelow: "lg" },
         { id: "owner", header: "Employee", cell: (r) => r.ownerName ?? "—", sortValue: (r) => r.ownerName ?? "", hideBelow: "md" },
         {
           id: "due",

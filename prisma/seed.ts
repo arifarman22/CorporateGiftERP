@@ -49,7 +49,8 @@ export async function seed(prisma: PrismaClient, admin: { phone: string; passwor
     });
   }
   await prisma.warehouse.upsert({ where: { code: "MAIN" }, create: { code: "MAIN", name: "Main warehouse" }, update: {} });
-  await prisma.setting.upsert({ where: { key: "company" }, create: { key: "company", value: DEFAULT_COMPANY }, update: {} });
+  // The migration makes the main company; this is for a database set up without it.
+  if (!(await prisma.company.findFirst({ where: { isDefault: true } }))) await prisma.company.create({ data: { ...DEFAULT_COMPANY, code: "PL", isDefault: true } });
   await prisma.setting.upsert({ where: { key: "gifts" }, create: { key: "gifts", value: DEFAULT_GIFTS }, update: {} });
   const existing = await prisma.user.findUnique({ where: { phone: admin.phone } });
   if (!existing) {

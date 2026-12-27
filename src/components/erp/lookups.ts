@@ -9,6 +9,8 @@ export interface Lookups {
   products: { id: string; sku: string; name: string; unit: string; standardCost: number; sellingPrice: number }[];
   warehouses: { id: string; code: string; name: string }[];
   users: { id: string; name: string }[];
+  /** Our own companies, the main one first. */
+  companies: { id: string; code: string; name: string }[];
   /** Cash, bank and mobile accounts. */
   moneyAccounts: { id: string; code: string; name: string; accountNo: string | null; /** null: the user may not see it. */ balance: number | null }[];
 }

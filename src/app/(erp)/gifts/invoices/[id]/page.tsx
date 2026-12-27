@@ -4,7 +4,7 @@ import { Ban, Printer, ReceiptText, Undo2 } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState } from "react";
-import { PrintDoc, PrintTable } from "@/components/erp/print-doc";
+import { PrintDoc, PrintTable, type PrintCompany } from "@/components/erp/print-doc";
 import { ReasonDialog } from "@/components/erp/reason-dialog";
 import { Activities, Attachments } from "@/components/erp/record-extras";
 import { date, Facts, LineTable, Loaded, money, Panel, pct, post, qty, Stat, Status, Td, useAction, useApi } from "@/components/erp/kit";
@@ -31,6 +31,7 @@ interface Invoice {
   notes: string | null;
   cancelReason: string | null;
   customer: { id: string; name: string; billingAddress: string | null; binNo: string | null; phone: string | null };
+  company: PrintCompany;
   order: { id: string; no: string; customerPoNo: string | null };
   items: { id: string; orderItemId: string; description: string; qty: number; unitPrice: number; amount: number; orderItem: { lineNo: number; product: { unit: string } } }[];
   allocations: { id: string; date: string; amount: number; receipt: { id: string; no: string; method: string; reference: string | null } }[];
@@ -62,7 +63,7 @@ function InvoiceView({ inv, reload }: { inv: Invoice; reload: () => void }) {
           <PageHead
             title={inv.no}
             indicator={<Status status={inv.status} />}
-            subtitle={`${inv.customer.name} · order ${inv.order.no}`}
+            subtitle={`${inv.customer.name} · by ${inv.company.name} · order ${inv.order.no}`}
             actions={
               <>
                 <Button onClick={() => window.print()}>
@@ -190,6 +191,7 @@ function InvoiceView({ inv, reload }: { inv: Invoice; reload: () => void }) {
       </div>
 
       <PrintDoc
+        company={inv.company}
         title="Invoice"
         meta={[
           ["Invoice no.", inv.no],

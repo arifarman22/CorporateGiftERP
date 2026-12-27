@@ -247,6 +247,32 @@ model Customer {
   creditNotes     GiftCreditNote[]
 }
 
+/// One of our own companies. The one chosen on an inquiry or order issues its documents.
+model Company {
+  id                String            @id @default(uuid())
+  /// Short form in quotation numbers: PL/QTD/2026/001.
+  code              String            @unique
+  name              String
+  address           String?
+  /// Second address in the footer of the quotation.
+  registeredAddress String?
+  phone             String?
+  email             String?
+  binNo             String?
+  logoUrl           String?
+  /// The main company: edited in Settings too, and used where nothing was chosen.
+  isDefault         Boolean           @default(false)
+  isActive          Boolean           @default(true)
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+  inquiries         GiftInquiry[]
+  quotations        GiftQuotation[]
+  orders            GiftOrder[]
+  purchaseOrders    PurchaseOrder[]
+  invoices          GiftInvoice[]
+  receipts          CustomerReceipt[]
+}
+
 model CustomerContact {
   id          String   @id @default(uuid())
   customerId  String
@@ -481,6 +507,8 @@ model CustomerReceipt {
   no          String              @unique
   date        DateTime            @db.Date
   customerId  String
+  /// Our company that received the money; it pays only this company's invoices.
+  companyId   String
   /// Advance for this order; applied to its invoices by itself.
   giftOrderId String?
   business    Business
@@ -495,6 +523,7 @@ model CustomerReceipt {
   createdBy   String?
   createdAt   DateTime            @default(now())
   customer    Customer            @relation(fields: [customerId], references: [id])
+  company     Company             @relation(fields: [companyId], references: [id])
   giftOrder   GiftOrder?          @relation(fields: [giftOrderId], references: [id])
   account     Account?            @relation(fields: [accountId], references: [id])
   allocations ReceiptAllocation[]
@@ -573,6 +602,8 @@ model PurchaseOrder {
   business     Business
   date         DateTime            @db.Date
   supplierId   String
+  /// Our company that buys: that of the sales order.
+  companyId    String
   giftOrderId  String?
   expectedDate DateTime?           @db.Date
   status       PurchaseOrderStatus @default(ORDERED)
@@ -583,6 +614,7 @@ model PurchaseOrder {
   createdAt    DateTime            @default(now())
   updatedAt    DateTime            @updatedAt
   supplier     Supplier            @relation(fields: [supplierId], references: [id])
+  company      Company             @relation(fields: [companyId], references: [id])
   giftOrder    GiftOrder?          @relation(fields: [giftOrderId], references: [id])
   items        PurchaseOrderItem[]
   receipts     GoodsReceipt[]
@@ -679,6 +711,8 @@ model GiftInquiry {
   no            String            @unique
   date          DateTime          @db.Date
   customerId    String
+  /// "Ordered By": our company that handles it.
+  companyId     String
   contactPerson String?
   /// Owner (sales person) responsible for the inquiry.
   ownerId       String?
@@ -698,6 +732,7 @@ model GiftInquiry {
   createdAt     DateTime          @default(now())
   updatedAt     DateTime          @updatedAt
   customer      Customer          @relation(fields: [customerId], references: [id])
+  company       Company           @relation(fields: [companyId], references: [id])
   items         GiftInquiryItem[]
   quotations    GiftQuotation[]
   samples       GiftSample[]
@@ -780,6 +815,7 @@ model GiftQuotation {
   revision      Int                 @default(0)
   inquiryId     String
   customerId    String
+  companyId     String
   date          DateTime            @db.Date
   validUntil    DateTime?           @db.Date
   status        GiftQuotationStatus @default(DRAFT)
@@ -797,6 +833,7 @@ model GiftQuotation {
   updatedAt     DateTime            @updatedAt
   inquiry       GiftInquiry         @relation(fields: [inquiryId], references: [id])
   customer      Customer            @relation(fields: [customerId], references: [id])
+  company       Company             @relation(fields: [companyId], references: [id])
   items         GiftQuotationItem[]
   order         GiftOrder?
 
@@ -882,6 +919,8 @@ model GiftOrder {
   no                 String             @unique
   date               DateTime           @db.Date
   customerId         String
+  /// "Ordered By": our company that sells, buys and bills it.
+  companyId          String
   inquiryId          String?
   /// Empty = direct order, entered without inquiry and quotation.
   quotationId        String?            @unique
@@ -911,6 +950,7 @@ model GiftOrder {
   createdAt          DateTime           @default(now())
   updatedAt          DateTime           @updatedAt
   customer           Customer           @relation(fields: [customerId], references: [id])
+  company            Company            @relation(fields: [companyId], references: [id])
   inquiry            GiftInquiry?       @relation(fields: [inquiryId], references: [id])
   quotation          GiftQuotation?     @relation(fields: [quotationId], references: [id])
   items              GiftOrderItem[]
@@ -1022,6 +1062,7 @@ model GiftInvoice {
   dueDate      DateTime?           @db.Date
   orderId      String
   customerId   String
+  companyId    String
   subtotal     Decimal             @db.Decimal(18, 2)
   discount     Decimal             @default(0) @db.Decimal(18, 2)
   vatPct       Decimal             @default(0) @db.Decimal(5, 2)
@@ -1035,6 +1076,7 @@ model GiftInvoice {
   updatedAt    DateTime            @updatedAt
   order        GiftOrder           @relation(fields: [orderId], references: [id])
   customer     Customer            @relation(fields: [customerId], references: [id])
+  company      Company             @relation(fields: [companyId], references: [id])
   items        GiftInvoiceItem[]
   allocations  ReceiptAllocation[]
   creditNotes  GiftCreditNote[]

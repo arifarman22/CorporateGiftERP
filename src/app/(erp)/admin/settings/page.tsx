@@ -45,7 +45,7 @@ function SettingsForm({ initial }: { initial: Settings }) {
       />
       <form id="settings-form" className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); save(); }}>
         <RequiredNote />
-        <Panel title="Company (printed on quotations, challans, invoices and POs)">
+        <Panel title="Main company (the others are under CRM & Masters › Our Companies)">
           <FieldGrid className="lg:grid-cols-3">
             <TextField label="Company name" required value={c.name} onChange={(e) => setC({ ...c, name: e.target.value })} />
             <TextField label="Phone" value={c.phone} onChange={(e) => setC({ ...c, phone: e.target.value })} />
@@ -62,7 +62,7 @@ function SettingsForm({ initial }: { initial: Settings }) {
             <TextField label="Default VAT %" required {...NUMBER} inputMode="decimal" value={g.defaultVatPct} onChange={(e) => setG({ ...g, defaultVatPct: e.target.value })} />
             <TextField label="Quotation validity (days)" required {...POSITIVE} inputMode="numeric" value={g.quotationValidityDays} onChange={(e) => setG({ ...g, quotationValidityDays: e.target.value })} />
             <TextField label="Income tax customers keep back (AIT) %" required {...NUMBER} inputMode="decimal" value={g.aitPct} onChange={(e) => setG({ ...g, aitPct: e.target.value })} hint="Used to forecast what customers will really pay" />
-            <TextAreaField label="Terms and conditions on quotations" hint="One condition per line; they are numbered when printed. {days} becomes the days the price is valid. Each quotation can still change them" value={g.defaultTerms} onChange={(e) => setG({ ...g, defaultTerms: e.target.value })} rows={8} className="lg:col-span-3" />
+            <TextAreaField label="Terms and conditions on quotations" hint="One condition per line; they are numbered when printed. {days} becomes the days the price is valid, {company} the name of our company on the quotation. Each quotation can still change them" value={g.defaultTerms} onChange={(e) => setG({ ...g, defaultTerms: e.target.value })} rows={8} className="lg:col-span-3" />
           </FieldGrid>
         </Panel>
         <Panel title="Automatic documents">

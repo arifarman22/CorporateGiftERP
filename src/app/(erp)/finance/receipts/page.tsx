@@ -3,6 +3,7 @@
 import { Link2, Plus } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
+import { chosenCompany, CompanyField, type CompanyName } from "@/components/erp/company-field";
 import { date, humanize, LineTable, ListPage, money, Num, post, Td, useAction } from "@/components/erp/kit";
 import { options, useLookups, usualAccount } from "@/components/erp/lookups";
 import { MoneyFields } from "@/components/erp/money-fields";
@@ -27,11 +28,12 @@ interface Row {
   applied: number;
   unapplied: number;
   customer: { id: string; name: string };
+  company: CompanyName;
   invoices: { id: string; no: string }[];
 }
 interface OpenItems {
-  invoices: { id: string; no: string; date: string; dueDate: string | null; total: number; outstanding: number }[];
-  advances: { id: string; no: string; date: string; unapplied: number }[];
+  invoices: { id: string; no: string; company: CompanyName; date: string; dueDate: string | null; total: number; outstanding: number }[];
+  advances: { id: string; no: string; company: CompanyName; date: string; unapplied: number }[];
 }
 
 function useOpenItems(customerId: string, version = 0) {
@@ -74,11 +76,12 @@ export default function ReceiptsPage() {
       }
       rowHref={(r) => `/finance/receipts/${r.id}`}
       rowLabel={(r) => r.no}
-      searchText={(r) => `${r.no} ${r.customer.name} ${r.reference ?? ""} ${r.invoices.map((i) => i.no).join(" ")}`}
+      searchText={(r) => `${r.no} ${r.customer.name} ${r.company.name} ${r.reference ?? ""} ${r.invoices.map((i) => i.no).join(" ")}`}
       columns={[
         { id: "no", header: "Receipt", cell: (r) => <span className="font-mono text-xs font-semibold">{r.no}</span>, sortValue: (r) => r.no },
         { id: "date", header: "Date", cell: (r) => date(r.date), sortValue: (r) => r.date },
         { id: "customer", header: "Customer", cell: (r) => r.customer.name, sortValue: (r) => r.customer.name },
+        { id: "company", header: "Received by", cell: (r) => r.company.name, sortValue: (r) => r.company.name, hideBelow: "lg" },
         { id: "method", header: "Method", cell: (r) => `${humanize(r.method)}${r.reference ? ` · ${r.reference}` : ""}`, hideBelow: "md" },
         { id: "account", header: "Into account", cell: (r) => r.account?.name ?? "—", sortValue: (r) => r.account?.name ?? "", hideBelow: "md" },
         { id: "invoices", header: "Applied to", cell: (r) => <span className="font-mono text-xs text-ink-muted">{r.invoices.map((i) => i.no).join(", ") || "—"}</span>, hideBelow: "lg" },
@@ -93,9 +96,15 @@ export default function ReceiptsPage() {
 function ReceiptDialog({ customerId: initialCustomer, invoiceId, onClose }: { customerId: string; invoiceId: string; onClose: (saved: boolean) => void }) {
   const lookups = useLookups();
   const { pending, act } = useAction();
-  const [f, setF] = useState({ customerId: initialCustomer, date: todayIso(), amount: "", method: "BANK", accountId: "", reference: "", notes: "" });
+  const [f, setF] = useState({ customerId: initialCustomer, companyId: "", date: todayIso(), amount: "", method: "BANK", accountId: "", reference: "", notes: "" });
   const [files, setFiles] = useState<File[]>([]);
-  const open = useOpenItems(f.customerId);
+  const items = useOpenItems(f.customerId);
+  // One receipt is for one of our companies: that of the invoice we came from, or the only one with open invoices.
+  const billing = [...new Set(items?.invoices.map((i) => i.company.id))];
+  const from = items?.invoices.find((i) => i.id === invoiceId)?.company.id;
+  const companyId = chosenCompany(lookups, f.companyId || from || (billing.length === 1 ? billing[0] : ""));
+  const open = items && { ...items, invoices: items.invoices.filter((i) => i.company.id === companyId) };
+  const elsewhere = (items?.invoices.length ?? 0) - (open?.invoices.length ?? 0);
   /** The split as typed; null = by itself, for whatever amount is entered. */
   const [typed, setAlloc] = useState<Record<string, string> | null>(null);
   const amount = Number(f.amount) || 0;
@@ -128,7 +137,7 @@ function ReceiptDialog({ customerId: initialCustomer, invoiceId, onClose }: { cu
         const saved = await act("save", async () => {
           if (!open) throw new Error("The open invoices are still loading. Try again in a moment.");
           if (tooMuch) throw new Error(`You applied ${money(applied)} to the invoices, but only ${money(amount)} was received. Lower the split or choose "Apply oldest first".`);
-          return post<{ id: string; no: string }>("/api/finance/receipts", { ...f, accountId: f.accountId || usualAccount(lookups, f.method), allocations });
+          return post<{ id: string; no: string }>("/api/finance/receipts", { ...f, companyId, accountId: f.accountId || usualAccount(lookups, f.method), allocations });
         });
         if (!saved) return;
         await act("save", () => uploadFiles("CUSTOMER_RECEIPT", saved.id, files), `Receipt ${saved.no} recorded`);
@@ -145,7 +154,8 @@ function ReceiptDialog({ customerId: initialCustomer, invoiceId, onClose }: { cu
     >
       <div className="flex flex-col gap-4">
         <FieldGrid className="lg:grid-cols-3">
-          <SearchSelectField label="Customer" required value={f.customerId} options={[{ value: "", label: "Choose a customer" }, ...options(lookups?.customers)]} onChange={(e) => { setF({ ...f, customerId: e.target.value }); setAlloc(null); }} />
+          <SearchSelectField label="Customer" required value={f.customerId} options={[{ value: "", label: "Choose a customer" }, ...options(lookups?.customers)]} onChange={(e) => { setF({ ...f, customerId: e.target.value, companyId: "" }); setAlloc(null); }} />
+          <CompanyField label="Received by (our company)" hint="Its open invoices are shown below" lookups={lookups} value={companyId} onChange={(id) => { setF((x) => ({ ...x, companyId: id })); setAlloc(null); }} />
           <TextField label="Date" type="date" required value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
           <TextField label="Amount received (BDT)" required {...POSITIVE} inputMode="decimal" value={f.amount} onChange={(e) => { setF({ ...f, amount: e.target.value }); setAlloc(null); }} hint="Any amount: part, full or more. More is held as an advance" />
           <MoneyFields direction="in" lookups={lookups} value={f} amount={f.amount} onChange={(v) => setF({ ...f, ...v })} />
@@ -163,6 +173,8 @@ function ReceiptDialog({ customerId: initialCustomer, invoiceId, onClose }: { cu
             </div>
             {!open ? (
               <p className="text-[13px] text-ink-faint">Loading open invoices…</p>
+            ) : !companyId ? (
+              <p className="text-[13px] text-ink-faint">Choose which of our companies received the money to see its open invoices.</p>
             ) : open.invoices.length === 0 ? (
               <p className="text-[13px] text-ink-faint">No open invoices. The whole amount is held as an advance.</p>
             ) : (
@@ -180,6 +192,7 @@ function ReceiptDialog({ customerId: initialCustomer, invoiceId, onClose }: { cu
                 ))}
               </LineTable>
             )}
+            {companyId && elsewhere > 0 && <p className="text-[13px] text-warning">{elsewhere} more open invoice{elsewhere === 1 ? " belongs" : "s belong"} to another of our companies. Record a separate receipt for {elsewhere === 1 ? "it" : "them"}.</p>}
             <p role={tooMuch ? "alert" : undefined} className={tooMuch ? "text-[13px] text-danger" : "text-[13px] text-ink-muted"}>
               {tooMuch ? `Applied ${money(applied)}, which is more than the ${money(amount)} received.` : `Applied ${money(applied)} · held as advance ${money(Math.max(0, amount - applied))}`}
             </p>
@@ -197,6 +210,9 @@ function ApplyDialog({ onClose }: { onClose: (saved: boolean) => void }) {
   const [customerId, setCustomerId] = useState("");
   const open = useOpenItems(customerId);
   const [f, setF] = useState({ receiptId: "", invoiceId: "", amount: "", date: todayIso() });
+  // An advance pays only the invoices of the company that received it.
+  const receivedBy = open?.advances.find((a) => a.id === f.receiptId)?.company.id;
+  const invoices = (open?.invoices ?? []).filter((i) => !receivedBy || i.company.id === receivedBy);
   return (
     <Dialog
       open
@@ -218,8 +234,8 @@ function ApplyDialog({ onClose }: { onClose: (saved: boolean) => void }) {
     >
       <FieldGrid>
         <SearchSelectField label="Customer" required value={customerId} options={[{ value: "", label: "Choose a customer" }, ...options(lookups?.customers)]} onChange={(e) => { setCustomerId(e.target.value); setF({ ...f, receiptId: "", invoiceId: "" }); }} className="md:col-span-2" />
-        <SelectField label="Advance" required value={f.receiptId} options={[{ value: "", label: open?.advances.length ? "Choose" : "No advances" }, ...(open?.advances ?? []).map((a) => ({ value: a.id, label: `${a.no} · ${money(a.unapplied)}` }))]} onChange={(e) => setF({ ...f, receiptId: e.target.value })} />
-        <SelectField label="Invoice" required value={f.invoiceId} options={[{ value: "", label: open?.invoices.length ? "Choose" : "No open invoices" }, ...(open?.invoices ?? []).map((i) => ({ value: i.id, label: `${i.no} · open ${money(i.outstanding)}` }))]} onChange={(e) => setF({ ...f, invoiceId: e.target.value })} />
+        <SelectField label="Advance" required value={f.receiptId} options={[{ value: "", label: open?.advances.length ? "Choose" : "No advances" }, ...(open?.advances ?? []).map((a) => ({ value: a.id, label: `${a.no} · ${a.company.name} · ${money(a.unapplied)}` }))]} onChange={(e) => setF({ ...f, receiptId: e.target.value, invoiceId: "" })} />
+        <SelectField label="Invoice" required value={f.invoiceId} options={[{ value: "", label: invoices.length ? "Choose" : "No open invoices" }, ...invoices.map((i) => ({ value: i.id, label: `${i.no} · ${i.company.name} · open ${money(i.outstanding)}` }))]} onChange={(e) => setF({ ...f, invoiceId: e.target.value })} />
         <TextField label="Amount" required {...POSITIVE} inputMode="decimal" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} />
         <TextField label="Date" type="date" required value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
       </FieldGrid>

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { getGiftsSettings } from "@/features/admin/settings";
 import { approvalOf, assertMaySign, cancelApproval, decideApproval, openApproval, resolveStages } from "@/features/approvals/server";
+import { COMPANY_NAME, COMPANY_PRINT } from "@/features/masters/companies";
 import { notify } from "@/features/notifications/server";
 import { badRequest, notFound } from "@/lib/api/errors";
 import { quotationStagesFor } from "@/lib/approval-levels";
@@ -38,7 +39,7 @@ export async function listQuotations() {
   await expireOverdue();
   const rows = await db().giftQuotation.findMany({
     orderBy: [{ date: "desc" }, { no: "desc" }, { revision: "desc" }],
-    include: { customer: { select: { id: true, name: true } }, inquiry: { select: { id: true, no: true } }, items: { select: { qty: true, unitPrice: true, unitCost: true } } },
+    include: { customer: { select: { id: true, name: true } }, company: COMPANY_NAME, inquiry: { select: { id: true, no: true } }, items: { select: { qty: true, unitPrice: true, unitCost: true } } },
   });
   return rows.map(({ items, ...q }) => ({ ...q, ...quotationTotals({ ...q, items }) }));
 }
@@ -49,6 +50,7 @@ export async function getQuotation(id: string) {
     where: { id },
     include: {
       customer: true,
+      company: COMPANY_PRINT,
       inquiry: { select: { id: true, no: true, contactPerson: true, occasion: true } },
       items: { orderBy: { lineNo: "asc" } },
       order: { select: { id: true, no: true } },
@@ -107,6 +109,7 @@ export async function createQuotationFromInquiry(inquiryId: string, input: z.inf
         no: await nextDocNo(tx, DOC.QUOTATION, date),
         inquiryId,
         customerId: inquiry.customerId,
+        companyId: inquiry.companyId,
         date,
         validUntil: new Date(date.getTime() + settings.quotationValidityDays * 86_400_000),
         pricingMethod: input.pricingMethod,
@@ -204,19 +207,20 @@ const REVISABLE = ["PENDING_APPROVAL", "APPROVED", "SENT", "REJECTED", "EXPIRED"
 /** New revision (same number, revision + 1) as a draft; the old version is kept as Superseded. */
 export async function reviseQuotation(id: string, actor: Actor) {
   return transaction(async (tx) => {
-    const q = await tx.giftQuotation.findUnique({ where: { id }, include: { items: true } });
+    const q = await tx.giftQuotation.findUnique({ where: { id }, include: { items: true, inquiry: { select: { companyId: true } } } });
     if (!q) throw notFound("Quotation");
     if (!REVISABLE.includes(q.status)) throw badRequest("A draft can be edited directly; accepted and superseded versions cannot be revised.");
     const latest = await tx.giftQuotation.findFirst({ where: { no: q.no }, orderBy: { revision: "desc" }, select: { revision: true } });
     if (latest && latest.revision !== q.revision) throw badRequest("A newer revision already exists.");
     await tx.giftQuotation.update({ where: { id }, data: { status: "SUPERSEDED" } });
     await cancelApproval(tx, { entityType: "GIFT_QUOTATION", entityId: id });
-    const { id: _id, items, createdAt: _c, updatedAt: _u, status: _s, approvedBy: _a, revision, ...rest } = q;
+    const { id: _id, items, inquiry, createdAt: _c, updatedAt: _u, status: _s, approvedBy: _a, revision, ...rest } = q;
     const date = today();
     const { quotationValidityDays } = await getGiftsSettings(tx);
     return tx.giftQuotation.create({
       data: {
         ...rest,
+        companyId: inquiry.companyId,
         revision: revision + 1,
         date,
         validUntil: new Date(date.getTime() + quotationValidityDays * 86_400_000),
@@ -311,6 +315,7 @@ export async function acceptQuotation(id: string, input: z.infer<typeof acceptSc
         no: await nextDocNo(tx, DOC.ORDER, date),
         date,
         customerId: q.customerId,
+        companyId: q.companyId,
         inquiryId: q.inquiryId,
         quotationId: q.id,
         ownerId: q.inquiry.ownerId,

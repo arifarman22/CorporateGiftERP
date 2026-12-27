@@ -3,6 +3,7 @@ import type { Business } from "@/generated/prisma/client";
 import { getGiftsSettings } from "@/features/admin/settings";
 import { assertReleased } from "@/lib/order-release";
 import { approvalOf, cancelApproval, decideApproval, openApproval, type ReleaseStage, resolveStages } from "@/features/approvals/server";
+import { COMPANY_NAME, COMPANY_PRINT, companyIdFor } from "@/features/masters/companies";
 import { notify } from "@/features/notifications/server";
 import { ACC, moneyAccount, post, versionedId } from "@/lib/accounting";
 import { AppError, badRequest, notFound } from "@/lib/api/errors";
@@ -21,6 +22,8 @@ export const poSchema = z.object({
   supplierId: uuid,
   date: dateField,
   expectedDate: optionalDate,
+  /** Our company that buys. For a sales order always its own; left out: the main one. */
+  companyId: optionalUuid,
   giftOrderId: optionalUuid,
   notes: optionalText,
   items: z
@@ -39,6 +42,7 @@ export async function listPurchaseOrders(business?: Business) {
     orderBy: { createdAt: "desc" },
     include: {
       supplier: { select: { id: true, name: true } },
+      company: COMPANY_NAME,
       giftOrder: { select: { id: true, no: true, customerPoNo: true } },
       items: { select: { qty: true, unitCost: true, receiptItems: { select: { qty: true, unitCost: true } } } },
       payments: { select: { amount: true } },
@@ -57,6 +61,7 @@ export async function getPurchaseOrder(id: string) {
     where: { id },
     include: {
       supplier: true,
+      company: COMPANY_PRINT,
       giftOrder: { select: { id: true, no: true, customer: { select: { name: true } } } },
       items: {
         orderBy: { lineNo: "asc" },
@@ -90,11 +95,13 @@ export async function getPurchaseOrder(id: string) {
  * (`drafted`) always waits for the release by purchasing.
  */
 export async function createPurchaseOrderTx(tx: Tx, input: PoInput, actor: Actor, drafted = false) {
+  let companyId: string;
   if (input.giftOrderId) {
-    const order = await tx.giftOrder.findUnique({ where: { id: input.giftOrderId }, select: { releasedAt: true } });
+    const order = await tx.giftOrder.findUnique({ where: { id: input.giftOrderId }, select: { releasedAt: true, companyId: true } });
     if (!order) throw notFound("Order");
     assertReleased(order);
-  }
+    companyId = order.companyId;
+  } else companyId = await companyIdFor(input.companyId, tx);
   const total = poTotal(input.items);
   const stages = await resolveStages(purchaseStagesFor((await getGiftsSettings(tx)).poApproval, total), tx);
   const release: ReleaseStage = { name: "Release", role: drafted ? "PROCUREMENT_OFFICER" : (actor.role as RoleName), userId: drafted ? null : actor.id, userName: drafted ? null : actor.name, limit: null, release: true };
@@ -105,6 +112,7 @@ export async function createPurchaseOrderTx(tx: Tx, input: PoInput, actor: Actor
       business: "CORPORATE_GIFTS",
       date: input.date,
       supplierId: input.supplierId,
+      companyId,
       giftOrderId: input.giftOrderId,
       expectedDate: input.expectedDate,
       notes: input.notes,
@@ -334,7 +342,7 @@ export function postSupplierPayment(tx: Tx, payment: { id: string; no: string; v
 }
 
 export async function getSupplierPayment(id: string) {
-  const payment = await db().supplierPayment.findUnique({ where: { id }, include: { supplier: { select: { id: true, name: true, address: true, phone: true } }, account: { select: { id: true, code: true, name: true } }, po: { select: { id: true, no: true, giftOrder: { select: { id: true, no: true } } } } } });
+  const payment = await db().supplierPayment.findUnique({ where: { id }, include: { supplier: { select: { id: true, name: true, address: true, phone: true } }, account: { select: { id: true, code: true, name: true } }, po: { select: { id: true, no: true, company: COMPANY_PRINT, giftOrder: { select: { id: true, no: true } } } } } });
   if (!payment) throw notFound("Payment");
   return payment;
 }

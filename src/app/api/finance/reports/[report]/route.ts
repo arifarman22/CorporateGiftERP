@@ -11,7 +11,7 @@ type Ctx = { params: Promise<{ report: string }> };
  * GET /api/finance/reports/<report>?from=&to=
  * For the business picked in the navbar (or &business=); profit-loss always shows every business.
  * trial-balance, profit-loss, balance-sheet, cash-flow, receivables, payables,
- * ledger (&accountId=&partyId=)
+ * ledger (&accountId=&partyId=); receivables also for one of our companies (&companyId=)
  */
 export const GET = apiHandler("finance:view", async (request, { params }: Ctx) => {
   const url = new URL(request.url);
@@ -27,8 +27,10 @@ export const GET = apiHandler("finance:view", async (request, { params }: Ctx) =
       return ok({ ...(await balanceSheet(period.to, business)), orders: await orderResults(period.to, business) });
     case "cash-flow":
       return ok(await cashFlow({ ...period, business }));
-    case "receivables":
-      return ok(await receivableAging(period.to, business));
+    case "receivables": {
+      const companyId = url.searchParams.get("companyId");
+      return ok(await receivableAging(period.to, business, companyId ? parseId(companyId, "Company") : undefined));
+    }
     case "payables":
       return ok(await payableAging(period.to, business));
     case "ledger": {

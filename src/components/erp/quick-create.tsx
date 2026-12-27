@@ -27,6 +27,12 @@ const KINDS = {
     may: ["masters:create"] as Permission[],
     fields: [{ key: "name", label: "Name", required: true }, { key: "contactPerson", label: "Contact person" }, { key: "phone", label: "Phone", type: "tel" }, { key: "address", label: "Address", rows: 2 }] as Field[],
   },
+  company: {
+    title: "New company",
+    path: "/api/masters/companies",
+    may: ["masters:create"] as Permission[],
+    fields: [{ key: "name", label: "Company name", required: true }, { key: "phone", label: "Phone", type: "tel" }, { key: "email", label: "Email", type: "email" }, { key: "binNo", label: "BIN (VAT registration)" }, { key: "address", label: "Address", rows: 2, hint: "Printed on its documents. Add the logo later under Our Companies" }] as Field[],
+  },
   account: {
     title: "New bank account",
     path: "/api/finance/money",
@@ -45,7 +51,7 @@ const KINDS = {
   },
 };
 
-/** Puts a "+" beside a picker to add a missing warehouse, supplier, bank account or employee without leaving the form. */
+/** Puts a "+" beside a picker to add a missing warehouse, supplier, company of ours, bank account or employee without leaving the form. */
 export function WithCreate({ kind, onCreated, children }: { kind: keyof typeof KINDS; onCreated: (id: string) => void; children: ReactNode }) {
   const { can } = useSession();
   const [open, setOpen] = useState(false);

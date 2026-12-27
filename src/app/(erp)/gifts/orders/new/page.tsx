@@ -3,6 +3,7 @@
 import { Plus, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { CompanyField, chosenCompany } from "@/components/erp/company-field";
 import { LineTable, Loaded, money, Panel, post, Td, useAction, useApi } from "@/components/erp/kit";
 import { options, useLookups } from "@/components/erp/lookups";
 import { WithCreate } from "@/components/erp/quick-create";
@@ -31,7 +32,7 @@ function DirectOrderForm({ rates }: { rates: Rates }) {
   const router = useRouter();
   const { user } = useSession();
   const { pending, act } = useAction();
-  const [f, setF] = useState({ customerId: "", ownerId: user?.id ?? "", date: todayIso(), customerPoNo: "", customerPoDate: "", deliveryDate: "", billSubmissionDate: "", creditDays: "", deliveryAddress: "", paymentTerms: "", notes: "", discount: "0", vatPct: String(rates.defaultVatPct), aitPct: String(rates.aitPct) });
+  const [f, setF] = useState({ customerId: "", companyId: "", ownerId: user?.id ?? "", date: todayIso(), customerPoNo: "", customerPoDate: "", deliveryDate: "", billSubmissionDate: "", creditDays: "", deliveryAddress: "", paymentTerms: "", notes: "", discount: "0", vatPct: String(rates.defaultVatPct), aitPct: String(rates.aitPct) });
   const set = (p: Partial<typeof f>) => setF((x) => ({ ...x, ...p }));
   const [items, setItems] = useState([blankLine]);
   const setItem = (i: number, p: Partial<typeof blankLine>) => setItems((rows) => rows.map((r, j) => (j === i ? { ...r, ...p } : r)));
@@ -44,7 +45,7 @@ function DirectOrderForm({ rates }: { rates: Rates }) {
 
   async function save(release = false) {
     if (!formComplete("direct-order-form")) return;
-    const body = { ...f, creditDays: f.creditDays === "" ? null : f.creditDays, discount: f.discount || 0, vatPct: f.vatPct || 0, aitPct: f.aitPct || 0, items };
+    const body = { ...f, companyId: chosenCompany(lookups, f.companyId), creditDays: f.creditDays === "" ? null : f.creditDays, discount: f.discount || 0, vatPct: f.vatPct || 0, aitPct: f.aitPct || 0, items };
     const order = await act(release ? "release" : "save", () => post<{ id: string }>("/api/gifts/orders", body), release ? undefined : "Sales order created. It waits for release");
     if (!order) return;
     // If only the release fails, the order is saved and can be released from its own page.
@@ -87,6 +88,7 @@ function DirectOrderForm({ rates }: { rates: Rates }) {
                 set({ customerId: e.target.value, creditDays: c ? String(c.creditDays) : "", deliveryAddress: c?.deliveryAddress ?? "" });
               }}
             />
+            <CompanyField lookups={lookups} value={f.companyId} onChange={(companyId) => set({ companyId })} />
             <WithCreate kind="employee" onCreated={(ownerId) => set({ ownerId })}>
               <SearchSelectField label="Assign employee" required value={f.ownerId} options={[{ value: "", label: "Choose an employee" }, ...options(lookups?.users)]} onChange={(e) => set({ ownerId: e.target.value })} />
             </WithCreate>

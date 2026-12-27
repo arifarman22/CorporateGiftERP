@@ -16,6 +16,8 @@ import pg from "pg";
 
 const FORMAT = "pharma-logics-backup/1";
 const MIGRATIONS = "_prisma_migrations";
+/** The migrations put our companies in: a new database holds them before anything is entered. */
+const FROM_MIGRATIONS = "Company";
 const BATCH_BYTES = 4 * 1024 * 1024;
 const BATCH_ROWS = 500;
 
@@ -151,10 +153,12 @@ export async function restoreBackup(url: string, file: string, key: Buffer): Pro
   try {
     await client.query("BEGIN");
     const tables = await tablesOf(client);
-    for (const t of tables) {
+    for (const t of tables.filter((t) => t.name !== FROM_MIGRATIONS)) {
       const { rowCount } = await client.query(`SELECT 1 FROM ${q(t.name)} LIMIT 1`);
       if (rowCount) throw new Error(`The target database is not empty (${t.name} has rows). Restore only into a new database.`);
     }
+    // Nothing else is in the database, so these are untouched; those of the backup take their place.
+    if (tables.some((t) => t.name === FROM_MIGRATIONS)) await client.query(`DELETE FROM ${q(FROM_MIGRATIONS)}`);
     let totals: Totals | undefined;
     let current = "";
     let batch: string[] = [];

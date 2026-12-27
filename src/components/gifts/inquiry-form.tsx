@@ -3,6 +3,7 @@
 import { Plus, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { CompanyField, chosenCompany } from "@/components/erp/company-field";
 import { Facts, money, Panel, post, put, useAction } from "@/components/erp/kit";
 import { options, useLookups } from "@/components/erp/lookups";
 import { WithCreate } from "@/components/erp/quick-create";
@@ -43,6 +44,9 @@ export type ItemDraft = {
 
 export interface InquiryDraft {
   customerId: string;
+  /** "Ordered By": one of our companies. */
+  companyId: string;
+  company?: { id: string; code: string; name: string };
   date: string;
   contactPerson: string;
   ownerId: string;
@@ -67,6 +71,8 @@ export function draftOf(inq: Record<string, unknown> & { items: Record<string, u
   const s = (v: unknown) => (v === null || v === undefined ? "" : String(v));
   return {
     customerId: s(inq.customerId),
+    companyId: s(inq.companyId),
+    company: inq.company as InquiryDraft["company"],
     date: toDateInput(inq.date as string),
     contactPerson: s(inq.contactPerson),
     ownerId: s(inq.ownerId),
@@ -96,13 +102,14 @@ export function InquiryForm({ id, initial, title, onDone }: { id?: string; initi
   const router = useRouter();
   const { user } = useSession();
   const { pending, act } = useAction();
-  const [form, setForm] = useState<InquiryDraft>(initial ?? { customerId: "", date: todayIso(), contactPerson: "", ownerId: user?.id ?? "", dueDate: "", requiredBy: "", followUpDate: "", occasion: "", budget: "", notes: "", items: [blankItem()] });
+  const [form, setForm] = useState<InquiryDraft>(initial ?? { customerId: "", companyId: "", date: todayIso(), contactPerson: "", ownerId: user?.id ?? "", dueDate: "", requiredBy: "", followUpDate: "", occasion: "", budget: "", notes: "", items: [blankItem()] });
   const set = (patch: Partial<InquiryDraft>) => setForm((f) => ({ ...f, ...patch }));
   const setItem = (index: number, patch: Partial<ItemDraft>) => setForm((f) => ({ ...f, items: f.items.map((it, i) => (i === index ? withVat({ ...it, ...patch }) : it)) }));
 
   async function save() {
     if (!formComplete("inquiry-form")) return;
-    const body = { ...form, budget: form.budget || null, items: form.items.map(({ hasOffers: _h, ...i }) => i) };
+    const { company: _c, ...header } = form;
+    const body = { ...header, companyId: chosenCompany(lookups, form.companyId), budget: form.budget || null, items: form.items.map(({ hasOffers: _h, ...i }) => i) };
     const saved = await act("save", () => (id ? put<{ id: string }>(`/api/gifts/inquiries/${id}`, body) : post<{ id: string }>("/api/gifts/inquiries", body)), id ? "Inquiry saved" : "Inquiry created");
     if (saved) {
       if (onDone) onDone(true);
@@ -148,6 +155,7 @@ export function InquiryForm({ id, initial, title, onDone }: { id?: string; initi
                 set({ customerId: e.target.value, contactPerson: form.contactPerson || c?.contactPerson || "" });
               }}
             />
+            <CompanyField lookups={lookups} value={form.companyId} current={form.company} onChange={(companyId) => set({ companyId })} />
             <TextField label="Contact person" value={form.contactPerson} onChange={(e) => set({ contactPerson: e.target.value })} />
             <WithCreate kind="employee" onCreated={(ownerId) => set({ ownerId })}>
               <SearchSelectField label="Assign employee" required hint="Type a name. The inquiry moves to this person, who is notified" value={form.ownerId} options={[{ value: "", label: "Choose an employee" }, ...options(lookups.users)]} onChange={(e) => set({ ownerId: e.target.value })} />

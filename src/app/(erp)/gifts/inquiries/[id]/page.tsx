@@ -32,6 +32,7 @@ interface Inquiry {
   notes: string | null;
   lostReason: string | null;
   customer: { id: string; code: string; name: string; phone: string | null };
+  company: { name: string };
   items: InquiryItem[];
   quotations: { id: string; no: string; revision: number; date: string; status: string }[];
   samples: Sample[];
@@ -129,6 +130,7 @@ function InquiryView({ inq, reload, onEdit }: { inq: Inquiry; reload: () => void
           <Facts
             items={[
               ["Customer", <Link key="c" href={`/masters/customers/${inq.customer.id}`} className="text-accent-strong hover:underline">{inq.customer.name}</Link>],
+              ["Ordered By", inq.company.name],
               ["Contact", inq.contactPerson],
               ["Assigned employee", inq.ownerName],
               ["Inquiry date", date(inq.date)],

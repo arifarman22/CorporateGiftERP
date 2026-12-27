@@ -12,6 +12,7 @@ import { Activities, Attachments } from "@/components/erp/record-extras";
 import { date, Facts, LineTable, Loaded, money, Panel, pct, post, put, qty, Status, Td, useAction, useApi } from "@/components/erp/kit";
 import { QuotationPrint } from "@/components/gifts/quotation-print";
 import { Journey } from "@/components/gifts/journey";
+import type { PrintCompany } from "@/components/erp/print-doc";
 import { PageContainer, PageHead } from "@/components/layout/page";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -56,6 +57,7 @@ interface Quotation {
   paymentTerms: string | null;
   notes: string | null;
   customer: { id: string; name: string; billingAddress: string | null; contactPerson: string | null; phone: string | null; email: string | null; binNo: string | null; deliveryAddress: string | null; paymentTerms: string | null; creditDays: number };
+  company: PrintCompany & { name: string };
   inquiry: { id: string; no: string; contactPerson: string | null; occasion: string | null };
   items: Item[];
   order: { id: string; no: string } | null;
@@ -164,7 +166,7 @@ function QuotationView({ q, reload }: { q: Quotation; reload: () => void }) {
           <PageHead
             title={`${q.no} rev ${q.revision}`}
             indicator={<Status status={q.status} />}
-            subtitle={`${q.customer.name} · from ${q.inquiry.no}`}
+            subtitle={`${q.customer.name} · by ${q.company.name} · from ${q.inquiry.no}`}
             actions={
               <>
                 <Button onClick={() => window.print()}>
@@ -273,7 +275,7 @@ function QuotationView({ q, reload }: { q: Quotation; reload: () => void }) {
                   <TextField label="AIT %" {...NUMBER} inputMode="decimal" value={edit.aitPct} onChange={(e) => set({ aitPct: e.target.value })} hint="Income tax the customer keeps back" />
                   <TextAreaField label="Payment terms" value={edit.paymentTerms} onChange={(e) => set({ paymentTerms: e.target.value })} rows={2} className="lg:col-span-3" />
                   <div className="flex flex-col items-start gap-2 lg:col-span-4">
-                    <TextAreaField label="Terms and conditions" hint="One condition per line; they are numbered when printed. {days} becomes the number of days the price is valid" value={edit.terms} onChange={(e) => set({ terms: e.target.value })} rows={6} className="w-full" />
+                    <TextAreaField label="Terms and conditions" hint="One condition per line; they are numbered when printed. {days} becomes the number of days the price is valid, {company} the name of our company" value={edit.terms} onChange={(e) => set({ terms: e.target.value })} rows={6} className="w-full" />
                     {q.defaultTerms && edit.terms !== q.defaultTerms && (
                       <Button size="sm" onClick={() => set({ terms: q.defaultTerms! })}>
                         Use the company terms
