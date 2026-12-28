@@ -22,7 +22,8 @@ function createPrismaClient(): PrismaClient {
   if (!connectionString) throw new Error("DATABASE_URL is not configured. See .env.example.");
   return new PrismaClient({
     adapter: new PrismaPg({ connectionString }),
-    transactionOptions: { maxWait: 10_000, timeout: 30_000 },
+    // A delivery of many lines is some 100 queries of up to 0.3 s each at that distance.
+    transactionOptions: { maxWait: 10_000, timeout: 120_000 },
   });
 }
 
