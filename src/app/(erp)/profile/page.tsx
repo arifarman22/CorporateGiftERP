@@ -18,7 +18,7 @@ interface Profile {
   email: string | null;
   role: RoleName;
   lastLoginAt: string | null;
-  totpEnabledAt: string | null;
+  twoFactor: boolean;
   sessions: number;
 }
 
@@ -113,7 +113,7 @@ function Security({ profile, onChanged }: { profile: Profile; onChanged: () => v
       <Facts
         items={[
           ["Role", ROLE_LABELS[profile.role]],
-          ["Two-factor login", profile.totpEnabledAt ? "On" : "Not used for your role"],
+          ["Two-factor login", profile.twoFactor ? "On" : "Not used for your role"],
           ["Last sign-in", profile.lastLoginAt ? formatDateTime(profile.lastLoginAt) : "—"],
           ["Signed in on", others > 0 ? `This device and ${others} other${others === 1 ? "" : "s"}` : "This device only"],
         ]}

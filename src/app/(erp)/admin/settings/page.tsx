@@ -2,12 +2,14 @@
 
 import { useState } from "react";
 import { rowsOf, StageEditor, stagesOf } from "@/components/admin/stage-editor";
+import { TwoFactorPanel } from "@/components/admin/two-factor-panel";
 import { Loaded, Panel, put, useAction, useApi } from "@/components/erp/kit";
 import { PageContainer, PageHead } from "@/components/layout/page";
 import { Button } from "@/components/ui/button";
 import { CheckboxField, RequiredNote, TextAreaField, TextField } from "@/components/ui/form-field";
 import { FieldGrid } from "@/components/ui/section";
 import { useSaveShortcut } from "@/hooks/use-save-shortcut";
+import { useSession } from "@/lib/auth/session";
 import type { ApprovalStage } from "@/lib/approval-levels";
 import { formComplete, NUMBER, POSITIVE } from "@/lib/form-check";
 
@@ -23,6 +25,7 @@ export default function SettingsPage() {
 
 function SettingsForm({ initial }: { initial: Settings }) {
   const { pending, act } = useAction();
+  const { user } = useSession();
   const s = (v: unknown) => (v === null || v === undefined ? "" : String(v));
   const [c, setC] = useState({ name: initial.company.name, address: s(initial.company.address), registeredAddress: s(initial.company.registeredAddress), phone: s(initial.company.phone), email: s(initial.company.email), binNo: s(initial.company.binNo) });
   const { quotationApproval, poApproval, paymentApproval, autoPurchase, autoInvoice, ...rules } = initial.gifts;
@@ -85,6 +88,7 @@ function SettingsForm({ initial }: { initial: Settings }) {
           Stages are signed from top to bottom. The Owner can sign any stage, a higher manager can also sign for a lower one, and a stage of a person is only for that person. Someone who can also sign the next stages signs them in the same step. Only the Owner can approve a request of their own. Documents already waiting keep the stages they were sent with.
         </p>
       </form>
+      {user?.role === "OWNER" && <TwoFactorPanel />}
     </PageContainer>
   );
 }

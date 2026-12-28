@@ -1,7 +1,8 @@
 import { verifyToken } from "@/lib/auth/jwt";
 import { COOKIE_NAME } from "@/lib/auth/cookies";
 import { AppError } from "@/lib/api/errors";
-import { can, needsTwoFactor, type Permission } from "@/lib/permissions";
+import { can, type Permission } from "@/lib/permissions";
+import { needsTwoFactor } from "@/lib/auth/two-factor-roles";
 import { db } from "@/lib/prisma/client";
 
 export type { Permission } from "@/lib/permissions";
@@ -44,8 +45,8 @@ export async function resolveActor(request: Request): Promise<Actor | null> {
       select: { expiresAt: true, user: { select: { id: true, name: true, role: true, isActive: true, totpEnabledAt: true } } },
     });
     if (!session || session.expiresAt < new Date() || !session.user.isActive) return null;
-    // Sessions from before two-factor login was required do not count for management roles.
-    if (needsTwoFactor(session.user.role) && !session.user.totpEnabledAt) return null;
+    // Sessions from before two-factor login was required do not count for the roles that need it.
+    if (!session.user.totpEnabledAt && (await needsTwoFactor(session.user.role))) return null;
     return { id: session.user.id, name: session.user.name, role: session.user.role };
   } catch {
     return null;

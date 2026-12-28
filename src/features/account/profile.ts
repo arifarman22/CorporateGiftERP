@@ -2,6 +2,7 @@ import * as argon2 from "argon2";
 import { z } from "zod";
 import { AppError, badRequest, notFound } from "@/lib/api/errors";
 import { clearAttempts, takeAttempt, unlockPhone } from "@/lib/auth/throttle";
+import { needsTwoFactor } from "@/lib/auth/two-factor-roles";
 import { db } from "@/lib/prisma/client";
 import { newPassword, phoneNumber } from "@/features/admin/users";
 import { requiredText } from "@/lib/validation";
@@ -23,11 +24,11 @@ export const passwordSchema = z.object({
 export async function getProfile(id: string) {
   const user = await db().user.findUnique({
     where: { id },
-    select: { id: true, name: true, phone: true, email: true, role: true, lastLoginAt: true, totpEnabledAt: true, _count: { select: { sessions: { where: { expiresAt: { gt: new Date() } } } } } },
+    select: { id: true, name: true, phone: true, email: true, role: true, lastLoginAt: true, _count: { select: { sessions: { where: { expiresAt: { gt: new Date() } } } } } },
   });
   if (!user) throw notFound("User");
   const { _count, ...rest } = user;
-  return { ...rest, sessions: _count.sessions };
+  return { ...rest, twoFactor: await needsTwoFactor(user.role), sessions: _count.sessions };
 }
 
 /** Someone at an unlocked computer must not guess the password here: counted apart from sign-in, so it cannot lock the user out. */

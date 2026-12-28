@@ -4,7 +4,7 @@ import { recordAudit } from "@/lib/audit";
 import { signToken } from "@/lib/auth/jwt";
 import { clearAttempts, refundAttempt, takeAttempt } from "@/lib/auth/throttle";
 import { matchTotp, newTotpSecret, openSecret, otpauthUri, sealSecret } from "@/lib/auth/totp";
-import { needsTwoFactor } from "@/lib/permissions";
+import { needsTwoFactor } from "@/lib/auth/two-factor-roles";
 import { db } from "@/lib/prisma/client";
 
 export const initialsOf = (name: string) =>
@@ -18,8 +18,8 @@ export const initialsOf = (name: string) =>
 let decoy: Promise<string> | undefined;
 
 /**
- * Checks phone + password, then the authenticator code for management roles, and opens a
- * revocable session. A management user without two-factor login gets a QR code to set it up;
+ * Checks phone + password, then the authenticator code for the roles that need one, and opens a
+ * revocable session. Someone who has not set it up yet gets a QR code to set it up;
  * the first correct code switches it on. Attempts are limited and audited.
  */
 export async function signIn(input: { phone: string; password: string; code?: string; ip: string | null }) {
@@ -37,7 +37,7 @@ export async function signIn(input: { phone: string; password: string; code?: st
   const passwordOk = await argon2.verify(hash, password);
   if (!user || !user.isActive || !passwordOk) return refuse(401, "Invalid phone number or password.", "Sign-in failed");
 
-  if (needsTwoFactor(user.role)) {
+  if (await needsTwoFactor(user.role)) {
     if (!code) {
       await refundAttempt(phone, ip);
       if (user.totpEnabledAt) return { ok: false as const, status: 401, error: "Enter the 6-digit code from your authenticator app.", step: "code" as const };

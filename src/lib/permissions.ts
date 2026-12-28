@@ -67,9 +67,9 @@ const MATRIX: Record<RoleName, Matrix> = {
   EXPORT_OFFICER: { masters: VIEW },
 };
 
-/** Management roles sign in with an authenticator code as well (blueprint §07). */
-const TWO_FACTOR_ROLES: readonly string[] = ["OWNER", "GENERAL_MANAGER", "BUSINESS_MANAGER"];
-export const needsTwoFactor = (role: string) => TWO_FACTOR_ROLES.includes(role);
+/** Management roles that can be asked for an authenticator code (blueprint §07). The owner chooses which: src/lib/auth/two-factor-roles.ts */
+export const TWO_FACTOR_ROLES = ["OWNER", "GENERAL_MANAGER", "BUSINESS_MANAGER"] as const satisfies readonly RoleName[];
+export type TwoFactorRole = (typeof TWO_FACTOR_ROLES)[number];
 
 export function can(role: string, permission: Permission): boolean {
   if (permission === "authenticated") return true;

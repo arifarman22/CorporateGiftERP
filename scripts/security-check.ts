@@ -20,8 +20,10 @@ import { PUT as putProfile } from "@/app/api/account/profile/route";
 import { PUT as putUser } from "@/app/api/admin/users/[id]/route";
 import { addAttachment } from "@/features/common/server";
 import * as ord from "@/features/gifts/server/orders";
+import { PUT as putSecurity } from "@/app/api/admin/security/route";
 import { resetTwoFactor } from "@/features/admin/two-factor";
 import type { FieldChange } from "@/lib/audit-changes";
+import { signToken } from "@/lib/auth/jwt";
 import { signIn } from "@/lib/auth/sign-in";
 import { totpCode, totpStep } from "@/lib/auth/totp";
 import { db } from "@/lib/prisma/client";
@@ -151,6 +153,30 @@ async function main() {
   await resetTwoFactor(gm.id, { id: owner.id, name: owner.name, role: "OWNER" });
   assert.equal((await listNotes(call(gmToken, `/api/common/activities?entityType=GIFT_ORDER&entityId=${order.id}`), {} as never)).status, 401);
   ok("a two-factor reset signs the user out");
+
+  // ── Two-factor login by role
+  const bm = await make("BUSINESS_MANAGER", 6);
+  const bmToken = await tokenOf(bm.phone);
+  ok("a business manager signs in with the password only, unless the owner turns two-factor login on");
+  const ownerJwt = await signToken({ sub: owner.id, name: owner.name, phone: owner.phone, role: "OWNER", isMaster: true });
+  await db().user.update({ where: { id: owner.id }, data: { totpEnabledAt: new Date() } });
+  await db().userSession.create({ data: { userId: owner.id, jti: ownerJwt.jti, expiresAt: ownerJwt.expiresAt } });
+  const setRoles = async (token: string, twoFactorRoles: RoleName[]) => (await putSecurity(call(token, "/api/admin/security", { method: "PUT", body: JSON.stringify({ twoFactorRoles }) }), undefined)).status;
+  const notesAs = async (token: string) => (await listNotes(call(token, `/api/common/activities?entityType=GIFT_ORDER&entityId=${order.id}`), {} as never)).status;
+  assert.equal(await setRoles(ownerJwt.token, []), 200);
+  const gmPlain = await tokenOf(gm.phone);
+  assert.equal(await notesAs(gmPlain), 200);
+  ok("with two-factor login off, a general manager signs in and works with the password only");
+  assert.equal(await setRoles(gmPlain, ["OWNER"]), 403);
+  assert.equal(await setRoles(bmToken, []), 403);
+  ok("only the owner can change two-factor login");
+  assert.equal(await setRoles(ownerJwt.token, ["GENERAL_MANAGER", "BUSINESS_MANAGER"]), 200);
+  assert.deepEqual([await notesAs(gmPlain), await notesAs(bmToken), await notesAs(ownerJwt.token)], [401, 401, 200]);
+  const bmSetup = await login(bm.phone);
+  assert.ok(!bmSetup.ok && "step" in bmSetup && bmSetup.step === "setup");
+  const securityLog = await db().auditLog.findFirstOrThrow({ where: { path: "/api/admin/security", status: 200 }, orderBy: { at: "desc" } });
+  assert.ok((securityLog.changes as unknown as FieldChange[]).length > 0);
+  ok("turning it on signs those roles out, asks for a code, and is audited");
 
   // ── Extra invoice discount (first order: 90 of 100 billed, no discount agreed)
   const line = await db().giftOrderItem.findFirstOrThrow({ where: { orderId: invoice.orderId } });
