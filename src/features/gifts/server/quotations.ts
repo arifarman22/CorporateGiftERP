@@ -44,6 +44,20 @@ export async function listQuotations() {
   return rows.map(({ items, ...q }) => ({ ...q, ...quotationTotals({ ...q, items }) }));
 }
 
+/**
+ * The sample price held by a draft and the one its inquiry has now, when they differ: a sample was
+ * added, or its price changed, after the draft was made.
+ */
+async function sampleChange(q: { status: string; inquiryId: string; items: { qty: unknown; sampleCost: unknown }[] }) {
+  if (q.status !== "DRAFT") return null;
+  const samples = await db().giftSample.findMany({ where: { inquiryId: q.inquiryId, addToPrice: true }, select: { cost: true } });
+  const now = round2(samples.reduce((t, s) => t + num(s.cost), 0));
+  const included = q.items.reduce((t, i) => t + num(i.qty) * num(i.sampleCost), 0);
+  // The cost per piece is rounded to 4 decimals, which adds up over the quantity.
+  const rounding = 0.01 + q.items.reduce((t, i) => t + num(i.qty) * 0.00005, 0);
+  return Math.abs(now - included) > rounding ? { included: round2(included), now } : null;
+}
+
 export async function getQuotation(id: string) {
   await expireOverdue();
   const q = await db().giftQuotation.findUnique({
@@ -70,7 +84,7 @@ export async function getQuotation(id: string) {
   const products = await db().product.findMany({ where: { id: { in: q.items.flatMap((i) => i.productId ?? []) } }, select: { id: true, imageUrl: true } });
   const photoOf = new Map(products.map((p) => [p.id, p.imageUrl]));
   const items = q.items.map((i) => ({ ...i, photo: i.imageUrl ?? (i.productId ? (photoOf.get(i.productId) ?? null) : null) }));
-  return { ...q, items, aitPct, totals: quotationTotals({ ...q, aitPct }), revisions, approvals, approval, minMarginPct, defaultMarginPct, defaultTerms, approvalStages: await resolveStages(settings.quotationApproval), lowMarginLines };
+  return { ...q, items, aitPct, totals: quotationTotals({ ...q, aitPct }), revisions, approvals, approval, minMarginPct, defaultMarginPct, defaultTerms, approvalStages: await resolveStages(settings.quotationApproval), lowMarginLines, sampleChange: await sampleChange(q) };
 }
 
 export const newQuotationSchema = z.object({
