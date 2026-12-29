@@ -175,7 +175,7 @@ function InquiryView({ inq, reload, onEdit }: { inq: Inquiry; reload: () => void
           <SourcingItem key={item.id} item={item} editable={editable} onChange={reload} />
         ))}
 
-        <SamplesPanel inquiryId={inq.id} samples={inq.samples} editable={open && can("gifts:edit")} onChange={reload} />
+        <SamplesPanel inquiryId={inq.id} samples={inq.samples} open={open} editable={can("gifts:edit")} onChange={reload} />
         <div className="grid gap-4 lg:grid-cols-2">
           <Activities entityType="GIFT_INQUIRY" entityId={inq.id} />
           <Attachments entityType="GIFT_INQUIRY" entityId={inq.id} />

@@ -70,6 +70,8 @@ interface Quotation {
   defaultMarginPct: number;
   defaultTerms: string | null;
   lowMarginLines: number;
+  /** Set on a draft whose sample price is no longer that of the inquiry. */
+  sampleChange: { included: number; now: number } | null;
 }
 
 /** What to do with a quotation in each status. */
@@ -247,6 +249,18 @@ function QuotationView({ q, reload }: { q: Quotation; reload: () => void }) {
               <p className="flex items-center gap-2 rounded border border-warning/30 bg-warning/10 px-3 py-2 text-[13px] text-warning">
                 <AlertTriangle aria-hidden="true" className="size-4 shrink-0" />
                 Some prices are below the {q.minMarginPct}% minimum margin{discount > 0 && " after the discount"}.
+              </p>
+            )}
+            {q.sampleChange && (
+              <p className="flex items-center gap-2 rounded border border-warning/30 bg-warning/10 px-3 py-2 text-[13px] text-warning">
+                <AlertTriangle aria-hidden="true" className="size-4 shrink-0" />
+                <span>
+                  The sample price changed after this draft was made: it includes {money(q.sampleChange.included)}, the inquiry now has {money(q.sampleChange.now)}. To use the new price, create a new quotation from{" "}
+                  <Link href={`/gifts/inquiries/${q.inquiry.id}`} className="font-semibold underline">
+                    {q.inquiry.no}
+                  </Link>
+                  , or change the prices below.
+                </span>
               </p>
             )}
             {draft && levels.length > 0 && (
