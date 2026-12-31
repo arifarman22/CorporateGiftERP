@@ -197,11 +197,25 @@ async function sampleCostFor(inquiryId: string | null, client: Tx = db()) {
   return round2(samples.reduce((t, s) => t + num(s.cost), 0));
 }
 
+/**
+ * The quantities of every line in one query, counted as progressOf does. Inside a transaction
+ * loadOrder is too slow: it is some 36 queries, each a round trip to a database far away.
+ */
+async function lineQuantities(tx: Tx, orderId: string) {
+  const rows = await tx.$queryRaw<{ id: string; unitPrice: unknown; ordered: unknown; purchased: unknown; delivered: unknown; invoiced: unknown }[]>`
+    SELECT i."id", i."unitPrice", i."qty" AS ordered,
+      (SELECT COALESCE(SUM(p."qty"), 0) FROM "PurchaseOrderItem" p JOIN "PurchaseOrder" po ON po."id" = p."poId" WHERE p."giftOrderItemId" = i."id" AND po."status" <> 'CANCELLED') AS purchased,
+      (SELECT COALESCE(SUM(d."qty"), 0) FROM "GiftDeliveryItem" d WHERE d."orderItemId" = i."id") AS delivered,
+      (SELECT COALESCE(SUM(v."qty"), 0) FROM "GiftInvoiceItem" v JOIN "GiftInvoice" inv ON inv."id" = v."invoiceId" WHERE v."orderItemId" = i."id" AND inv."status" <> 'CANCELLED') AS invoiced
+    FROM "GiftOrderItem" i WHERE i."orderId" = ${orderId} ORDER BY i."lineNo"`;
+  return rows.map((r) => ({ id: r.id, unitPrice: num(r.unitPrice), orderedQty: num(r.ordered), purchasedQty: round4(num(r.purchased)), deliveredQty: round4(num(r.delivered)), invoicedQty: round4(num(r.invoiced)) }));
+}
+
 /** Fulfilment status from the line quantities. Closed and cancelled are set by people only. */
 async function refreshStatus(tx: Tx, orderId: string) {
-  const order = await loadOrder(orderId, tx);
+  const order = await tx.giftOrder.findUnique({ where: { id: orderId }, select: { status: true } });
   if (!order || order.status === "CLOSED" || order.status === "CANCELLED") return;
-  const lines = order.items.map(progressOf);
+  const lines = await lineQuantities(tx, orderId);
   const delivered = lines.every((l) => l.deliveredQty + 1e-9 >= l.orderedQty);
   const someDelivered = lines.some((l) => l.deliveredQty > 0);
   const buying = lines.some((l) => l.purchasedQty > 0);
@@ -841,8 +855,7 @@ export function createDelivery(orderId: string, input: z.infer<typeof deliverySc
 
 /** Bills what was delivered and is on no invoice yet. */
 async function invoiceDelivered(tx: Tx, orderId: string, date: Date, actor: Actor) {
-  const order = (await loadOrder(orderId, tx))!;
-  const items = order.items.map((i) => ({ orderItemId: i.id, qty: round4(Math.max(0, progressOf(i).deliveredQty - progressOf(i).invoicedQty)), price: num(i.unitPrice) }));
+  const items = (await lineQuantities(tx, orderId)).map((i) => ({ orderItemId: i.id, qty: round4(Math.max(0, i.deliveredQty - i.invoicedQty)), price: i.unitPrice }));
   if (!items.some((i) => i.qty > 0 && i.price > 0)) return null;
   return createInvoiceTx(tx, orderId, { date, dueDate: null, discountReason: null, notes: null, items: items.map(({ price: _p, ...i }) => i) }, actor);
 }

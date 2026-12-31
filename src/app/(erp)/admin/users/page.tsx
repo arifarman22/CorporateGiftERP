@@ -8,7 +8,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { CheckboxField, SelectField, TextField } from "@/components/ui/form-field";
 import { useSession } from "@/lib/auth/session";
 import { formatDateTime } from "@/lib/format";
-import { needsTwoFactor, ROLE_LABELS, ROLES, type RoleName } from "@/lib/permissions";
+import { ROLE_LABELS, ROLES, type RoleName } from "@/lib/permissions";
 
 interface User {
   id: string;
@@ -19,6 +19,7 @@ interface User {
   isActive: boolean;
   lastLoginAt: string | null;
   totpEnabledAt: string | null;
+  needsTwoFactor: boolean;
 }
 
 export default function UsersPage() {
@@ -47,7 +48,7 @@ export default function UsersPage() {
         { id: "phone", header: "Phone (login)", cell: (r) => <span className="font-mono text-xs">{r.phone}</span>, hideBelow: "sm" },
         { id: "role", header: "Role", cell: (r) => ROLE_LABELS[r.role] ?? r.role, sortValue: (r) => r.role },
         { id: "last", header: "Last sign-in", cell: (r) => (r.lastLoginAt ? formatDateTime(r.lastLoginAt) : "Never"), sortValue: (r) => r.lastLoginAt ?? "", hideBelow: "md" },
-        { id: "2fa", header: "Two-factor", cell: (r) => (needsTwoFactor(r.role) ? (r.totpEnabledAt ? "On" : "Set up at next sign-in") : "—"), hideBelow: "lg" },
+        { id: "2fa", header: "Two-factor", cell: (r) => (r.needsTwoFactor ? (r.totpEnabledAt ? "On" : "Set up at next sign-in") : "Off"), hideBelow: "lg" },
         { id: "status", header: "Status", cell: (r) => <Status status={r.isActive ? "APPROVED" : "CLOSED"} label={r.isActive ? "Active" : "Inactive"} /> },
         {
           id: "edit",
@@ -93,7 +94,7 @@ function UserDialog({ user, self, onClose }: { user: User | null; self: boolean;
         <TextField label="Email" type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} />
         <SelectField label="Role" required disabled={self} value={f.role} options={ROLES.filter((r) => r !== "OWNER" || me?.role === "OWNER").map((r) => ({ value: r, label: ROLE_LABELS[r] }))} onChange={(e) => setF({ ...f, role: e.target.value as RoleName })} />
         <TextField label={user ? "New password" : "Password"} required={!user} type="password" autoComplete="new-password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} hint={user ? "Leave empty to keep the current password" : "At least 8 characters"} />
-        {user?.totpEnabledAt && !self && (
+        {user?.needsTwoFactor && user.totpEnabledAt && !self && (
           <div className="flex items-center justify-between gap-3 text-[13px] text-ink-muted">
             Lost phone? A reset signs the user out and shows a new QR code at the next sign-in.
             <Button loading={pending === "2fa"} onClick={() => void act("2fa", async () => { await del(`/api/admin/users/${user.id}/two-factor`); return true; }, "Two-factor login reset").then((done) => done && onClose(true))}>

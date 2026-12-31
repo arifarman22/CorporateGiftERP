@@ -3,6 +3,7 @@ import { z } from "zod";
 import { AppError, badRequest, notFound } from "@/lib/api/errors";
 import type { Actor } from "@/lib/auth/actor";
 import { unlockPhone } from "@/lib/auth/throttle";
+import { twoFactorRoles } from "@/lib/auth/two-factor-roles";
 import { ROLES } from "@/lib/permissions";
 import { db } from "@/lib/prisma/client";
 import { optionalText, requiredText } from "@/lib/validation";
@@ -21,8 +22,9 @@ export const userSchema = z.object({
 
 const PUBLIC = { id: true, name: true, phone: true, email: true, role: true, isActive: true, lastLoginAt: true, totpEnabledAt: true, createdAt: true, updatedAt: true } as const;
 
-export function listUsers() {
-  return db().user.findMany({ orderBy: { name: "asc" }, select: PUBLIC });
+export async function listUsers() {
+  const [users, roles] = await Promise.all([db().user.findMany({ orderBy: { name: "asc" }, select: PUBLIC }), twoFactorRoles()]);
+  return users.map((u) => ({ ...u, needsTwoFactor: roles.some((r) => r === u.role) }));
 }
 
 /** Only an owner may create, change or reset an owner: nobody can take over the highest role. */
