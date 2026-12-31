@@ -11,6 +11,7 @@ export default function TrialBalancePage() {
   return (
     <ReportPage<Row[], Row>
       title="Trial balance"
+      byCompany="common"
       endpoint="/api/finance/reports/trial-balance"
       exportRows={(rows) => ({
         rows,

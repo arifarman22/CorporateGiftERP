@@ -19,7 +19,7 @@ function balanceNote(lookups: Lookups | undefined, accountId: string, sign: 1 | 
   const value = Number(plainNumber(amount)) || 0;
   if (!value) return { hint: `In this account now: ${money(now)}` };
   const after = round2(now + sign * value);
-  if (sign < 0 && after < 0) return { error: `Only ${money(now)} is in this account. ${money(-after)} is missing` };
+  if (sign < 0 && after < 0 && !account.allowOverdraft) return { error: `Only ${money(now)} is in this account. ${money(-after)} is missing` };
   return { hint: `Now ${money(now)}, after this ${money(after)}` };
 }
 

@@ -12,7 +12,7 @@ export interface Lookups {
   /** Our own companies, the main one first. */
   companies: { id: string; code: string; name: string }[];
   /** Cash, bank and mobile accounts. */
-  moneyAccounts: { id: string; code: string; name: string; accountNo: string | null; /** null: the user may not see it. */ balance: number | null }[];
+  moneyAccounts: { id: string; code: string; name: string; accountNo: string | null; /** null: the user may not see it. */ balance: number | null; allowOverdraft: boolean }[];
 }
 
 const CHANGED = "lookups-changed";

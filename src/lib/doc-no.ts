@@ -18,6 +18,11 @@ export const DOC = {
   SUPPLIER_PAYMENT: "CG-PAY",
   OFFICE_EXPENSE: "CG-OFF",
   TRANSFER: "CG-TRF",
+  REFUND: "CG-REF",
+  ASSET: "FA",
+  SALARY_SHEET: "SAL",
+  SALARY_PAYMENT: "SAL-PAY",
+  SALARY_ADVANCE: "SAL-ADV",
   JOURNAL: "JV",
   /** Counter only; customers have a plain number (nextCustomerNo). */
   CUSTOMER: "CUS",

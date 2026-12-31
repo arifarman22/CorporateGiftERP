@@ -43,6 +43,14 @@ export function CompanyField({
   );
 }
 
+/** Which of our companies an account entry is for. Not shown while there is only one. `common` allows "all of them together". */
+export function CompanyChoice({ lookups, value, onChange, label = "Our company", hint, common }: { lookups: Lookups | undefined; value: string; onChange: (id: string) => void; label?: string; hint?: string; common?: string }) {
+  const companies = lookups?.companies ?? [];
+  if (companies.length < 2) return null;
+  // The main company is first.
+  return <SelectField label={label} hint={hint} value={value || (common ? "" : companies[0].id)} options={[...(common ? [{ value: "", label: common }] : []), ...companies.map((c) => ({ value: c.id, label: c.name }))]} onChange={(e) => onChange(e.target.value)} />;
+}
+
 /** Shows the rows of one of our companies; the totals below the list follow. */
 export function CompanyFilter({ rows, value, onChange }: { rows: { company: CompanyName }[]; value: string; onChange: (id: string) => void }) {
   const companies = [...new Map(rows.map((r) => [r.company.id, r.company])).values()].sort((a, b) => a.name.localeCompare(b.name));

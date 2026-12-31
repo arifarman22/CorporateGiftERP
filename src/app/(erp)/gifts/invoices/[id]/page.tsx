@@ -76,7 +76,7 @@ function InvoiceView({ inv, reload }: { inv: Invoice; reload: () => void }) {
                     Record payment
                   </Link>
                 )}
-                {live && inv.outstanding > 0 && can("finance:approve") && (
+                {live && inv.credited < inv.total && can("finance:approve") && (
                   <Button onClick={() => setDialog("credit")}>
                     <Undo2 aria-hidden="true" className="size-3.5" />
                     Credit note
@@ -160,7 +160,7 @@ function InvoiceView({ inv, reload }: { inv: Invoice; reload: () => void }) {
                       <tr key={a.id}>
                         <Td className="font-mono text-xs">{a.receipt.no}</Td>
                         <Td>{date(a.date)}</Td>
-                        <Td>{a.receipt.method.charAt(0) + a.receipt.method.slice(1).toLowerCase().replace("_", " ")}{a.receipt.reference ? ` · ${a.receipt.reference}` : ""}</Td>
+                        <Td>{a.receipt.method.charAt(0) + a.receipt.method.slice(1).toLowerCase().replace("_", " ")}{a.receipt.reference ? ` · ${a.receipt.reference}` : ""}{a.amount < 0 ? " · freed by a credit note" : ""}</Td>
                         <Td num>{money(a.amount)}</Td>
                       </tr>
                     ))}
@@ -254,7 +254,7 @@ function CreditNoteDialog({ inv, onClose }: { inv: Invoice; onClose: (saved: boo
       open
       size="xl"
       title={`Credit note against ${inv.no}`}
-      description={`Open amount ${money(inv.outstanding)}. A credit cannot exceed it.`}
+      description={`Open amount ${money(inv.outstanding)}. What is credited above it was already paid: it is held as an advance of the customer and can be refunded from the receipt.`}
       onClose={() => onClose(false)}
       onSubmit={async (e) => {
         e.preventDefault();
@@ -264,7 +264,7 @@ function CreditNoteDialog({ inv, onClose }: { inv: Invoice; onClose: (saved: boo
       footer={
         <>
           <Button onClick={() => onClose(false)}>Cancel</Button>
-          <Button type="submit" variant="primary" loading={pending === "save"} disabled={net <= 0 || total > inv.outstanding + 0.009}>
+          <Button type="submit" variant="primary" loading={pending === "save"} disabled={net <= 0 || total > inv.total - inv.credited + 0.009}>
             Post credit · {money(total)}
           </Button>
         </>

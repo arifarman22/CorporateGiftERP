@@ -71,9 +71,12 @@ export function updateSample(id: string, input: z.infer<typeof sampleUpdateSchem
     const supplierId = (requested && input.supplierId) || sample.supplierId;
     if (received && cost > 0) {
       if (sample.paidFrom === "PAYABLE" && !supplierId) throw badRequest("Set the supplier before recording a sample cost.");
+      // The company of the order it led to, else that of the inquiry.
+      const { companyId, orders } = await tx.giftInquiry.findUniqueOrThrow({ where: { id: sample.inquiryId }, select: { companyId: true, orders: { orderBy: { createdAt: "desc" }, take: 1, select: { companyId: true } } } });
       await post(tx, {
         date: input.date,
         business: "CORPORATE_GIFTS",
+        companyId: orders[0]?.companyId ?? companyId,
         memo: `Sample cost ${sample.no}: ${sample.description}`,
         sourceType: "GIFT_SAMPLE",
         sourceId: sample.id,

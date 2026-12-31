@@ -14,13 +14,16 @@ import { TextAreaField, TextField } from "@/components/ui/form-field";
 import { FieldGrid } from "@/components/ui/section";
 import { approvalBlock, type ApprovalView } from "@/lib/approval-levels";
 import { useSession } from "@/lib/auth/session";
-import { POSITIVE } from "@/lib/form-check";
+import { NUMBER, POSITIVE } from "@/lib/form-check";
+import { round2 } from "@/lib/money";
 import { formatDateTime } from "@/lib/format";
 import { toDateInput } from "@/lib/validation";
 
 interface Values {
   date: string;
   amount: number;
+  vatKept?: number;
+  aitKept?: number;
   method: string;
   account: string;
   reference: string | null;
@@ -40,6 +43,9 @@ interface Payment {
   no: string;
   date: string;
   amount: number;
+  /** Receipts only: the part of the amount the customer kept back. */
+  vatKept?: number;
+  aitKept?: number;
   method: string;
   reference: string | null;
   notes: string | null;
@@ -49,6 +55,8 @@ interface Payment {
 const FIELDS: [keyof Values, string, (v: Values) => string][] = [
   ["date", "Date", (v) => date(v.date)],
   ["amount", "Amount", (v) => money(v.amount)],
+  ["vatKept", "VAT kept back", (v) => money(v.vatKept ?? 0)],
+  ["aitKept", "AIT kept back", (v) => money(v.aitKept ?? 0)],
   ["method", "Method", (v) => humanize(v.method)],
   ["account", "Account", (v) => v.account],
   ["reference", "Reference", (v) => v.reference || "—"],
@@ -131,9 +139,11 @@ function EditDialog({ path, kind, payment, onClose }: { path: string; kind: "pay
   const lookups = useLookups();
   const { pending, act } = useAction();
   const extra = useExtraPayment();
-  const [f, setF] = useState({ date: toDateInput(payment.date), amount: String(payment.amount), method: payment.method, accountId: payment.account?.id ?? "", reference: payment.reference ?? "", notes: payment.notes ?? "", reason: "" });
+  /** The money itself; the whole amount also has the tax kept back. */
+  const moneyIn = round2(payment.amount - (payment.vatKept ?? 0) - (payment.aitKept ?? 0));
+  const [f, setF] = useState({ date: toDateInput(payment.date), amount: String(moneyIn), vatKept: String(payment.vatKept ?? 0), aitKept: String(payment.aitKept ?? 0), method: payment.method, accountId: payment.account?.id ?? "", reference: payment.reference ?? "", notes: payment.notes ?? "", reason: "" });
   async function save(confirmExtra = false) {
-    const body = { ...f, accountId: f.accountId || usualAccount(lookups, f.method), confirmExtra };
+    const body = { ...f, amount: kind === "receipt" ? round2(Number(f.amount || 0) + Number(f.vatKept || 0) + Number(f.aitKept || 0)) : f.amount, vatKept: f.vatKept || 0, aitKept: f.aitKept || 0, accountId: f.accountId || usualAccount(lookups, f.method), confirmExtra };
     const saved = await act("save", () => extra.guard(() => post<{ status: string }>(path, body)));
     if (!saved) return;
     extra.close();
@@ -160,8 +170,14 @@ function EditDialog({ path, kind, payment, onClose }: { path: string; kind: "pay
       >
         <FieldGrid>
           <TextField label="Date" type="date" required value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
-          <TextField label="Amount (BDT)" required {...POSITIVE} inputMode="decimal" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} />
-          <MoneyFields direction={kind === "payment" ? "out" : "in"} lookups={lookups} value={f} amount={f.amount} earlier={payment.account ? { accountId: payment.account.id, amount: payment.amount } : undefined} onChange={(v) => setF({ ...f, ...v })} />
+          <TextField label={kind === "receipt" ? "Money received (BDT)" : "Amount (BDT)"} required {...(kind === "receipt" ? NUMBER : POSITIVE)} inputMode="decimal" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} />
+          {kind === "receipt" && (
+            <>
+              <TextField label="VAT kept back" {...NUMBER} inputMode="decimal" value={f.vatKept} onChange={(e) => setF({ ...f, vatKept: e.target.value })} />
+              <TextField label="AIT kept back" {...NUMBER} inputMode="decimal" value={f.aitKept} onChange={(e) => setF({ ...f, aitKept: e.target.value })} />
+            </>
+          )}
+          <MoneyFields direction={kind === "payment" ? "out" : "in"} lookups={lookups} value={f} amount={f.amount} earlier={payment.account ? { accountId: payment.account.id, amount: moneyIn } : undefined} onChange={(v) => setF({ ...f, ...v })} />
           <TextField label="Reference" value={f.reference} onChange={(e) => setF({ ...f, reference: e.target.value })} />
           <TextField label="Notes" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} />
           <TextAreaField label="Why is it changed?" required value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} rows={2} className="md:col-span-2" />

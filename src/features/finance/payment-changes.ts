@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { getGiftsSettings } from "@/features/admin/settings";
 import { approvalOf, decideApproval, openApproval, resolveStages } from "@/features/approvals/server";
-import { applyAdvanceTx, applyOrderAdvances, PAYMENT_METHODS, postReceipt, refreshInvoice } from "@/features/finance/server";
+import { applyAdvanceTx, applyOrderAdvances, LIVE_REFUNDS, moneyOf, PAYMENT_METHODS, postReceipt, refreshInvoice } from "@/features/finance/server";
 import { checkExtra, postSupplierPayment } from "@/features/purchase/server";
 import type { PaymentChange } from "@/generated/prisma/client";
 import { moneyAccount, reverse, versionedId } from "@/lib/accounting";
@@ -23,6 +23,9 @@ export type PaymentKind = "SUPPLIER_PAYMENT" | "CUSTOMER_RECEIPT";
 export const paymentChangeSchema = z.object({
   date: dateField,
   amount: z.coerce.number().positive("Enter the amount"),
+  /** Of a receipt: the part of the amount the customer kept back. Left out: as before. */
+  vatKept: z.coerce.number().min(0).optional(),
+  aitKept: z.coerce.number().min(0).optional(),
   method: z.enum(PAYMENT_METHODS),
   accountId: uuid,
   reference: optionalText,
@@ -35,6 +38,9 @@ export const paymentChangeSchema = z.object({
 interface Values {
   date: string;
   amount: number;
+  /** Receipts only. */
+  vatKept?: number;
+  aitKept?: number;
   method: (typeof PAYMENT_METHODS)[number];
   accountId: string;
   account: string;
@@ -63,6 +69,11 @@ export function requestPaymentChange(kind: PaymentKind, id: string, input: z.inf
     const account = await moneyAccount(tx, input.accountId, input.method);
     const before: Values = { date: toDateInput(payment.date), amount: num(payment.amount), method: payment.method, accountId: payment.accountId ?? "", account: payment.account?.name ?? "", reference: payment.reference, notes: payment.notes };
     const after: Values = { date: toDateInput(input.date), amount: round2(input.amount), method: input.method, accountId: account.id, account: account.name, reference: input.reference, notes: input.notes };
+    if ("vatKept" in payment) {
+      Object.assign(before, { vatKept: num(payment.vatKept), aitKept: num(payment.aitKept) });
+      Object.assign(after, { vatKept: round2(input.vatKept ?? num(payment.vatKept)), aitKept: round2(input.aitKept ?? num(payment.aitKept)) });
+      await checkReceiptChange(tx, id, after);
+    }
     if (!(Object.keys(after) as (keyof Values)[]).some((k) => before[k] !== after[k])) throw badRequest("Nothing was changed.");
     if ("supplierId" in payment && after.amount > before.amount) await checkExtra(tx, { supplierId: payment.supplierId, poId: payment.poId, amount: after.amount, confirmExtra: input.confirmExtra }, id);
 
@@ -94,6 +105,17 @@ export function decidePaymentChange(kind: PaymentKind, id: string, input: z.infe
   });
 }
 
+/** The tax kept back and the refunds already paid must fit into the new amount. */
+async function checkReceiptChange(tx: Tx, receiptId: string, after: Values) {
+  moneyOf({ amount: after.amount, vatKept: after.vatKept ?? 0, aitKept: after.aitKept ?? 0 });
+  const refunded = await refundedOf(tx, receiptId);
+  if (after.amount + 0.009 < refunded) throw badRequest(`${formatMoney(refunded)} of this receipt was already refunded, so it cannot be less than that.`);
+}
+async function refundedOf(tx: Tx, receiptId: string) {
+  const refunds = await tx.customerRefund.findMany({ where: { receiptId, ...LIVE_REFUNDS.where }, select: { amount: true } });
+  return round2(refunds.reduce((t, r) => t + num(r.amount), 0));
+}
+
 /** Takes the old entry back on its own date and posts the corrected payment. */
 async function apply(tx: Tx, change: PaymentChange, actor: Actor) {
   const kind = change.entityType as PaymentKind;
@@ -106,8 +128,11 @@ async function apply(tx: Tx, change: PaymentChange, actor: Actor) {
   if ("supplierId" in payment) {
     await postSupplierPayment(tx, await tx.supplierPayment.update({ where: { id: payment.id }, data: { ...data, extra } }), account.code, actor);
   } else {
-    await cutAllocations(tx, payment.id, amount, actor);
-    const receipt = await tx.customerReceipt.update({ where: { id: payment.id }, data, include: { allocations: { select: { id: true, amount: true } } } });
+    const values = change.after as unknown as Values;
+    await checkReceiptChange(tx, payment.id, values);
+    await cutAllocations(tx, payment.id, round2(amount - (await refundedOf(tx, payment.id))), actor);
+    // A change asked for before receipts had these fields leaves them as they are.
+    const receipt = await tx.customerReceipt.update({ where: { id: payment.id }, data: { ...data, vatKept: values.vatKept, aitKept: values.aitKept }, include: { allocations: { select: { id: true, amount: true } } } });
     const ownEntry = await entriesOf(tx, receipt.allocations.map((a) => a.id));
     const direct = receipt.allocations.filter((a) => !ownEntry.has(a.id));
     await tx.receiptAllocation.updateMany({ where: { id: { in: direct.map((a) => a.id) } }, data: { date: data.date } });
@@ -130,6 +155,8 @@ async function cutAllocations(tx: Tx, receiptId: string, amount: number, actor: 
   let over = round2(allocations.reduce((t, a) => t + num(a.amount), 0) - amount);
   for (const a of allocations) {
     if (over <= 0.009) break;
+    // Freed by a credit note: it already lowers what the receipt pays.
+    if (num(a.amount) <= 0) continue;
     const cut = Math.min(over, num(a.amount));
     const left = round2(num(a.amount) - cut);
     over = round2(over - cut);

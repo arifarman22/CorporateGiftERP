@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { companyIdFor } from "@/features/masters/companies";
 import { ACC, post } from "@/lib/accounting";
 import { badRequest, notFound } from "@/lib/api/errors";
 import { recordApproval } from "@/lib/approvals";
@@ -85,6 +86,7 @@ export function createAdjustment(input: z.infer<typeof adjustmentSchema>, actor:
     await post(tx, {
       date: input.date,
       business: "CORPORATE_GIFTS",
+      companyId: await companyIdFor(null, tx),
       memo: `Stock adjustment ${no}: ${input.reason}`,
       sourceType: "STOCK_ADJUSTMENT",
       sourceId: no,

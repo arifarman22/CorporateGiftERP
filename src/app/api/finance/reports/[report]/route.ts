@@ -11,32 +11,33 @@ type Ctx = { params: Promise<{ report: string }> };
  * GET /api/finance/reports/<report>?from=&to=
  * For the business picked in the navbar (or &business=); profit-loss always shows every business.
  * trial-balance, profit-loss, balance-sheet, cash-flow, receivables, payables,
- * ledger (&accountId=&partyId=); receivables also for one of our companies (&companyId=)
+ * ledger (&accountId=&partyId=); all of them also for one of our companies (&companyId=, "none" =
+ * what is common to all of them)
  */
 export const GET = apiHandler("finance:view", async (request, { params }: Ctx) => {
   const url = new URL(request.url);
   const period = periodOf(url);
   const asked = url.searchParams.get("business");
   const business = isBusiness(asked) ? asked : businessOf(request);
+  const company = url.searchParams.get("companyId");
+  const companyId = company === "none" ? null : company ? parseId(company, "Company") : undefined;
   switch ((await params).report) {
     case "trial-balance":
-      return ok(await trialBalance({ ...period, business }));
+      return ok(await trialBalance({ ...period, business, companyId }));
     case "profit-loss":
-      return ok(await profitAndLoss(period));
+      return ok(await profitAndLoss({ ...period, companyId }));
     case "balance-sheet":
-      return ok({ ...(await balanceSheet(period.to, business)), orders: await orderResults(period.to, business) });
+      return ok({ ...(await balanceSheet(period.to, business, companyId)), orders: await orderResults(period.to, business, companyId) });
     case "cash-flow":
-      return ok(await cashFlow({ ...period, business }));
-    case "receivables": {
-      const companyId = url.searchParams.get("companyId");
-      return ok(await receivableAging(period.to, business, companyId ? parseId(companyId, "Company") : undefined));
-    }
+      return ok(await cashFlow({ ...period, business, companyId }));
+    case "receivables":
+      return ok(await receivableAging(period.to, business, companyId ?? undefined));
     case "payables":
-      return ok(await payableAging(period.to, business));
+      return ok(await payableAging(period.to, business, companyId));
     case "ledger": {
       const accountId = url.searchParams.get("accountId");
       if (!accountId) throw badRequest("Choose an account.");
-      return ok(await accountLedger(parseId(accountId, "Account"), { ...period, business }, url.searchParams.get("partyId") || undefined));
+      return ok(await accountLedger(parseId(accountId, "Account"), { ...period, business, companyId }, url.searchParams.get("partyId") || undefined));
     }
     default:
       throw notFound("Report");

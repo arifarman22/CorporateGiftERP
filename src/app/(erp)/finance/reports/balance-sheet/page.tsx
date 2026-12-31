@@ -78,6 +78,7 @@ export default function BalanceSheetPage() {
   return (
     <ReportPage<Bs, Flat>
       title="Balance sheet"
+      byCompany="common"
       asOf
       endpoint="/api/finance/reports/balance-sheet"
       exportRows={(d) => ({
