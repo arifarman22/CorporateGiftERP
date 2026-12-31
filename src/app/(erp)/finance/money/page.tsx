@@ -1,15 +1,15 @@
 "use client";
 
-import { ArrowLeftRight, Pencil, Plus, Scale } from "lucide-react";
+import { ArrowLeftRight, ListChecks, Pencil, Plus, Scale } from "lucide-react";
 import Link from "next/link";
-import { useState, type ReactNode } from "react";
-import { date, LineTable, money, Panel, post, put, Td, useAction } from "@/components/erp/kit";
+import { useState } from "react";
+import { CompanyChoice } from "@/components/erp/company-field";
+import { FormDialog, type Close } from "@/components/erp/form-dialog";
+import { date, LineTable, money, Panel, post, put, Td } from "@/components/erp/kit";
 import { accountLabel, refreshLookups, useLookups } from "@/components/erp/lookups";
 import { ReportPage, type ReportFilter } from "@/components/erp/report";
-import { Button } from "@/components/ui/button";
-import { Dialog } from "@/components/ui/dialog";
+import { Button, buttonClasses } from "@/components/ui/button";
 import { CheckboxField, SelectField, TextField } from "@/components/ui/form-field";
-import { FieldGrid } from "@/components/ui/section";
 import { useSession } from "@/lib/auth/session";
 import { cn } from "@/lib/cn";
 import { MONEY_FMT } from "@/lib/export";
@@ -22,6 +22,7 @@ interface Account {
   name: string;
   accountNo: string | null;
   isActive: boolean;
+  allowOverdraft: boolean;
   opening: number;
   in: number;
   out: number;
@@ -90,6 +91,10 @@ export default function MoneyPage() {
                 </Button>
               </>
             )}
+            <Link href="/finance/reconciliation" className={buttonClasses()}>
+              <ListChecks aria-hidden="true" className="size-3.5" />
+              Check bank statement
+            </Link>
             {can("finance:approve") && (
               <Button onClick={() => setDialog("opening")}>
                 <Scale aria-hidden="true" className="size-3.5" />
@@ -113,7 +118,7 @@ export default function MoneyPage() {
 function MoneyBook({ book: d, filter, only, setOnly, onEdit }: { book: Book; filter: ReportFilter; only: string | null; setOnly: (id: string | null) => void; onEdit?: (account: Account) => void }) {
   const accounts = only ? d.accounts.filter((a) => a.id === only) : d.accounts;
   const rows = only ? d.rows.filter((r) => r.changes[only] !== undefined) : d.rows;
-  const all: Account = { id: "", code: "", accountNo: null, isActive: true, name: "All accounts together", opening: total(d.accounts, (a) => a.opening), in: total(d.accounts, (a) => a.in), out: total(d.accounts, (a) => a.out), closing: total(d.accounts, (a) => a.closing) };
+  const all: Account = { id: "", code: "", accountNo: null, isActive: true, allowOverdraft: false, name: "All accounts together", opening: total(d.accounts, (a) => a.opening), in: total(d.accounts, (a) => a.in), out: total(d.accounts, (a) => a.out), closing: total(d.accounts, (a) => a.closing) };
   return (
     <div className="flex flex-col gap-4">
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
@@ -186,52 +191,28 @@ function CardLine({ label, value, className }: { label: string; value: string; c
   );
 }
 
-type Close = (saved: boolean) => void;
-
-function FormDialog({ title, description, button, onSave, onClose, children }: { title: string; description: string; button: string; onSave: () => Promise<unknown>; onClose: Close; children: ReactNode }) {
-  const { pending, act } = useAction();
-  return (
-    <Dialog
-      open
-      size="lg"
-      title={title}
-      description={description}
-      onClose={() => onClose(false)}
-      onSubmit={async () => {
-        if (await act("save", onSave, "Saved")) onClose(true);
-      }}
-      footer={
-        <>
-          <Button onClick={() => onClose(false)}>Cancel</Button>
-          <Button type="submit" variant="primary" loading={pending === "save"}>
-            {button}
-          </Button>
-        </>
-      }
-    >
-      <FieldGrid>{children}</FieldGrid>
-    </Dialog>
-  );
-}
-
 function AccountDialog({ onClose }: { onClose: Close }) {
-  const [f, setF] = useState({ name: "", accountNo: "", opening: "", date: todayIso() });
+  const lookups = useLookups();
+  const [f, setF] = useState({ name: "", accountNo: "", opening: "", date: todayIso(), companyId: "", allowOverdraft: false });
   return (
     <FormDialog title="New cash or bank account" description="It can then be chosen on every receipt, payment and cost." button="Add account" onSave={() => post("/api/finance/money", { ...f, opening: f.opening || 0 })} onClose={onClose}>
       <TextField label="Account name" required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="e.g. City Bank, bKash" />
       <TextField label="Account number" value={f.accountNo} onChange={(e) => setF({ ...f, accountNo: e.target.value })} />
       <TextField label="Opening balance (BDT)" {...NUMBER} inputMode="decimal" value={f.opening} onChange={(e) => setF({ ...f, opening: e.target.value })} hint="What is in it now" />
       <TextField label="On" type="date" required value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
+      <CompanyChoice lookups={lookups} label="Money of" value={f.companyId} onChange={(companyId) => setF({ ...f, companyId })} />
+      <CheckboxField label="May go below zero" hint="Only for an overdraft or loan account. Otherwise no more than its balance can be paid" checked={f.allowOverdraft} onChange={(e) => setF({ ...f, allowOverdraft: e.target.checked })} />
     </FormDialog>
   );
 }
 
 function EditAccountDialog({ account, onClose }: { account: Account; onClose: Close }) {
-  const [f, setF] = useState({ name: account.name, accountNo: account.accountNo ?? "", isActive: account.isActive });
+  const [f, setF] = useState({ name: account.name, accountNo: account.accountNo ?? "", isActive: account.isActive, allowOverdraft: account.allowOverdraft });
   return (
     <FormDialog title="Edit account" description="The transactions of the account stay as they are." button="Save" onSave={() => put(`/api/finance/money/${account.id}`, f)} onClose={onClose}>
       <TextField label="Account name" required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
       <TextField label="Account number" value={f.accountNo} onChange={(e) => setF({ ...f, accountNo: e.target.value })} />
+      <CheckboxField label="May go below zero" hint="Only for an overdraft or loan account" checked={f.allowOverdraft} onChange={(e) => setF({ ...f, allowOverdraft: e.target.checked })} />
       <CheckboxField label="In use" hint="Off: it can no longer be chosen. Only for an empty account" checked={f.isActive} onChange={(e) => setF({ ...f, isActive: e.target.checked })} />
     </FormDialog>
   );
@@ -244,7 +225,8 @@ function useAccountOptions() {
 
 function TransferDialog({ onClose }: { onClose: Close }) {
   const accounts = useAccountOptions();
-  const [f, setF] = useState({ fromId: "", toId: "", amount: "", date: todayIso(), reference: "" });
+  const lookups = useLookups();
+  const [f, setF] = useState({ fromId: "", toId: "", amount: "", date: todayIso(), reference: "", companyId: "" });
   return (
     <FormDialog title="Transfer between own accounts" description="For example cash put into the bank. It is no income and no cost." button="Transfer" onSave={() => post("/api/finance/money/transfer", f)} onClose={onClose}>
       <SelectField label="From account (−)" required value={f.fromId} options={accounts} onChange={(e) => setF({ ...f, fromId: e.target.value })} />
@@ -252,18 +234,21 @@ function TransferDialog({ onClose }: { onClose: Close }) {
       <TextField label="Amount (BDT)" required {...POSITIVE} inputMode="decimal" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} />
       <TextField label="Date" type="date" required value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
       <TextField label="Reference" value={f.reference} onChange={(e) => setF({ ...f, reference: e.target.value })} />
+      <CompanyChoice lookups={lookups} label="Money of" value={f.companyId} onChange={(companyId) => setF({ ...f, companyId })} />
     </FormDialog>
   );
 }
 
 function OpeningDialog({ onClose }: { onClose: Close }) {
   const accounts = useAccountOptions();
-  const [f, setF] = useState({ accountId: "", opening: "", date: todayIso() });
+  const lookups = useLookups();
+  const [f, setF] = useState({ accountId: "", opening: "", date: todayIso(), companyId: "" });
   return (
     <FormDialog title="Opening balance" description="What was in the account on the day you started with this software. Entering it again replaces the earlier one." button="Save opening balance" onSave={() => post("/api/finance/money/opening", f)} onClose={onClose}>
       <SelectField label="Account" required value={f.accountId} options={accounts} onChange={(e) => setF({ ...f, accountId: e.target.value })} />
       <TextField label="Opening balance (BDT)" required {...NUMBER} inputMode="decimal" value={f.opening} onChange={(e) => setF({ ...f, opening: e.target.value })} />
       <TextField label="On" type="date" required value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
+      <CompanyChoice lookups={lookups} label="Money of" value={f.companyId} onChange={(companyId) => setF({ ...f, companyId })} />
     </FormDialog>
   );
 }

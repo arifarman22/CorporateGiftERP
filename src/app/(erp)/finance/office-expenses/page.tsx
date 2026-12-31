@@ -2,6 +2,7 @@
 
 import { Plus } from "lucide-react";
 import { useState } from "react";
+import { CompanyChoice } from "@/components/erp/company-field";
 import { date, LineTable, Loaded, money, Panel, pct, post, Td, useAction, useApi } from "@/components/erp/kit";
 import { useLookups, usualAccount } from "@/components/erp/lookups";
 import { MoneyFields } from "@/components/erp/money-fields";
@@ -30,6 +31,7 @@ interface Expense {
   cancelledAt: string | null;
   cancelReason: string | null;
   account: { name: string };
+  company: { name: string } | null;
   files: number;
 }
 interface OfficeCosts {
@@ -50,7 +52,7 @@ export default function OfficeExpensesPage() {
     <PageContainer>
       <PageHead
         title="Office costs"
-        subtitle="Rent, salary and bills. They belong to no single order, so each month's total is shared over the orders invoiced in that month."
+        subtitle="Rent, bills and other running costs (salaries: Finance › Salaries). They belong to no single order, so each month's total is shared over the orders invoiced in that month."
         actions={
           can("finance:create") && (
             <Button variant="primary" onClick={() => setDialog("new")}>
@@ -91,7 +93,7 @@ export default function OfficeExpensesPage() {
                       <Td>{date(r.date)}</Td>
                       <Td>
                         {r.category}
-                        <span className="block text-xs text-ink-faint">{[r.description, r.reference, r.cancelReason && `Cancelled: ${r.cancelReason}`].filter(Boolean).join(" · ")}</span>
+                        <span className="block text-xs text-ink-faint">{[r.company?.name, r.description, r.reference, r.cancelReason && `Cancelled: ${r.cancelReason}`].filter(Boolean).join(" · ")}</span>
                       </Td>
                       <Td>{r.account.name} (−)</Td>
                       <Td>
@@ -133,7 +135,7 @@ const OWN = "own";
 function ExpenseDialog({ earlier, onClose }: { earlier: string[]; onClose: (saved: boolean) => void }) {
   const lookups = useLookups();
   const { pending, act } = useAction();
-  const [f, setF] = useState({ category: "Office rent", own: "", date: todayIso(), amount: "", method: "BANK", accountId: "", description: "", reference: "" });
+  const [f, setF] = useState({ category: "Office rent", own: "", date: todayIso(), amount: "", method: "BANK", accountId: "", companyId: "", description: "", reference: "" });
   const [files, setFiles] = useState<File[]>([]);
   const set = (p: Partial<typeof f>) => setF((x) => ({ ...x, ...p }));
   const types = [...new Set([...OFFICE_CATEGORIES, ...earlier])];
@@ -165,6 +167,7 @@ function ExpenseDialog({ earlier, onClose }: { earlier: string[]; onClose: (save
         <TextField label="Date" type="date" required value={f.date} onChange={(e) => set({ date: e.target.value })} hint="Decides the month it is shared in" />
         <TextField label="Amount (BDT)" required {...POSITIVE} inputMode="decimal" value={f.amount} onChange={(e) => set({ amount: e.target.value })} />
         <MoneyFields direction="out" lookups={lookups} value={f} amount={f.amount} onChange={set} />
+        <CompanyChoice lookups={lookups} label="Cost of" value={f.companyId} common="All companies together" hint="Shared over the sales of the chosen company, or of all" onChange={(companyId) => set({ companyId })} />
         <TextField label="Description" value={f.description} onChange={(e) => set({ description: e.target.value })} placeholder="e.g. December rent" />
         <TextField label="Reference" value={f.reference} onChange={(e) => set({ reference: e.target.value })} />
         <ProofFiles hint="Bill, signed salary sheet." onChange={setFiles} />

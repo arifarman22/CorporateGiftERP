@@ -10,6 +10,7 @@ export default function CashFlowPage() {
   return (
     <ReportPage<Cf, { label: string; amount: number }>
       title="Cash flow"
+      byCompany="common"
       subtitle="Money in and out of cash, bank and mobile banking, by kind of document."
       endpoint="/api/finance/reports/cash-flow"
       exportRows={(d) => ({

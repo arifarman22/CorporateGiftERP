@@ -215,6 +215,7 @@ export function receiveGoods(poId: string, input: z.infer<typeof receiveSchema>,
     await post(tx, {
       date: input.date,
       business: po.business,
+      companyId: po.companyId,
       memo: `Goods received ${no} against ${po.no}`,
       sourceType: "GOODS_RECEIPT",
       sourceId: receipt.id,
@@ -305,6 +306,8 @@ export const supplierPaymentSchema = z.object({
   accountId: optionalUuid,
   reference: optionalText,
   poId: optionalUuid,
+  /** Our company that pays. With a PO it is that of the PO. */
+  companyId: optionalUuid,
   notes: optionalText,
   /** The user was told that this is more than is owed and pays it anyway. */
   confirmExtra: z.boolean().default(false),
@@ -319,16 +322,19 @@ export function createSupplierPayment(input: z.infer<typeof supplierPaymentSchem
     const extra = await checkExtra(tx, input);
     const account = await moneyAccount(tx, input.accountId, input.method);
     const no = await nextDocNo(tx, DOC.SUPPLIER_PAYMENT, input.date);
-    const payment = await tx.supplierPayment.create({ data: { ...data, accountId: account.id, extra, no, business: "CORPORATE_GIFTS", createdBy: actor.id } });
+    const po = input.poId ? await tx.purchaseOrder.findUnique({ where: { id: input.poId }, select: { companyId: true } }) : null;
+    const companyId = po?.companyId ?? (await companyIdFor(input.companyId, tx));
+    const payment = await tx.supplierPayment.create({ data: { ...data, companyId, accountId: account.id, extra, no, business: "CORPORATE_GIFTS", createdBy: actor.id } });
     await postSupplierPayment(tx, payment, account.code, actor);
     return payment;
   });
 }
 
-export function postSupplierPayment(tx: Tx, payment: { id: string; no: string; version: number; date: Date; business: Business; supplierId: string; amount: unknown; reference: string | null }, accountCode: string, actor: Actor) {
+export function postSupplierPayment(tx: Tx, payment: { id: string; no: string; version: number; date: Date; business: Business; companyId: string | null; supplierId: string; amount: unknown; reference: string | null }, accountCode: string, actor: Actor) {
   return post(tx, {
     date: payment.date,
     business: payment.business,
+    companyId: payment.companyId,
     memo: `Payment ${payment.no} to supplier${payment.version > 1 ? ` corrected (${payment.version - 1})` : ""}${payment.reference ? ` (${payment.reference})` : ""}`,
     sourceType: "SUPPLIER_PAYMENT",
     sourceId: versionedId(payment),

@@ -21,10 +21,17 @@ export const CHART: Row[] = [
   { code: "1130", name: "Mobile banking (bKash / Nagad)", type: "ASSET", parent: "1100" },
   { code: "1200", name: "Accounts receivable", type: "ASSET", parent: "1000" },
   { code: "1300", name: "Inventory", type: "ASSET", parent: "1000" },
+  { code: "1410", name: "VAT kept back by customers (VDS)", type: "ASSET", parent: "1000" },
+  { code: "1420", name: "Advance income tax kept back by customers (AIT)", type: "ASSET", parent: "1000" },
+  { code: "1430", name: "Salary advances to employees", type: "ASSET", parent: "1000" },
+  { code: "1500", name: "Fixed assets", type: "ASSET", parent: "1000" },
+  { code: "1590", name: "Accumulated depreciation", type: "ASSET", parent: "1000" },
   { code: "2000", name: "Liabilities", type: "LIABILITY", group: true },
   { code: "2100", name: "Accounts payable", type: "LIABILITY", parent: "2000" },
   { code: "2200", name: "VAT payable (output tax)", type: "LIABILITY", parent: "2000" },
   { code: "2300", name: "Customer advances", type: "LIABILITY", parent: "2000" },
+  { code: "2400", name: "Salary payable", type: "LIABILITY", parent: "2000" },
+  { code: "2500", name: "Salary tax payable", type: "LIABILITY", parent: "2000" },
   { code: "3000", name: "Equity", type: "EQUITY", group: true },
   { code: "3100", name: "Owner's capital", type: "EQUITY", parent: "3000" },
   { code: "3200", name: "Retained earnings", type: "EQUITY", parent: "3000" },
@@ -37,6 +44,8 @@ export const CHART: Row[] = [
   { code: "5120", name: "Sample costs", type: "EXPENSE", parent: "5000" },
   { code: "5200", name: "Operating expenses", type: "EXPENSE", parent: "5000" },
   { code: "5210", name: "Office expenses (rent, salary, bills)", type: "EXPENSE", parent: "5000" },
+  { code: "5300", name: "Depreciation", type: "EXPENSE", parent: "5000" },
+  { code: "5310", name: "Loss (or gain) on sale of assets", type: "EXPENSE", parent: "5000" },
 ];
 
 export async function seed(prisma: PrismaClient, admin: { phone: string; password: string; name?: string }) {

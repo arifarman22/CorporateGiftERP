@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Period } from "@/features/finance/server";
+import { companyIdFor } from "@/features/masters/companies";
 import type { Business } from "@/generated/prisma/client";
 import { ACC, documentId, MONEY_ACCOUNTS, moneyAccount, post, reverse } from "@/lib/accounting";
 import { badRequest, notFound } from "@/lib/api/errors";
@@ -8,7 +9,7 @@ import type { Actor } from "@/lib/auth/actor";
 import { DOC, nextDocNo } from "@/lib/doc-no";
 import { formatMoney, num, round2 } from "@/lib/money";
 import { db, transaction, type Tx } from "@/lib/prisma/client";
-import { dateField, optionalText, requiredText, uuid } from "@/lib/validation";
+import { dateField, optionalText, optionalUuid, requiredText, uuid } from "@/lib/validation";
 
 // ─── Transactions in plain words ─────────────────────────────────────────────
 
@@ -23,6 +24,13 @@ const KIND: Record<string, { label: string; path?: string }> = {
   GIFT_INVOICE: { label: "Invoice to customer", path: "/gifts/invoices" },
   GIFT_CREDIT_NOTE: { label: "Credit note to customer" },
   OFFICE_EXPENSE: { label: "Office cost" },
+  CUSTOMER_REFUND: { label: "Refund to customer" },
+  FIXED_ASSET: { label: "Fixed asset" },
+  DEPRECIATION: { label: "Depreciation" },
+  ASSET_DISPOSAL: { label: "Fixed asset sold or scrapped" },
+  SALARY_SHEET: { label: "Salary sheet" },
+  SALARY_PAYMENT: { label: "Salaries paid" },
+  SALARY_ADVANCE: { label: "Salary advance to employee" },
   MONEY_TRANSFER: { label: "Transfer between own accounts" },
   OPENING_BALANCE: { label: "Opening balance" },
   STOCK_ADJUSTMENT: { label: "Stock adjustment" },
@@ -77,7 +85,7 @@ export async function allTransactions({ from, to, business }: Period) {
 
 /** The cash, bank and mobile accounts, with every plus and minus of a period and the balance after it. An opening balance is no plus: it counts as what was there before. */
 export async function moneyBook({ from, to, business }: Period) {
-  const accounts = await db().account.findMany({ where: MONEY_ACCOUNTS, orderBy: { code: "asc" }, select: { id: true, code: true, name: true, accountNo: true, isActive: true } });
+  const accounts = await db().account.findMany({ where: MONEY_ACCOUNTS, orderBy: { code: "asc" }, select: { id: true, code: true, name: true, accountNo: true, isActive: true, allowOverdraft: true } });
   const inMoney = { lines: { some: { account: MONEY_ACCOUNTS } } };
   const [before, all] = await Promise.all([
     db().journalLine.groupBy({ by: ["accountId"], where: { business, account: MONEY_ACCOUNTS, entry: { date: { lt: from } } }, _sum: { debit: true, credit: true } }),
@@ -117,7 +125,7 @@ export async function moneyBalances(business?: Business, client: Tx = db()) {
 // ─── Accounts, opening balances and transfers ────────────────────────────────
 
 const balance = z.coerce.number({ error: "Enter a number" }).min(0, "Cannot be negative");
-export const moneyAccountSchema = z.object({ name: requiredText("Account name"), accountNo: optionalText.optional(), opening: balance.default(0), date: dateField });
+export const moneyAccountSchema = z.object({ name: requiredText("Account name"), accountNo: optionalText.optional(), opening: balance.default(0), date: dateField, companyId: optionalUuid, allowOverdraft: z.boolean().default(false) });
 
 export function createMoneyAccount(input: z.infer<typeof moneyAccountSchema>, actor: Actor) {
   return transaction(async (tx) => {
@@ -128,13 +136,13 @@ export function createMoneyAccount(input: z.infer<typeof moneyAccountSchema>, ac
     // 1140, 1150, … then the numbers in between.
     const code = [...Array.from({ length: 6 }, (_, i) => 1140 + i * 10), ...Array.from({ length: 99 }, (_, i) => 1101 + i)].map(String).find((c) => !used.has(c));
     if (!code) throw badRequest("All account codes under Cash and bank are used.");
-    const account = await tx.account.create({ data: { code, name: input.name, accountNo: input.accountNo, type: "ASSET", parentId: group.id } });
+    const account = await tx.account.create({ data: { code, name: input.name, accountNo: input.accountNo, type: "ASSET", parentId: group.id, allowOverdraft: input.allowOverdraft } });
     if (input.opening) await openingTx(tx, account, input, actor);
     return account;
   });
 }
 
-export const moneyAccountUpdateSchema = z.object({ name: requiredText("Account name"), accountNo: optionalText, isActive: z.boolean() });
+export const moneyAccountUpdateSchema = z.object({ name: requiredText("Account name"), accountNo: optionalText, isActive: z.boolean(), allowOverdraft: z.boolean().optional() });
 
 /** A new name or number, or closing an empty account: it can then no longer be chosen. */
 export function updateMoneyAccount(id: string, input: z.infer<typeof moneyAccountUpdateSchema>) {
@@ -148,7 +156,7 @@ export function updateMoneyAccount(id: string, input: z.infer<typeof moneyAccoun
   });
 }
 
-export const openingSchema = z.object({ accountId: uuid, opening: balance, date: dateField });
+export const openingSchema = z.object({ accountId: uuid, opening: balance, date: dateField, companyId: optionalUuid });
 
 /** What was in the account when the software was started. Setting it again replaces the earlier one. */
 export function setOpeningBalance(input: z.infer<typeof openingSchema>, actor: Actor) {
@@ -159,7 +167,7 @@ export function setOpeningBalance(input: z.infer<typeof openingSchema>, actor: A
   });
 }
 
-async function openingTx(tx: Tx, account: { id: string; code: string; name: string }, input: { opening: number; date: Date }, actor: Actor) {
+async function openingTx(tx: Tx, account: { id: string; code: string; name: string }, input: { opening: number; date: Date; companyId: string | null }, actor: Actor) {
   await tx.$queryRaw`SELECT "id" FROM "Account" WHERE "id" = ${account.id} FOR UPDATE`;
   const earlier = await tx.journalEntry.findMany({ where: { sourceType: "OPENING_BALANCE", sourceId: { startsWith: account.id } }, orderBy: { createdAt: "asc" }, select: { sourceId: true, date: true } });
   const last = earlier.at(-1);
@@ -167,6 +175,7 @@ async function openingTx(tx: Tx, account: { id: string; code: string; name: stri
   await post(tx, {
     date: input.date,
     business: "CORPORATE_GIFTS",
+    companyId: await companyIdFor(input.companyId, tx),
     memo: `Opening balance of ${account.name}`,
     sourceType: "OPENING_BALANCE",
     sourceId: earlier.length ? `${account.id}:v${earlier.length + 1}` : account.id,
@@ -180,7 +189,7 @@ async function openingTx(tx: Tx, account: { id: string; code: string; name: stri
 }
 
 export const transferSchema = z
-  .object({ fromId: uuid, toId: uuid, date: dateField, amount: z.coerce.number().positive("Enter the amount"), reference: optionalText })
+  .object({ fromId: uuid, toId: uuid, date: dateField, amount: z.coerce.number().positive("Enter the amount"), reference: optionalText, companyId: optionalUuid })
   .refine((t) => t.fromId !== t.toId, { message: "Choose two different accounts", path: ["toId"] });
 
 /** Moves money between two own accounts; no income and no cost. */
@@ -192,6 +201,7 @@ export function transferMoney(input: z.infer<typeof transferSchema>, actor: Acto
     return post(tx, {
       date: input.date,
       business: "CORPORATE_GIFTS",
+      companyId: await companyIdFor(input.companyId, tx),
       memo: `${from.name} → ${to.name}${input.reference ? ` (${input.reference})` : ""}`,
       sourceType: "MONEY_TRANSFER",
       sourceId: randomUUID(),

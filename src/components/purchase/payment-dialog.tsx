@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { CompanyChoice } from "@/components/erp/company-field";
 import { post, useAction } from "@/components/erp/kit";
 import { options, useLookups, usualAccount } from "@/components/erp/lookups";
 import { MoneyFields } from "@/components/erp/money-fields";
@@ -38,7 +39,7 @@ export function SupplierPaymentDialog({ supplierId = "", poId, amount = "", onCl
   const lookups = useLookups();
   const { pending, act } = useAction();
   const extra = useExtraPayment();
-  const [f, setF] = useState({ supplierId, date: todayIso(), amount, method: "BANK", accountId: "", reference: "", notes: "" });
+  const [f, setF] = useState({ supplierId, date: todayIso(), amount, method: "BANK", accountId: "", companyId: "", reference: "", notes: "" });
   const [files, setFiles] = useState<File[]>([]);
 
   async function save(confirmExtra = false) {
@@ -70,6 +71,7 @@ export function SupplierPaymentDialog({ supplierId = "", poId, amount = "", onCl
         <FieldGrid>
           <SearchSelectField label="Supplier" required value={f.supplierId} disabled={!!supplierId} options={[{ value: "", label: "Choose a supplier" }, ...options(lookups?.suppliers)]} onChange={(e) => setF({ ...f, supplierId: e.target.value })} />
           <TextField label="Date" type="date" required value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
+          {!poId && <CompanyChoice lookups={lookups} label="Paid for (our company)" value={f.companyId} onChange={(companyId) => setF({ ...f, companyId })} />}
           <MoneyFields direction="out" lookups={lookups} value={f} amount={f.amount} onChange={(v) => setF({ ...f, ...v })} />
           <TextField label="Amount (BDT)" required {...POSITIVE} inputMode="decimal" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} hint="Part payments are fine" />
           <TextField label="Reference" value={f.reference} onChange={(e) => setF({ ...f, reference: e.target.value })} hint="Cheque, transfer or transaction no." />

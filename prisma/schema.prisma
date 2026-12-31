@@ -244,6 +244,7 @@ model Customer {
   orders          GiftOrder[]
   invoices        GiftInvoice[]
   receipts        CustomerReceipt[]
+  refunds         CustomerRefund[]
   creditNotes     GiftCreditNote[]
 }
 
@@ -271,6 +272,12 @@ model Company {
   purchaseOrders    PurchaseOrder[]
   invoices          GiftInvoice[]
   receipts          CustomerReceipt[]
+  refunds           CustomerRefund[]
+  supplierPayments  SupplierPayment[]
+  officeExpenses    OfficeExpense[]
+  journals          JournalEntry[]
+  assets            FixedAsset[]
+  employees         Employee[]
 }
 
 model CustomerContact {
@@ -433,26 +440,34 @@ enum AccountType {
 }
 
 model Account {
-  id        String             @id @default(uuid())
-  code      String             @unique
-  name      String
+  id              String               @id @default(uuid())
+  code            String               @unique
+  name            String
   /// Number of a bank or mobile banking account.
-  accountNo String?
-  type      AccountType
-  parentId  String?
-  isGroup   Boolean            @default(false)
-  isSystem  Boolean            @default(false)
-  isActive  Boolean            @default(true)
-  createdAt DateTime           @default(now())
-  updatedAt DateTime           @updatedAt
-  parent    Account?           @relation("AccountTree", fields: [parentId], references: [id])
-  children  Account[]          @relation("AccountTree")
-  lines     JournalLine[]
-  receipts  CustomerReceipt[]
-  payments  SupplierPayment[]
-  costs     GiftOrderExpense[]
-  samples   GiftSample[]
-  office    OfficeExpense[]
+  accountNo       String?
+  type            AccountType
+  parentId        String?
+  isGroup         Boolean              @default(false)
+  isSystem        Boolean              @default(false)
+  isActive        Boolean              @default(true)
+  /// The bank lets it go below zero. Otherwise nothing more than its balance can be paid from it.
+  allowOverdraft  Boolean              @default(false)
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
+  parent          Account?             @relation("AccountTree", fields: [parentId], references: [id])
+  children        Account[]            @relation("AccountTree")
+  lines           JournalLine[]
+  receipts        CustomerReceipt[]
+  payments        SupplierPayment[]
+  costs           GiftOrderExpense[]
+  samples         GiftSample[]
+  office          OfficeExpense[]
+  refunds         CustomerRefund[]
+  reconciliations BankReconciliation[]
+  assets          FixedAsset[]         @relation("AssetPaidFrom")
+  assetSales      FixedAsset[]         @relation("AssetSoldInto")
+  salaryAdvances  SalaryAdvance[]
+  salaryPayments  SalaryPayment[]
 }
 
 /// A posted voucher; immutable. Module documents post exactly once: (sourceType, sourceId)
@@ -462,35 +477,43 @@ model JournalEntry {
   no         String        @unique
   date       DateTime      @db.Date
   business   Business?
+  /// Our company it belongs to. Empty = common to all of them (shared office costs).
+  companyId  String?
   memo       String?
   sourceType String?
   sourceId   String?
   sourceNo   String?
   createdBy  String?
   createdAt  DateTime      @default(now())
+  company    Company?      @relation(fields: [companyId], references: [id])
   lines      JournalLine[]
 
   @@unique([sourceType, sourceId])
   @@index([date])
+  @@index([companyId])
 }
 
 model JournalLine {
-  id        String       @id @default(uuid())
-  entryId   String
-  accountId String
-  debit     Decimal      @default(0) @db.Decimal(18, 2)
-  credit    Decimal      @default(0) @db.Decimal(18, 2)
+  id               String              @id @default(uuid())
+  entryId          String
+  accountId        String
+  debit            Decimal             @default(0) @db.Decimal(18, 2)
+  credit           Decimal             @default(0) @db.Decimal(18, 2)
   /// Cost / profit centre.
-  business  Business?
+  business         Business?
   /// "CUSTOMER" | "SUPPLIER" for receivable / payable sub-ledgers.
-  partyType String?
-  partyId   String?
-  memo      String?
-  entry     JournalEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
-  account   Account      @relation(fields: [accountId], references: [id])
+  partyType        String?
+  partyId          String?
+  memo             String?
+  /// Bank statement the line was found on.
+  reconciliationId String?
+  entry            JournalEntry        @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  account          Account             @relation(fields: [accountId], references: [id])
+  reconciliation   BankReconciliation? @relation(fields: [reconciliationId], references: [id])
 
   @@index([accountId])
   @@index([partyType, partyId])
+  @@index([reconciliationId])
 }
 
 enum PaymentMethod {
@@ -513,6 +536,12 @@ model CustomerReceipt {
   giftOrderId String?
   business    Business
   amount      Decimal             @db.Decimal(18, 2)
+  /// Part of the amount the customer kept back as VAT and income tax and paid to the government for us.
+  vatKept     Decimal             @default(0) @db.Decimal(18, 2)
+  aitKept     Decimal             @default(0) @db.Decimal(18, 2)
+  /// Numbers of the certificates for them (Mushak 6.6, AIT challan); empty = still to be collected.
+  vatCertNo   String?
+  aitCertNo   String?
   method      PaymentMethod
   /// Cash, bank or mobile account the money came into.
   accountId   String?
@@ -527,6 +556,7 @@ model CustomerReceipt {
   giftOrder   GiftOrder?          @relation(fields: [giftOrderId], references: [id])
   account     Account?            @relation(fields: [accountId], references: [id])
   allocations ReceiptAllocation[]
+  refunds     CustomerRefund[]
 
   @@index([customerId])
   @@index([giftOrderId])
@@ -554,6 +584,8 @@ model OfficeExpense {
   id           String        @id @default(uuid())
   no           String        @unique
   date         DateTime      @db.Date
+  /// Our company it is for. Empty = common, shared over the sales of all companies.
+  companyId    String?
   category     String
   description  String?
   amount       Decimal       @db.Decimal(18, 2)
@@ -565,6 +597,7 @@ model OfficeExpense {
   cancelledAt  DateTime?
   cancelReason String?
   account      Account       @relation(fields: [accountId], references: [id])
+  company      Company?      @relation(fields: [companyId], references: [id])
 
   @@index([date])
 }
@@ -586,6 +619,189 @@ model PaymentChange {
   decidedAt     DateTime?
 
   @@index([entityType, entityId])
+}
+
+/// Unused advance given back to the customer.
+model CustomerRefund {
+  id           String          @id @default(uuid())
+  no           String          @unique
+  date         DateTime        @db.Date
+  customerId   String
+  companyId    String
+  receiptId    String
+  amount       Decimal         @db.Decimal(18, 2)
+  method       PaymentMethod
+  accountId    String
+  reference    String?
+  reason       String
+  createdBy    String?
+  createdAt    DateTime        @default(now())
+  cancelledAt  DateTime?
+  cancelReason String?
+  customer     Customer        @relation(fields: [customerId], references: [id])
+  company      Company         @relation(fields: [companyId], references: [id])
+  receipt      CustomerReceipt @relation(fields: [receiptId], references: [id])
+  account      Account         @relation(fields: [accountId], references: [id])
+
+  @@index([receiptId])
+  @@index([customerId])
+}
+
+/// A bank statement whose lines were all found in the books: ticked lines + earlier ones = its balance.
+model BankReconciliation {
+  id          String        @id @default(uuid())
+  accountId   String
+  date        DateTime      @db.Date
+  balance     Decimal       @db.Decimal(18, 2)
+  createdBy   String?
+  createdName String
+  createdAt   DateTime      @default(now())
+  account     Account       @relation(fields: [accountId], references: [id])
+  lines       JournalLine[]
+
+  @@index([accountId, date])
+}
+
+/// Furniture, computers, vehicles …: the cost is spread over the months of use (straight line).
+model FixedAsset {
+  id                  String              @id @default(uuid())
+  no                  String              @unique
+  name                String
+  category            String
+  companyId           String
+  /// Month depreciation starts in.
+  date                DateTime            @db.Date
+  cost                Decimal             @db.Decimal(18, 2)
+  /// What it is still worth at the end.
+  salvage             Decimal             @default(0) @db.Decimal(18, 2)
+  lifeMonths          Int
+  /// Depreciated before it was entered here (for things already owned).
+  openingDepreciation Decimal             @default(0) @db.Decimal(18, 2)
+  /// Account it was paid from; empty = already owned when the software was started.
+  accountId           String?
+  notes               String?
+  createdBy           String?
+  createdAt           DateTime            @default(now())
+  disposedAt          DateTime?           @db.Date
+  /// Received when it was sold (0 = scrapped).
+  soldFor             Decimal?            @db.Decimal(18, 2)
+  soldAccountId       String?
+  cancelledAt         DateTime?
+  cancelReason        String?
+  company             Company             @relation(fields: [companyId], references: [id])
+  account             Account?            @relation("AssetPaidFrom", fields: [accountId], references: [id])
+  soldAccount         Account?            @relation("AssetSoldInto", fields: [soldAccountId], references: [id])
+  depreciation        AssetDepreciation[]
+}
+
+/// Depreciation posted for one month.
+model AssetDepreciation {
+  id      String     @id @default(uuid())
+  assetId String
+  /// First day of the month.
+  month   DateTime   @db.Date
+  amount  Decimal    @db.Decimal(18, 2)
+  asset   FixedAsset @relation(fields: [assetId], references: [id])
+
+  @@unique([assetId, month])
+}
+
+model Employee {
+  id          String          @id @default(uuid())
+  name        String
+  designation String?
+  phone       String?
+  /// Empty = works for all our companies; the salary is then a common cost.
+  companyId   String?
+  joinedAt    DateTime?       @db.Date
+  /// Monthly gross salary.
+  salary      Decimal         @db.Decimal(18, 2)
+  isActive    Boolean         @default(true)
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+  company     Company?        @relation(fields: [companyId], references: [id])
+  advances    SalaryAdvance[]
+  payslips    PayrollItem[]
+}
+
+/// Money given before the salary; taken back from later salaries.
+model SalaryAdvance {
+  id           String        @id @default(uuid())
+  no           String        @unique
+  date         DateTime      @db.Date
+  employeeId   String
+  amount       Decimal       @db.Decimal(18, 2)
+  method       PaymentMethod
+  accountId    String
+  notes        String?
+  createdBy    String?
+  createdAt    DateTime      @default(now())
+  cancelledAt  DateTime?
+  cancelReason String?
+  employee     Employee      @relation(fields: [employeeId], references: [id])
+  account      Account       @relation(fields: [accountId], references: [id])
+
+  @@index([employeeId])
+}
+
+/// Salary sheet of a month: the cost and what is owed to the employees.
+model PayrollRun {
+  id           String          @id @default(uuid())
+  no           String          @unique
+  /// First day of the month.
+  month        DateTime        @db.Date
+  notes        String?
+  createdBy    String?
+  createdAt    DateTime        @default(now())
+  cancelledAt  DateTime?
+  cancelReason String?
+  items        PayrollItem[]
+  payments     SalaryPayment[]
+
+  @@index([month])
+}
+
+/// net = salary + bonus - deduction - tax - advance
+model PayrollItem {
+  id         String         @id @default(uuid())
+  runId      String
+  employeeId String
+  companyId  String?
+  salary     Decimal        @db.Decimal(18, 2)
+  bonus      Decimal        @default(0) @db.Decimal(18, 2)
+  /// Absence and the like: not earned, so no cost.
+  deduction  Decimal        @default(0) @db.Decimal(18, 2)
+  /// Income tax kept back for the government.
+  tax        Decimal        @default(0) @db.Decimal(18, 2)
+  /// Earlier advance taken back.
+  advance    Decimal        @default(0) @db.Decimal(18, 2)
+  net        Decimal        @db.Decimal(18, 2)
+  paymentId  String?
+  run        PayrollRun     @relation(fields: [runId], references: [id], onDelete: Cascade)
+  employee   Employee       @relation(fields: [employeeId], references: [id])
+  payment    SalaryPayment? @relation(fields: [paymentId], references: [id])
+
+  @@unique([runId, employeeId])
+  @@index([employeeId])
+}
+
+/// Salaries of a sheet paid from one account.
+model SalaryPayment {
+  id           String        @id @default(uuid())
+  no           String        @unique
+  date         DateTime      @db.Date
+  runId        String
+  amount       Decimal       @db.Decimal(18, 2)
+  method       PaymentMethod
+  accountId    String
+  reference    String?
+  createdBy    String?
+  createdAt    DateTime      @default(now())
+  cancelledAt  DateTime?
+  cancelReason String?
+  run          PayrollRun    @relation(fields: [runId], references: [id])
+  account      Account       @relation(fields: [accountId], references: [id])
+  items        PayrollItem[]
 }
 
 enum PurchaseOrderStatus {
@@ -673,6 +889,8 @@ model SupplierPayment {
   no         String         @unique
   date       DateTime       @db.Date
   supplierId String
+  /// Our company that pays: that of the PO, else the chosen one.
+  companyId  String?
   business   Business
   amount     Decimal        @db.Decimal(18, 2)
   method     PaymentMethod
@@ -689,6 +907,7 @@ model SupplierPayment {
   createdAt  DateTime       @default(now())
   supplier   Supplier       @relation(fields: [supplierId], references: [id])
   account    Account?       @relation(fields: [accountId], references: [id])
+  company    Company?       @relation(fields: [companyId], references: [id])
   po         PurchaseOrder? @relation(fields: [poId], references: [id])
 
   @@index([supplierId])
@@ -1011,6 +1230,8 @@ model GiftOrderExpense {
   accountId       String?
   createdBy       String?
   createdAt       DateTime        @default(now())
+  cancelledAt     DateTime?
+  cancelReason    String?
   order           GiftOrder       @relation(fields: [orderId], references: [id])
   orderItem       GiftOrderItem?  @relation(fields: [orderItemId], references: [id])
   account         Account?        @relation(fields: [accountId], references: [id])

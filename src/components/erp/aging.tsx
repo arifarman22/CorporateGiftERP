@@ -1,8 +1,5 @@
 "use client";
 
-import { useState } from "react";
-import { SelectField } from "@/components/ui/form-field";
-import { useLookups } from "./lookups";
 import { LineTable, money, Panel, Td } from "./kit";
 import { ReportPage } from "./report";
 import { MONEY_FMT } from "@/lib/export";
@@ -12,12 +9,9 @@ interface Aging { buckets: string[]; rows: Row[] }
 
 /** Receivable / payable aging by party (blueprint §07 finance aging). */
 export function AgingReport({ title, endpoint, party }: { title: string; endpoint: string; party: "Customer" | "Supplier" }) {
-  const lookups = useLookups();
-  const [companyId, setCompanyId] = useState("");
   return (
     <ReportPage<Aging, Row>
-      extraQuery={companyId && `&companyId=${companyId}`}
-      extraFilters={party === "Customer" && <SelectField label="Our company" value={companyId} options={[{ value: "", label: "All companies" }, ...(lookups?.companies ?? []).map((c) => ({ value: c.id, label: c.name }))]} onChange={(e) => setCompanyId(e.target.value)} className="w-52" />}
+      byCompany
       title={title}
       asOf
       endpoint={endpoint}

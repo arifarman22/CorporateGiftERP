@@ -48,6 +48,8 @@ async function main() {
   if ((await prisma.giftInquiry.count()) > 0) throw new Error("Database is not empty; use a fresh one.");
 
   await seed(prisma, { phone: "01700000000", password: "Check@12345" });
+  // This check pays before anything came in; the limit has its own checks in accounts-check.ts.
+  await prisma.account.updateMany({ where: { code: { in: [ACC.CASH, ACC.BANK, ACC.MOBILE_BANKING] } }, data: { allowOverdraft: true } });
   const owner = await prisma.user.findFirstOrThrow({ where: { role: "OWNER" } });
   const actor: Actor = { id: owner.id, name: owner.name, role: "OWNER" };
   const sales: Actor = { id: owner.id, name: "Sales", role: "SALES" };
@@ -161,7 +163,7 @@ async function main() {
   const advanceReceipt = (await prisma.customerReceipt.findFirstOrThrow()).id;
   await fin.applyAdvance({ receiptId: advanceReceipt, invoiceId: inv.id, amount: 4000, date: new Date(today) }, actor);
   await fin.createCreditNote(fin.creditNoteSchema.parse({ invoiceId: inv.id, date: today, reason: "2 bottles dented", warehouseId: wh.id, items: [{ orderItemId: line.id, qty: 2, returnQty: 2 }] }), actor);
-  await rejects("credit beyond the open amount", () => fin.createCreditNote(fin.creditNoteSchema.parse({ invoiceId: inv.id, date: today, reason: "too much", items: [{ orderItemId: line.id, qty: 10 }] }), actor), /open|exceed|more/i);
+  await rejects("credit beyond the billed quantity", () => fin.createCreditNote(fin.creditNoteSchema.parse({ invoiceId: inv.id, date: today, reason: "too much", items: [{ orderItemId: line.id, qty: 89 }] }), actor), /Only 88 .*can still be credited/);
   const invoice = await fin.getInvoice(inv.id);
   assert.equal(invoice.outstanding, 1200); // 36,000 − 30,000 − 4,000 − 800
   ok(`advance 4,000 applied + credit note 800 → invoice open ${invoice.outstanding.toFixed(2)}`);
