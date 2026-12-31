@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { overheadShares } from "@/features/finance/order-results";
 import { PAYMENT_METHODS } from "@/features/finance/server";
+import { COMPANY_NAME, companyIdFor } from "@/features/masters/companies";
 import { ACC, moneyAccount, post, reverse } from "@/lib/accounting";
 import { badRequest, notFound } from "@/lib/api/errors";
 import type { Actor } from "@/lib/auth/actor";
@@ -11,6 +12,8 @@ import { dateField, optionalText, optionalUuid, requiredText } from "@/lib/valid
 
 export const officeExpenseSchema = z.object({
   date: dateField,
+  /** Our company it is for. Left out: common, shared over the sales of all companies. */
+  companyId: optionalUuid,
   /** One of OFFICE_CATEGORIES, or a name typed by the user. */
   category: requiredText("Type of cost").pipe(z.string().max(60, "Use a shorter name for the cost")),
   description: optionalText,
@@ -23,12 +26,14 @@ export const officeExpenseSchema = z.object({
 /** Rent, salary, bills: Dr Office expenses, Cr the account it is paid from. */
 export function createOfficeExpense(input: z.infer<typeof officeExpenseSchema>, actor: Actor) {
   return transaction(async (tx) => {
+    if (input.companyId) await companyIdFor(input.companyId, tx);
     const account = await moneyAccount(tx, input.accountId, input.method);
     const no = await nextDocNo(tx, DOC.OFFICE_EXPENSE, input.date);
     const expense = await tx.officeExpense.create({ data: { ...input, accountId: account.id, no, createdBy: actor.id } });
     await post(tx, {
       date: input.date,
       business: "CORPORATE_GIFTS",
+      companyId: input.companyId,
       memo: `${input.category}${input.description ? `: ${input.description}` : ""}`,
       sourceType: "OFFICE_EXPENSE",
       sourceId: expense.id,
@@ -57,7 +62,7 @@ export function cancelOfficeExpense(id: string, reason: string, actor: Actor) {
 
 /** The office costs, and how each month's total falls on the goods sold in that month. */
 export async function listOfficeExpenses() {
-  const [rows, { months }] = await Promise.all([db().officeExpense.findMany({ orderBy: [{ date: "desc" }, { no: "desc" }], include: { account: { select: { id: true, name: true } } } }), overheadShares()]);
+  const [rows, { months }] = await Promise.all([db().officeExpense.findMany({ orderBy: [{ date: "desc" }, { no: "desc" }], include: { company: COMPANY_NAME, account: { select: { id: true, name: true } } } }), overheadShares()]);
   const files = await db().attachment.groupBy({ by: ["entityId"], where: { entityType: "OFFICE_EXPENSE" }, _count: true });
   const filesOf = new Map(files.map((f) => [f.entityId, f._count]));
   const live = rows.filter((r) => !r.cancelledAt);

@@ -199,7 +199,7 @@ export async function lookups() {
     db().product.findMany({ where: { isActive: true }, orderBy: { name: "asc" }, select: { id: true, sku: true, name: true, unit: true, standardCost: true, sellingPrice: true } }),
     db().warehouse.findMany({ where: { isActive: true }, orderBy: { name: "asc" }, select: { id: true, code: true, name: true } }),
     db().user.findMany({ where: { isActive: true }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
-    db().account.findMany({ where: { ...MONEY_ACCOUNTS, isActive: true }, orderBy: { code: "asc" }, select: { id: true, code: true, name: true, accountNo: true } }),
+    db().account.findMany({ where: { ...MONEY_ACCOUNTS, isActive: true }, orderBy: { code: "asc" }, select: { id: true, code: true, name: true, accountNo: true, allowOverdraft: true } }),
     db().company.findMany({ where: { isActive: true }, orderBy: [{ isDefault: "desc" }, { name: "asc" }], select: { id: true, code: true, name: true } }),
   ]);
   return { customers, suppliers, products, warehouses, users, moneyAccounts, companies };

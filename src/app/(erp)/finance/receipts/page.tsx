@@ -15,13 +15,17 @@ import { FieldGrid } from "@/components/ui/section";
 import { apiRequest } from "@/lib/api/client";
 import { useSession } from "@/lib/auth/session";
 import { todayIso } from "@/lib/validation";
-import { plainNumber, POSITIVE } from "@/lib/form-check";
+import { NUMBER, plainNumber, POSITIVE } from "@/lib/form-check";
+import { round2 } from "@/lib/money";
 
 interface Row {
   id: string;
   no: string;
   date: string;
+  /** With the tax kept back. */
   amount: number;
+  vatKept: number;
+  aitKept: number;
   method: string;
   account: { name: string } | null;
   reference: string | null;
@@ -85,6 +89,7 @@ export default function ReceiptsPage() {
         { id: "method", header: "Method", cell: (r) => `${humanize(r.method)}${r.reference ? ` · ${r.reference}` : ""}`, hideBelow: "md" },
         { id: "account", header: "Into account", cell: (r) => r.account?.name ?? "—", sortValue: (r) => r.account?.name ?? "", hideBelow: "md" },
         { id: "invoices", header: "Applied to", cell: (r) => <span className="font-mono text-xs text-ink-muted">{r.invoices.map((i) => i.no).join(", ") || "—"}</span>, hideBelow: "lg" },
+        { id: "kept", header: "VAT + AIT kept", cell: (r) => <Num tone={r.vatKept + r.aitKept > 0 ? undefined : "muted"}>{money(r.vatKept + r.aitKept)}</Num>, sortValue: (r) => r.vatKept + r.aitKept, className: "text-right", hideBelow: "lg" },
         { id: "amount", header: "Amount", cell: (r) => <Num>{money(r.amount)}</Num>, sortValue: (r) => r.amount, className: "text-right" },
         { id: "unapplied", header: "Advance", cell: (r) => <Num tone={r.unapplied > 0 ? undefined : "muted"}>{money(r.unapplied)}</Num>, sortValue: (r) => r.unapplied, className: "text-right" },
       ]}
@@ -93,10 +98,12 @@ export default function ReceiptsPage() {
   );
 }
 
+const num = (v: string) => Number(v) || 0;
+
 function ReceiptDialog({ customerId: initialCustomer, invoiceId, onClose }: { customerId: string; invoiceId: string; onClose: (saved: boolean) => void }) {
   const lookups = useLookups();
   const { pending, act } = useAction();
-  const [f, setF] = useState({ customerId: initialCustomer, companyId: "", date: todayIso(), amount: "", method: "BANK", accountId: "", reference: "", notes: "" });
+  const [f, setF] = useState({ customerId: initialCustomer, companyId: "", date: todayIso(), amount: "", vatKept: "", aitKept: "", vatCertNo: "", aitCertNo: "", method: "BANK", accountId: "", reference: "", notes: "" });
   const [files, setFiles] = useState<File[]>([]);
   const items = useOpenItems(f.customerId);
   // One receipt is for one of our companies: that of the invoice we came from, or the only one with open invoices.
@@ -107,7 +114,9 @@ function ReceiptDialog({ customerId: initialCustomer, invoiceId, onClose }: { cu
   const elsewhere = (items?.invoices.length ?? 0) - (open?.invoices.length ?? 0);
   /** The split as typed; null = by itself, for whatever amount is entered. */
   const [typed, setAlloc] = useState<Record<string, string> | null>(null);
-  const amount = Number(f.amount) || 0;
+  /** What is settled: the money and the tax the customer paid to the government for us. */
+  const kept = round2(num(f.vatKept) + num(f.aitKept));
+  const amount = round2(num(f.amount) + kept);
   const alloc = typed ?? autoAllocate(amount);
   const applied = Object.values(alloc).reduce((t, v) => t + (Number(v) || 0), 0);
   const tooMuch = amount > 0 && applied > amount + 0.009;
@@ -136,8 +145,9 @@ function ReceiptDialog({ customerId: initialCustomer, invoiceId, onClose }: { cu
         const allocations = Object.entries(alloc).map(([id, v]) => ({ invoiceId: id, amount: Number(v) || 0 })).filter((a) => a.amount > 0);
         const saved = await act("save", async () => {
           if (!open) throw new Error("The open invoices are still loading. Try again in a moment.");
-          if (tooMuch) throw new Error(`You applied ${money(applied)} to the invoices, but only ${money(amount)} was received. Lower the split or choose "Apply oldest first".`);
-          return post<{ id: string; no: string }>("/api/finance/receipts", { ...f, companyId, accountId: f.accountId || usualAccount(lookups, f.method), allocations });
+          if (tooMuch) throw new Error(`You applied ${money(applied)} to the invoices, but only ${money(amount)} was received${kept ? " with the tax kept back" : ""}. Lower the split or choose "Apply oldest first".`);
+          if (amount <= 0) throw new Error("Enter the money received, or the VAT or AIT kept back.");
+          return post<{ id: string; no: string }>("/api/finance/receipts", { ...f, amount, vatKept: num(f.vatKept), aitKept: num(f.aitKept), companyId, accountId: f.accountId || usualAccount(lookups, f.method), allocations });
         });
         if (!saved) return;
         await act("save", () => uploadFiles("CUSTOMER_RECEIPT", saved.id, files), `Receipt ${saved.no} recorded`);
@@ -157,12 +167,17 @@ function ReceiptDialog({ customerId: initialCustomer, invoiceId, onClose }: { cu
           <SearchSelectField label="Customer" required value={f.customerId} options={[{ value: "", label: "Choose a customer" }, ...options(lookups?.customers)]} onChange={(e) => { setF({ ...f, customerId: e.target.value, companyId: "" }); setAlloc(null); }} />
           <CompanyField label="Received by (our company)" hint="Its open invoices are shown below" lookups={lookups} value={companyId} onChange={(id) => { setF((x) => ({ ...x, companyId: id })); setAlloc(null); }} />
           <TextField label="Date" type="date" required value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
-          <TextField label="Amount received (BDT)" required {...POSITIVE} inputMode="decimal" value={f.amount} onChange={(e) => { setF({ ...f, amount: e.target.value }); setAlloc(null); }} hint="Any amount: part, full or more. More is held as an advance" />
+          <TextField label="Money received (BDT)" required {...NUMBER} inputMode="decimal" value={f.amount} onChange={(e) => { setF({ ...f, amount: e.target.value }); setAlloc(null); }} hint="Any amount: part, full or more. More is held as an advance. 0 when only a tax certificate came" />
+          <TextField label="VAT kept back by the customer" {...NUMBER} inputMode="decimal" value={f.vatKept} onChange={(e) => { setF({ ...f, vatKept: e.target.value }); setAlloc(null); }} hint="Paid to the government for us (VDS, Mushak 6.6)" />
+          <TextField label="AIT kept back by the customer" {...NUMBER} inputMode="decimal" value={f.aitKept} onChange={(e) => { setF({ ...f, aitKept: e.target.value }); setAlloc(null); }} hint="Advance income tax, with a certificate" />
+          {num(f.vatKept) > 0 && <TextField label="VAT certificate no." value={f.vatCertNo} onChange={(e) => setF({ ...f, vatCertNo: e.target.value })} hint="Can be entered later" />}
+          {num(f.aitKept) > 0 && <TextField label="AIT certificate no." value={f.aitCertNo} onChange={(e) => setF({ ...f, aitCertNo: e.target.value })} hint="Can be entered later" />}
           <MoneyFields direction="in" lookups={lookups} value={f} amount={f.amount} onChange={(v) => setF({ ...f, ...v })} />
           <TextField label="Reference" value={f.reference} onChange={(e) => setF({ ...f, reference: e.target.value })} hint="Cheque, transfer or transaction no." />
           <TextAreaField label="Notes" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} rows={1} />
         </FieldGrid>
-        <ProofFiles hint="Signed receipt, cheque or deposit slip." onChange={setFiles} />
+        {kept > 0 && <p className="text-[13px] text-ink">Settled altogether <strong>{money(amount)}</strong>: {money(num(f.amount))} money + {money(kept)} tax kept back.</p>}
+        <ProofFiles hint="Signed receipt, cheque, deposit slip or tax certificate." onChange={setFiles} />
         {f.customerId && (
           <>
             <div className="flex items-center justify-between">

@@ -42,6 +42,8 @@ export const sampleUpdateSchema = z.object({
   status: z.enum(["REQUESTED", "RECEIVED", "APPROVED", "REJECTED"]),
   date: dateField,
   cost: amount.optional(),
+  /** Can be set until the cost is posted; empty keeps the supplier of the request. */
+  supplierId: optionalUuid,
   addToPrice: z.boolean().optional(),
   customerFeedback: optionalText,
   notes: optionalText,
@@ -50,6 +52,8 @@ export const sampleUpdateSchema = z.object({
 /**
  * Moves a sample along requested → received → approved / rejected. When it is received
  * its cost is final and is posted (sample costs, charged to the inquiry's order profit).
+ * A sample rejected before it was received costs nothing. Also possible once the inquiry is
+ * won or lost, because the supplier still has to be paid.
  */
 export function updateSample(id: string, input: z.infer<typeof sampleUpdateSchema>, userId: string) {
   return transaction(async (tx) => {
@@ -59,12 +63,20 @@ export function updateSample(id: string, input: z.infer<typeof sampleUpdateSchem
     if (order.indexOf(input.status) < order.indexOf(sample.status) && !(sample.status === "APPROVED" && input.status === "REJECTED")) {
       throw badRequest("A sample cannot go back to an earlier step.");
     }
-    const cost = sample.status === "REQUESTED" && input.cost !== undefined ? input.cost : num(sample.cost);
-    if (sample.status === "REQUESTED" && input.status !== "REQUESTED" && cost > 0) {
-      if (sample.paidFrom === "PAYABLE" && !sample.supplierId) throw badRequest("Set the supplier before recording a sample cost.");
+    const requested = sample.status === "REQUESTED";
+    const neverReceived = requested && input.status === "REJECTED";
+    /** Approving a requested sample means that it has arrived. */
+    const received = requested && (input.status === "RECEIVED" || input.status === "APPROVED");
+    const cost = neverReceived ? 0 : requested && input.cost !== undefined ? input.cost : num(sample.cost);
+    const supplierId = (requested && input.supplierId) || sample.supplierId;
+    if (received && cost > 0) {
+      if (sample.paidFrom === "PAYABLE" && !supplierId) throw badRequest("Set the supplier before recording a sample cost.");
+      // The company of the order it led to, else that of the inquiry.
+      const { companyId, orders } = await tx.giftInquiry.findUniqueOrThrow({ where: { id: sample.inquiryId }, select: { companyId: true, orders: { orderBy: { createdAt: "desc" }, take: 1, select: { companyId: true } } } });
       await post(tx, {
         date: input.date,
         business: "CORPORATE_GIFTS",
+        companyId: orders[0]?.companyId ?? companyId,
         memo: `Sample cost ${sample.no}: ${sample.description}`,
         sourceType: "GIFT_SAMPLE",
         sourceId: sample.id,
@@ -73,7 +85,7 @@ export function updateSample(id: string, input: z.infer<typeof sampleUpdateSchem
         lines: [
           { account: ACC.SAMPLE_COSTS, debit: cost },
           sample.paidFrom === "PAYABLE"
-            ? { account: ACC.PAYABLE, credit: cost, partyType: "SUPPLIER", partyId: sample.supplierId! }
+            ? { account: ACC.PAYABLE, credit: cost, partyType: "SUPPLIER", partyId: supplierId! }
             : { account: (await moneyAccount(tx, sample.accountId, sample.paidFrom)).code, credit: cost },
         ],
       });
@@ -83,10 +95,11 @@ export function updateSample(id: string, input: z.infer<typeof sampleUpdateSchem
       data: {
         status: input.status,
         cost,
-        addToPrice: input.addToPrice,
+        supplierId,
+        addToPrice: neverReceived ? false : input.addToPrice,
         notes: input.notes ?? sample.notes,
         customerFeedback: input.customerFeedback ?? sample.customerFeedback,
-        receivedAt: input.status === "RECEIVED" ? input.date : sample.receivedAt,
+        receivedAt: received || input.status === "RECEIVED" ? input.date : sample.receivedAt,
         decidedAt: input.status === "APPROVED" || input.status === "REJECTED" ? input.date : sample.decidedAt,
       },
     });

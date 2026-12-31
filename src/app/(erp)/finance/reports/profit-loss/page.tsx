@@ -13,6 +13,7 @@ export default function ProfitLossPage() {
   return (
     <ReportPage<Pl, Flat>
       title="Profit and loss"
+      byCompany="common"
       subtitle="By profit centre. Net profit before overhead allocation between businesses."
       endpoint="/api/finance/reports/profit-loss"
       exportRows={(d) => ({

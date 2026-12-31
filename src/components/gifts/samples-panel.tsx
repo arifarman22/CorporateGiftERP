@@ -30,8 +30,11 @@ export interface Sample {
   supplier: { id: string; name: string } | null;
 }
 
-/** Samples for an inquiry: status, cost and customer feedback (blueprint §03). */
-export function SamplesPanel({ inquiryId, samples, editable, onChange }: { inquiryId: string; samples: Sample[]; editable: boolean; onChange: () => void }) {
+/**
+ * Samples for an inquiry: status, cost and customer feedback (blueprint §03). New ones are requested
+ * while the inquiry is open; those there can always be updated, so that their cost is recorded.
+ */
+export function SamplesPanel({ inquiryId, samples, open, editable, onChange }: { inquiryId: string; samples: Sample[]; open: boolean; editable: boolean; onChange: () => void }) {
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<Sample | null>(null);
   return (
@@ -39,7 +42,7 @@ export function SamplesPanel({ inquiryId, samples, editable, onChange }: { inqui
       title="Samples"
       flush
       actions={
-        editable && (
+        open && editable && (
           <Button size="sm" onClick={() => setAdding(true)}>
             <Plus aria-hidden="true" className="size-3.5" />
             Request sample
@@ -123,9 +126,13 @@ function NewSample({ inquiryId, onClose }: { inquiryId: string; onClose: (saved:
 }
 
 function UpdateSample({ sample, onClose }: { sample: Sample; onClose: (saved: boolean) => void }) {
+  const lookups = useLookups();
   const { pending, act } = useAction();
-  const [f, setF] = useState({ status: sample.status, date: todayIso(), cost: String(sample.cost), addToPrice: sample.addToPrice, customerFeedback: sample.customerFeedback ?? "", notes: sample.notes ?? "" });
+  const requested = sample.status === "REQUESTED";
+  const [f, setF] = useState({ status: sample.status, supplierId: sample.supplier?.id ?? "", date: todayIso(), cost: String(sample.cost), addToPrice: sample.addToPrice, customerFeedback: sample.customerFeedback ?? "", notes: sample.notes ?? "" });
   const set = (p: Partial<typeof f>) => setF((x) => ({ ...x, ...p }));
+  const neverReceived = f.status === "REJECTED" && (requested || (!sample.receivedAt && sample.cost === 0));
+  const priceHint = neverReceived ? "Rejected before it was received, so nothing is posted. If you have to pay for it, save it as Received first" : requested ? undefined : "The price is posted and locked";
   return (
     <Dialog
       open
@@ -152,8 +159,13 @@ function UpdateSample({ sample, onClose }: { sample: Sample; onClose: (saved: bo
           onChange={(e) => set({ status: e.target.value })}
         />
         <TextField label="Date" type="date" required value={f.date} onChange={(e) => set({ date: e.target.value })} />
-        <TextField label="Final price (BDT)" inputMode="decimal" value={f.cost} disabled={sample.status !== "REQUESTED"} hint={sample.status !== "REQUESTED" ? "The price is posted and locked" : undefined} onChange={(e) => set({ cost: e.target.value })} />
-        <CheckboxField label="Add the sample price to the next quotation" checked={f.addToPrice} onChange={(e) => set({ addToPrice: e.target.checked })} />
+        {requested && !neverReceived && (
+          <WithCreate kind="supplier" onCreated={(supplierId) => set({ supplierId })}>
+            <SearchSelectField label="Supplier" required={f.status !== "REQUESTED" && sample.paidFrom === "PAYABLE" && Number(f.cost) > 0} value={f.supplierId} options={[...(sample.supplier ? [] : [{ value: "", label: "None" }]), ...options(lookups?.suppliers)]} onChange={(e) => set({ supplierId: e.target.value })} />
+          </WithCreate>
+        )}
+        <TextField label="Final price (BDT)" inputMode="decimal" value={neverReceived ? "0" : f.cost} disabled={!requested || neverReceived} hint={priceHint} onChange={(e) => set({ cost: e.target.value })} />
+        {!neverReceived && <CheckboxField label="Add the sample price to the next quotation" checked={f.addToPrice} onChange={(e) => set({ addToPrice: e.target.checked })} />}
         <TextAreaField label="Customer feedback" value={f.customerFeedback} onChange={(e) => set({ customerFeedback: e.target.value })} rows={3} />
         <TextAreaField label="Notes" value={f.notes} onChange={(e) => set({ notes: e.target.value })} rows={2} />
       </div>

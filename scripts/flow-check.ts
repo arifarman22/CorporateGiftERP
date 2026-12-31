@@ -48,6 +48,8 @@ async function main() {
   if ((await prisma.giftInquiry.count()) > 0) throw new Error("Database is not empty; use a fresh one.");
 
   await seed(prisma, { phone: "01700000000", password: "Check@12345" });
+  // This check pays before anything came in; the limit has its own checks in accounts-check.ts.
+  await prisma.account.updateMany({ where: { code: { in: [ACC.CASH, ACC.BANK, ACC.MOBILE_BANKING] } }, data: { allowOverdraft: true } });
   const owner = await prisma.user.findFirstOrThrow({ where: { role: "OWNER" } });
   const actor: Actor = { id: owner.id, name: owner.name, role: "OWNER" };
   const sales: Actor = { id: owner.id, name: "Sales", role: "SALES" };
@@ -161,7 +163,7 @@ async function main() {
   const advanceReceipt = (await prisma.customerReceipt.findFirstOrThrow()).id;
   await fin.applyAdvance({ receiptId: advanceReceipt, invoiceId: inv.id, amount: 4000, date: new Date(today) }, actor);
   await fin.createCreditNote(fin.creditNoteSchema.parse({ invoiceId: inv.id, date: today, reason: "2 bottles dented", warehouseId: wh.id, items: [{ orderItemId: line.id, qty: 2, returnQty: 2 }] }), actor);
-  await rejects("credit beyond the open amount", () => fin.createCreditNote(fin.creditNoteSchema.parse({ invoiceId: inv.id, date: today, reason: "too much", items: [{ orderItemId: line.id, qty: 10 }] }), actor), /open|exceed|more/i);
+  await rejects("credit beyond the billed quantity", () => fin.createCreditNote(fin.creditNoteSchema.parse({ invoiceId: inv.id, date: today, reason: "too much", items: [{ orderItemId: line.id, qty: 89 }] }), actor), /Only 88 .*can still be credited/);
   const invoice = await fin.getInvoice(inv.id);
   assert.equal(invoice.outstanding, 1200); // 36,000 − 30,000 − 4,000 − 800
   ok(`advance 4,000 applied + credit note 800 → invoice open ${invoice.outstanding.toFixed(2)}`);
@@ -771,6 +773,49 @@ async function main() {
   const asShown = forOrderViewer(asSold, { ...actor, role: "SALES_OFFICER" });
   assert.deepEqual([String(asShown.vatPct), String(asShown.items[0].qty), "profit" in asShown], [String(asSold.vatPct), String(asSold.items[0].qty), false]);
   ok("a sales officer sees the VAT and quantities of an order as numbers, without its profit");
+
+  // ── Samples: their cost is recorded once, whenever the inquiry ends
+  await setStages({ quotationApproval: [] });
+  const sampleInquiry = () => inq.createInquiry(inq.inquirySchema.parse({ customerId: customer.id, date: today, items: [{ description: "Sampled mug", qty: 100, purchaseCost: 100 }] }), actor);
+  const askSample = (inquiryId: string, more = {}) => smp.createSample(smp.sampleSchema.parse({ inquiryId, supplierId: supA.id, description: "Mug sample", cost: 1000, requestedAt: today, ...more }), actor.id);
+  const moveSample = (id: string, status: string, more = {}) => smp.updateSample(id, smp.sampleUpdateSchema.parse({ status, date: today, ...more }), actor.id);
+  const samplePosted = async (id: string) => (await prisma.journalLine.findMany({ where: { entry: { sourceId: id }, debit: { gt: 0 } } })).map((l) => Number(l.debit));
+  const quoteOf = async (inquiryId: string) => qt.getQuotation((await qt.createQuotationFromInquiry(inquiryId, { pricingMethod: "MARKUP", pct: 25 }, actor)).id);
+
+  const wonInquiry = await sampleInquiry();
+  const lateSample = await askSample(wonInquiry.id);
+  const wonQuote = await quoteOf(wonInquiry.id);
+  assert.equal(wonQuote.sampleChange, null);
+  await qt.submitQuotation(wonQuote.id, actor);
+  await qt.sendQuotation(wonQuote.id, actor);
+  const wonOrder = await qt.acceptQuotation(wonQuote.id, qt.acceptSchema.parse({}), actor);
+  assert.equal((await ord.getOrder(wonOrder.id)).profit.order.sampleCost, 0);
+  await moveSample(lateSample.id, "RECEIVED");
+  await moveSample(lateSample.id, "REJECTED");
+  assert.deepEqual([await samplePosted(lateSample.id), (await ord.getOrder(wonOrder.id)).profit.order.sampleCost], [[1000], 1000]);
+  ok("a sample received after the order is won is posted once and charged to the order; rejecting it later keeps the cost");
+
+  const draftInquiry = await sampleInquiry();
+  const oldDraft = await quoteOf(draftInquiry.id);
+  const newSample = await askSample(draftInquiry.id);
+  await moveSample(newSample.id, "APPROVED", { cost: 1500 });
+  assert.deepEqual((await qt.getQuotation(oldDraft.id)).sampleChange, { included: 0, now: 1500 });
+  assert.equal((await quoteOf(draftInquiry.id)).sampleChange, null);
+  ok("a draft tells that the sample price changed after it was made; a new quotation has the new price");
+
+  const refusedInquiry = await sampleInquiry();
+  const refused = await askSample(refusedInquiry.id);
+  const refusedNow = await moveSample(refused.id, "REJECTED", { addToPrice: true });
+  assert.deepEqual([Number(refusedNow.cost), refusedNow.addToPrice, await samplePosted(refused.id), Number((await quoteOf(refusedInquiry.id)).items[0].sampleCost)], [0, false, [], 0]);
+  ok("a sample rejected before it was received costs nothing and is not in the price");
+
+  const noSupplier = await askSample(refusedInquiry.id, { supplierId: null, cost: 0 });
+  await rejects("a sample cost without a supplier to pay", () => moveSample(noSupplier.id, "RECEIVED", { cost: 500 }), /Set the supplier/);
+  const supplied = await moveSample(noSupplier.id, "RECEIVED", { cost: 500, supplierId: supB.id });
+  await moveSample(noSupplier.id, "APPROVED", { supplierId: supA.id });
+  const payable = await prisma.journalLine.findFirstOrThrow({ where: { entry: { sourceId: noSupplier.id }, credit: { gt: 0 } } });
+  assert.deepEqual([supplied.supplierId, payable.partyId, (await prisma.giftSample.findUniqueOrThrow({ where: { id: noSupplier.id } })).supplierId], [supB.id, supB.id, supB.id]);
+  ok("the supplier of a sample can be set when it is received, and is locked once the cost is posted");
 
   console.log(`\nAll ${step} checks passed.`);
   await prisma.$disconnect();

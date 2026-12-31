@@ -64,7 +64,7 @@ interface Order {
   quotation: { id: string; no: string; revision: number } | null;
   items: OrderLine[];
   purchaseOrders?: { id: string; no: string; date: string; status: string; supplier: { name: string }; total: number; received: number; paid: number; due: number }[];
-  expenses?: { id: string; no: string; date: string; type: string; isDirect: boolean; description: string | null; amount: number; paidFrom: string; supplier: { name: string } | null; account: { name: string } | null; orderItem: { description: string } | null; allocationBasis: string }[];
+  expenses?: { id: string; no: string; date: string; type: string; isDirect: boolean; description: string | null; amount: number; paidFrom: string; supplier: { name: string } | null; account: { name: string } | null; orderItem: { description: string } | null; allocationBasis: string; cancelledAt: string | null; cancelReason: string | null }[];
   deliveries: { id: string; no: string; date: string; warehouse: { name: string }; qty: number; receivedBy: string | null; proofs: number }[];
   advances: { id: string; no: string; date: string; amount: number; method: string; account: { name: string } | null; reference: string | null; applied: number; unapplied: number }[];
   invoices: { id: string; no: string; date: string; dueDate: string | null; status: string; discount: number; total: number; paid: number; credited: number; outstanding: number }[];
@@ -266,10 +266,10 @@ function OrderView({ order: o, reload }: { order: Order; reload: () => void }) {
 
         <Tabs tabs={tabs} value={tab} onChange={setTab} label="Order sections">
           {tab === "lines" && <LinesTab order={o} />}
-          {tab === "purchasing" && <PurchasingTab order={o} onExpense={can("purchase:create") && open && released ? () => setDialog("expense") : undefined} />}
+          {tab === "purchasing" && <PurchasingTab order={o} reload={reload} onExpense={can("purchase:create") && open && released ? () => setDialog("expense") : undefined} />}
           {tab === "deliveries" && <DeliveriesTab order={o} />}
           {tab === "billing" && <BillingTab order={o} />}
-          {tab === "profit" && seesProfit && <ProfitTab order={o} onExpense={can("purchase:create") && open && released ? () => setDialog("expense") : undefined} />}
+          {tab === "profit" && seesProfit && <ProfitTab order={o} reload={reload} onExpense={can("purchase:create") && open && released ? () => setDialog("expense") : undefined} />}
           {tab === "notes" && (
             <div className="grid gap-4 lg:grid-cols-2">
               <Activities entityType="GIFT_ORDER" entityId={o.id} />
@@ -392,7 +392,7 @@ function QtyCell({ v, of }: { v: number; of: number }) {
   return <Td num className={cn(v >= of && of > 0 ? "text-success" : v > 0 ? "text-warning" : "text-ink-faint")}>{qty(v)}</Td>;
 }
 
-function PurchasingTab({ order: o, onExpense }: { order: Order; onExpense?: () => void }) {
+function PurchasingTab({ order: o, onExpense, reload }: { order: Order; onExpense?: () => void; reload: () => void }) {
   return (
     <div className="flex flex-col gap-4">
       <Panel title="Purchase orders" flush>
@@ -432,12 +432,16 @@ function PurchasingTab({ order: o, onExpense }: { order: Order; onExpense?: () =
           </LineTable>
         )}
       </Panel>
-      <ExpensesPanel order={o} onExpense={onExpense} />
+      <ExpensesPanel order={o} onExpense={onExpense} reload={reload} />
     </div>
   );
 }
 
-function ExpensesPanel({ order: o, onExpense }: { order: Order; onExpense?: () => void }) {
+function ExpensesPanel({ order: o, onExpense, reload }: { order: Order; onExpense?: () => void; reload: () => void }) {
+  const { can } = useSession();
+  const { act } = useAction();
+  const [cancelling, setCancelling] = useState<{ id: string; no: string } | null>(null);
+  const mayCancel = can("finance:approve");
   return (
     <Panel
       title="Order costs"
@@ -454,22 +458,34 @@ function ExpensesPanel({ order: o, onExpense }: { order: Order; onExpense?: () =
       {(o.expenses ?? []).length === 0 ? (
         <p className="p-4 text-[13px] text-ink-faint">No printing, transport or other costs recorded.</p>
       ) : (
-        <LineTable head={["No.", "Date", "Type", "For", "Supplier / paid from", "Amount"]}>
+        <LineTable head={["No.", "Date", "Type", "For", "Supplier / paid from", "Amount", ...(mayCancel ? [""] : [])]}>
           {o.expenses!.map((e) => (
-            <tr key={e.id}>
+            <tr key={e.id} className={cn(e.cancelledAt && "text-ink-faint line-through")}>
               <Td className="font-mono text-xs">{e.no}</Td>
               <Td>{date(e.date)}</Td>
               <Td>
                 {costTypeLabel(e.type)}
                 {!e.isDirect && <span className="ml-1 text-xs text-ink-faint">(not in goods cost)</span>}
-                {e.description && <span className="block text-xs text-ink-faint">{e.description}</span>}
+                {(e.description || e.cancelReason) && <span className="block text-xs text-ink-faint">{[e.description, e.cancelReason && `Cancelled: ${e.cancelReason}`].filter(Boolean).join(" · ")}</span>}
               </Td>
               <Td className="text-ink-muted">{e.orderItem?.description ?? `Shared by ${e.allocationBasis.toLowerCase()}`}</Td>
               <Td className="text-ink-muted">{e.paidFrom === "PAYABLE" ? `Owed to ${e.supplier?.name}` : `${e.account?.name ?? humanStatus(e.paidFrom)} (−)`}</Td>
               <Td num>{money(e.amount)}</Td>
+              {mayCancel && (
+                <Td>
+                  {!e.cancelledAt && (
+                    <Button size="sm" onClick={() => setCancelling(e)}>
+                      Cancel cost
+                    </Button>
+                  )}
+                </Td>
+              )}
             </tr>
           ))}
         </LineTable>
+      )}
+      {cancelling && (
+        <ReasonDialog title={`Cancel ${cancelling.no}`} label="Why is it cancelled? The money goes back to the account, or it is no longer owed." confirm="Cancel cost" onClose={(reason) => { setCancelling(null); if (reason) void act("cancel", () => post(`/api/finance/order-expenses/${cancelling.id}/cancel`, { reason }), "Cost cancelled").then(reload); }} />
       )}
     </Panel>
   );
@@ -597,7 +613,7 @@ function CostWalk({ p }: { p: NonNullable<Order["profit"]>["order"] }) {
 }
 
 /** Blueprint §06: estimated vs actual gross profit, contribution and net profit. */
-function ProfitTab({ order: o, onExpense }: { order: Order; onExpense?: () => void }) {
+function ProfitTab({ order: o, onExpense, reload }: { order: Order; onExpense?: () => void; reload: () => void }) {
   const p = o.profit!;
   return (
     <div className="flex flex-col gap-4">
@@ -651,7 +667,7 @@ function ProfitTab({ order: o, onExpense }: { order: Order; onExpense?: () => vo
         </LineTable>
       </Panel>
       <p className="text-xs text-ink-faint">Revenue is what has been invoiced, less discounts and credit notes. Goods cost is what was delivered, at the average cost in stock. The office cost of a month (Finance › Office Costs) is shared over the orders invoiced in that month, by their sales. Full cost per piece is every cost together, divided by the pieces delivered and kept.</p>
-      <ExpensesPanel order={o} onExpense={onExpense} />
+      <ExpensesPanel order={o} onExpense={onExpense} reload={reload} />
     </div>
   );
 }

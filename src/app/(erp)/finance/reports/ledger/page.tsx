@@ -15,7 +15,7 @@ interface Line { id: string; debit: number; credit: number; memo: string | null;
 interface Ledger { account: { code: string; name: string }; opening: number; lines: Line[]; closing: number }
 interface Account { id: string; code: string; name: string; isGroup: boolean }
 
-const PARTY_ACCOUNTS: Record<string, "customers" | "suppliers"> = { "1200": "customers", "2300": "customers", "2100": "suppliers" };
+const PARTY_ACCOUNTS: Record<string, "customers" | "suppliers"> = { "1200": "customers", "2300": "customers", "1410": "customers", "1420": "customers", "2100": "suppliers" };
 
 export default function LedgerPage() {
   const params = useSearchParams();
@@ -41,6 +41,7 @@ export default function LedgerPage() {
   return (
     <ReportPage<Ledger, Line>
       title="Account ledger"
+      byCompany="common"
       endpoint="/api/finance/reports/ledger"
       extraQuery={`&accountId=${accountId}${partyId ? `&partyId=${partyId}` : ""}`}
       extraFilters={filters}

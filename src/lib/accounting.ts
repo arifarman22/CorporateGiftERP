@@ -1,7 +1,8 @@
 import type { Business } from "@/generated/prisma/client";
 import { badRequest } from "@/lib/api/errors";
 import { DOC, nextDocNo } from "@/lib/doc-no";
-import { round2 } from "@/lib/money";
+import { getBooks } from "@/lib/books";
+import { formatMoney, round2 } from "@/lib/money";
 import type { Tx } from "@/lib/prisma/client";
 
 /**
@@ -14,9 +15,17 @@ export const ACC = {
   MOBILE_BANKING: "1130",
   RECEIVABLE: "1200",
   INVENTORY: "1300",
+  /** Tax customers kept back and paid to the government in our name. */
+  VAT_KEPT: "1410",
+  AIT_KEPT: "1420",
+  SALARY_ADVANCES: "1430",
+  FIXED_ASSETS: "1500",
+  DEPRECIATED: "1590",
   PAYABLE: "2100",
   VAT_PAYABLE: "2200",
   CUSTOMER_ADVANCES: "2300",
+  SALARY_PAYABLE: "2400",
+  SALARY_TAX: "2500",
   CAPITAL: "3100",
   RETAINED: "3200",
   SALES: "4100",
@@ -27,6 +36,8 @@ export const ACC = {
   OPERATING: "5200",
   /** Rent, salary and bills; shared over the month's sales in the order results. */
   OFFICE: "5210",
+  DEPRECIATION: "5300",
+  ASSET_SALE: "5310",
   /** Group of the cash, bank and mobile accounts. */
   MONEY_GROUP: "1100",
 } as const;
@@ -43,6 +54,8 @@ export type PostingLine = {
 export interface Posting {
   date: Date;
   business: Business;
+  /** Our company it belongs to; null = common to all of them. */
+  companyId: string | null;
   memo: string;
   sourceType: string;
   sourceId: string;
@@ -78,7 +91,8 @@ export const documentId = (sourceId: string) => sourceId.split(":v")[0];
  * (sourceType, sourceId) is unique, so a document can never be posted twice (proposal §4).
  * Every line carries the business as its profit centre.
  */
-export async function post(tx: Tx, posting: Posting) {
+export async function post(tx: Tx, posting: Posting, { correction = false } = {}) {
+  await assertOpen(tx, posting.date);
   const lines = posting.lines
     .map((line) => ({ ...line, debit: round2(line.debit ?? 0), credit: round2(line.credit ?? 0) }))
     .filter((line) => line.debit !== 0 || line.credit !== 0);
@@ -89,7 +103,7 @@ export async function post(tx: Tx, posting: Posting) {
   if (debit !== credit) throw badRequest(`Journal does not balance (debit ${debit}, credit ${credit}).`);
 
   const codes = [...new Set(lines.map((l) => l.account))];
-  const accounts = await tx.account.findMany({ where: { code: { in: codes } }, select: { id: true, code: true, isGroup: true } });
+  const accounts = await tx.account.findMany({ where: { code: { in: codes } }, select: { id: true, code: true, name: true, isGroup: true, allowOverdraft: true, parent: { select: { code: true } } } });
   const idOf = new Map(accounts.map((a) => [a.code, a]));
   for (const code of codes) {
     const account = idOf.get(code);
@@ -97,11 +111,12 @@ export async function post(tx: Tx, posting: Posting) {
     if (account.isGroup) throw badRequest(`Account ${code} is a group account and cannot be posted to.`);
   }
 
-  return tx.journalEntry.create({
+  const entry = await tx.journalEntry.create({
     data: {
       no: await nextDocNo(tx, DOC.JOURNAL, posting.date),
       date: posting.date,
       business: posting.business,
+      companyId: posting.companyId,
       memo: posting.memo,
       sourceType: posting.sourceType,
       sourceId: posting.sourceId,
@@ -120,6 +135,32 @@ export async function post(tx: Tx, posting: Posting) {
       },
     },
   });
+  // Taking a wrong entry back must always be possible, also when the money is gone since.
+  if (!correction) {
+    for (const account of accounts.sort((a, b) => a.code.localeCompare(b.code))) {
+      if (account.parent?.code !== ACC.MONEY_GROUP || account.allowOverdraft) continue;
+      const change = round2(lines.filter((l) => l.account === account.code).reduce((t, l) => t + l.debit - l.credit, 0));
+      if (change < 0) await assertCovered(tx, account, change);
+    }
+  }
+  return entry;
+}
+
+/** No entry can be made on or before the date the books are closed to. */
+async function assertOpen(tx: Tx, date: Date) {
+  const { closedTo } = await getBooks(tx);
+  if (closedTo && date.toISOString().slice(0, 10) <= closedTo) {
+    throw badRequest(`The books are closed up to ${closedTo.split("-").reverse().join("/")}. Use a later date, or ask the owner or general manager to reopen the period in Finance › Closing.`);
+  }
+}
+
+/** Nothing can be paid from an account that does not hold it. `change` is already in the ledger. */
+async function assertCovered(tx: Tx, account: { id: string; name: string }, change: number) {
+  // Two payments at the same moment must not both use the same money.
+  await tx.$queryRaw`SELECT "id" FROM "Account" WHERE "id" = ${account.id} FOR UPDATE`;
+  const { _sum } = await tx.journalLine.aggregate({ where: { accountId: account.id }, _sum: { debit: true, credit: true } });
+  const after = round2(Number(_sum.debit ?? 0) - Number(_sum.credit ?? 0));
+  if (after < 0) throw badRequest(`${account.name} holds only ${formatMoney(round2(after - change))}, so ${formatMoney(-change)} cannot be paid from it. Choose another account, or enter its opening balance or a transfer first.`);
 }
 
 /**
@@ -135,6 +176,7 @@ export async function reverse(tx: Tx, sourceType: string, sourceId: string, date
   return post(tx, {
     date,
     business: original.business!,
+    companyId: original.companyId,
     memo: `Reversal of ${original.no}: ${original.memo ?? ""}`.trim(),
     sourceType: `${sourceType}:REVERSAL`,
     sourceId,
@@ -148,5 +190,5 @@ export async function reverse(tx: Tx, sourceType: string, sourceId: string, date
       partyId: l.partyId ?? undefined,
       memo: l.memo ?? undefined,
     })),
-  });
+  }, { correction: true });
 }

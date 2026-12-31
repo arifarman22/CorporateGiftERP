@@ -3,6 +3,8 @@
 import { Plus, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
+import { CompanyChoice } from "@/components/erp/company-field";
+import { useLookups } from "@/components/erp/lookups";
 import { date, humanize, LineTable, money, Panel, post, Td, useAction, useApi } from "@/components/erp/kit";
 import { ReportPage } from "@/components/erp/report";
 import { Button } from "@/components/ui/button";
@@ -83,7 +85,8 @@ interface Account { id: string; code: string; name: string; isGroup: boolean; is
 function JournalDialog({ onClose }: { onClose: (saved: boolean) => void }) {
   const accounts = (useApi<Account[]>("/api/finance/accounts", { live: false }).data ?? []).filter((a) => !a.isGroup && a.isActive);
   const { pending, act } = useAction();
-  const [f, setF] = useState({ date: todayIso(), memo: "", business: "CORPORATE_GIFTS" });
+  const lookups = useLookups();
+  const [f, setF] = useState({ date: todayIso(), memo: "", business: "CORPORATE_GIFTS", companyId: "" });
   const blank = { account: "", debit: "", credit: "", memo: "" };
   const [lines, setLines] = useState([{ ...blank }, { ...blank }]);
   const setLine = (i: number, p: Partial<typeof blank>) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, ...p } : l)));
@@ -115,6 +118,7 @@ function JournalDialog({ onClose }: { onClose: (saved: boolean) => void }) {
         <FieldGrid className="lg:grid-cols-3">
           <TextField label="Date" type="date" required value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
           <SelectField label="Business" required value={f.business} options={[{ value: "CORPORATE_GIFTS", label: "Corporate Gifts" }]} onChange={(e) => setF({ ...f, business: e.target.value })} />
+          <CompanyChoice lookups={lookups} value={f.companyId} onChange={(companyId) => setF({ ...f, companyId })} />
           <TextField label="Narration" required value={f.memo} onChange={(e) => setF({ ...f, memo: e.target.value })} />
         </FieldGrid>
         <LineTable

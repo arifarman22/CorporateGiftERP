@@ -155,8 +155,19 @@ const financeWorkspace: Workspace = {
         { label: "All Transactions", href: "/finance/transactions", description: "What happened, in plain words, and which accounts went up or down", keywords: ["history", "money"] },
         { label: "Office Costs", href: "/finance/office-expenses", description: "Rent, salary and bills, and their effect on the goods", keywords: ["rent", "salary", "overhead", "expense"] },
         { label: "Customer Receipts", href: "/finance/receipts", keywords: ["payment", "collection", "advance"] },
+        { label: "Refunds to Customers", href: "/finance/refunds", description: "Unused advances and credited amounts given back", keywords: ["return", "money back"] },
+        { label: "Salaries", href: "/finance/payroll", description: "Employees, advances, the salary sheet of a month and its payment", keywords: ["payroll", "employee", "staff", "wages"], permission: "finance:create" },
         { label: "Journal Entries", href: "/finance/journals", keywords: ["voucher", "jv"] },
         { label: "Chart of Accounts", href: "/finance/accounts", keywords: ["coa", "ledger"] },
+      ],
+    },
+    {
+      label: "Month End",
+      links: [
+        { label: "Bank Statement Check", href: "/finance/reconciliation", description: "Tick what the bank shows and find the difference", keywords: ["reconciliation", "statement"] },
+        { label: "Fixed Assets", href: "/finance/assets", description: "Furniture, computers, vehicles and their monthly depreciation", keywords: ["depreciation", "furniture", "computer"] },
+        { label: "VAT & AIT Certificates", href: "/finance/tax-kept", description: "Tax customers kept back, and the certificates still to collect", keywords: ["vds", "tds", "mushak", "ait", "tax"] },
+        { label: "Closing", href: "/finance/closing", description: "Lock finished months, so nothing in them changes", keywords: ["lock", "period", "year end"] },
       ],
     },
     {
