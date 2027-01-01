@@ -180,6 +180,14 @@ async function main() {
   assert.deepEqual([report.money.net, report.money.toReceive, report.money.toPaySuppliers, report.profit], [12100, 0, 0, null]);
   ok("after the last payments 12,100 is in hand and nothing is open; the profit is only for those who may see it");
 
+  // ── Transport of imported goods in the cost sheet of the item: 297 + 13 = 310
+  const withTransport = await inq.createInquiry(inq.inquirySchema.parse({ customerId: customer.id, date: today, items: [{ description: "Imported lamp", qty: 100, purchaseCost: 297, transportCost: 8 }] }), actor);
+  const lamp = (await inq.getInquiry(withTransport.id)).items[0];
+  await inq.updateInquiry(withTransport.id, inq.inquirySchema.parse({ customerId: customer.id, date: today, items: [{ id: lamp.id, description: "Imported lamp", qty: 100, purchaseCost: 297, transportCost: 13 }] }), actor);
+  const lampQuote = (await qt.getQuotation((await qt.createQuotationFromInquiry(withTransport.id, { pricingMethod: "MARKUP", pct: 20 }, actor)).id)).items[0];
+  assert.deepEqual([Number(lampQuote.unitCost), Number(lampQuote.unitPrice), (await inq.listInquiries()).find((i) => i.id === withTransport.id)!.estCost], [310, 372, 31000]);
+  ok("the transport cost of an item is in its unit cost and in the quoted price");
+
   // ── Purchase order with VAT, discount and transport: 10 × 100 + 10% − 50 + 30 = 1,080
   const poster = await masters.createProduct(masters.productSchema.parse({ name: "Poster", unit: "pcs" }));
   const buy = (more: object) => pur.createPurchaseOrder(pur.poSchema.parse({ supplierId: local.id, date: today, expectedDate: day(14), items: [{ productId: poster.id, description: "Poster 400 mm", qty: 10, unitCost: 100 }], ...more }), actor);

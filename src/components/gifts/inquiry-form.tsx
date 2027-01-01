@@ -25,10 +25,13 @@ export const COST_FIELDS = [
   ["packagingCost", "Packaging"],
   ["freightCost", "Freight"],
   ["customsCost", "Customs"],
+  ["transportCost", "Transport"],
   ["vatCost", "VAT (non-recoverable)"],
   ["otherCost", "Other"],
 ] as const;
 type CostKey = (typeof COST_FIELDS)[number][0];
+/** Costs of imported goods, which a chosen offer of an imported supplier can hold already. */
+const IMPORT_KEYS: CostKey[] = ["freightCost", "customsCost", "transportCost"];
 
 export type ItemDraft = {
   id?: string;
@@ -216,7 +219,7 @@ export function InquiryForm({ id, initial, title, onDone }: { id?: string; initi
                       inputMode="decimal"
                       value={item[key]}
                       disabled={(key === "purchaseCost" && item.hasOffers) || (key === "vatCost" && item.purchaseVatPct !== "")}
-                      hint={key === "purchaseCost" && item.hasOffers ? "From selected offers" : key === "vatCost" && item.purchaseVatPct !== "" ? "Follows the purchase price" : undefined}
+                      hint={key === "purchaseCost" && item.hasOffers ? "From selected offers" : key === "vatCost" && item.purchaseVatPct !== "" ? "Follows the purchase price" : IMPORT_KEYS.includes(key) && (item.importCost ?? 0) > 0 ? "Only what is not in the import costs of the offer" : key === "transportCost" ? "Imported goods: port to our warehouse" : undefined}
                       onChange={(e) => setItem(index, { [key]: e.target.value } as Partial<ItemDraft>)}
                     />
                   ))}

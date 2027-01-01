@@ -1003,6 +1003,8 @@ model GiftInquiryItem {
   packagingCost   Decimal             @default(0) @db.Decimal(18, 4)
   freightCost     Decimal             @default(0) @db.Decimal(18, 4)
   customsCost     Decimal             @default(0) @db.Decimal(18, 4)
+  /// Imported goods: from the port to our warehouse.
+  transportCost   Decimal             @default(0) @db.Decimal(18, 4)
   vatCost         Decimal             @default(0) @db.Decimal(18, 4)
   otherCost       Decimal             @default(0) @db.Decimal(18, 4)
   /// VAT as % of the purchase price: vatCost then follows it. Empty = vatCost is typed.

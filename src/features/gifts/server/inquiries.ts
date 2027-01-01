@@ -11,7 +11,7 @@ import { db, transaction, type Tx } from "@/lib/prisma/client";
 import { amount, dateField, optionalDate, optionalText, optionalUuid, positiveQty, requiredText, uuid } from "@/lib/validation";
 
 /** Cost sheet components per unit (blueprint §04): purchase, customization, logistics, tax. */
-export const COST_FIELDS = ["purchaseCost", "printingCost", "brandingCost", "packagingCost", "freightCost", "customsCost", "vatCost", "otherCost"] as const;
+export const COST_FIELDS = ["purchaseCost", "printingCost", "brandingCost", "packagingCost", "freightCost", "customsCost", "transportCost", "vatCost", "otherCost"] as const;
 export type CostField = (typeof COST_FIELDS)[number];
 
 export function unitCostOf(item: Record<CostField, unknown>): number {
@@ -32,6 +32,7 @@ const itemSchema = z.object({
   packagingCost: amount.default(0),
   freightCost: amount.default(0),
   customsCost: amount.default(0),
+  transportCost: amount.default(0),
   vatCost: amount.default(0),
   otherCost: amount.default(0),
   /** VAT as % of the purchase price; "" = the VAT amount is typed. */
