@@ -64,7 +64,7 @@ interface Order {
   quotation: { id: string; no: string; revision: number } | null;
   items: OrderLine[];
   purchaseOrders?: { id: string; no: string; date: string; status: string; supplier: { name: string }; total: number; received: number; paid: number; due: number }[];
-  expenses?: { id: string; no: string; date: string; type: string; isDirect: boolean; description: string | null; amount: number; paidFrom: string; supplier: { name: string } | null; account: { name: string } | null; orderItem: { description: string } | null; allocationBasis: string; cancelledAt: string | null; cancelReason: string | null }[];
+  expenses?: { id: string; no: string; date: string; type: string; isDirect: boolean; description: string | null; amount: number; product: { name: string; unit: string } | null; warehouse: { name: string } | null; boughtQty: number; boughtAmount: number; usedQty: number; paidFrom: string; supplier: { name: string } | null; account: { name: string } | null; orderItem: { description: string } | null; allocationBasis: string; cancelledAt: string | null; cancelReason: string | null }[];
   deliveries: { id: string; no: string; date: string; warehouse: { name: string }; qty: number; receivedBy: string | null; proofs: number }[];
   advances: { id: string; no: string; date: string; amount: number; method: string; account: { name: string } | null; reference: string | null; applied: number; unapplied: number }[];
   invoices: { id: string; no: string; date: string; dueDate: string | null; status: string; discount: number; total: number; paid: number; credited: number; outstanding: number }[];
@@ -466,10 +466,15 @@ function ExpensesPanel({ order: o, onExpense, reload }: { order: Order; onExpens
               <Td>
                 {costTypeLabel(e.type)}
                 {!e.isDirect && <span className="ml-1 text-xs text-ink-faint">(not in goods cost)</span>}
+                {e.product && (
+                  <span className="block text-xs text-ink-muted">
+                    {e.product.name}: {qty(e.usedQty)} {e.product.unit} used{e.boughtQty > 0 && `, ${qty(e.boughtQty)} bought for ${money(e.boughtAmount)}`} · {e.warehouse?.name}
+                  </span>
+                )}
                 {(e.description || e.cancelReason) && <span className="block text-xs text-ink-faint">{[e.description, e.cancelReason && `Cancelled: ${e.cancelReason}`].filter(Boolean).join(" · ")}</span>}
               </Td>
               <Td className="text-ink-muted">{e.orderItem?.description ?? `Shared by ${e.allocationBasis.toLowerCase()}`}</Td>
-              <Td className="text-ink-muted">{e.paidFrom === "PAYABLE" ? `Owed to ${e.supplier?.name}` : `${e.account?.name ?? humanStatus(e.paidFrom)} (−)`}</Td>
+              <Td className="text-ink-muted">{e.paidFrom === "STOCK" ? "From stock" : e.paidFrom === "PAYABLE" ? `Owed to ${e.supplier?.name}` : `${e.account?.name ?? humanStatus(e.paidFrom)} (−)`}</Td>
               <Td num>{money(e.amount)}</Td>
               {mayCancel && (
                 <Td>
@@ -485,7 +490,7 @@ function ExpensesPanel({ order: o, onExpense, reload }: { order: Order; onExpens
         </LineTable>
       )}
       {cancelling && (
-        <ReasonDialog title={`Cancel ${cancelling.no}`} label="Why is it cancelled? The money goes back to the account, or it is no longer owed." confirm="Cancel cost" onClose={(reason) => { setCancelling(null); if (reason) void act("cancel", () => post(`/api/finance/order-expenses/${cancelling.id}/cancel`, { reason }), "Cost cancelled").then(reload); }} />
+        <ReasonDialog title={`Cancel ${cancelling.no}`} label="Why is it cancelled? The money goes back to the account, or it is no longer owed. Packaging goes back to how the stock was." confirm="Cancel cost" onClose={(reason) => { setCancelling(null); if (reason) void act("cancel", () => post(`/api/finance/order-expenses/${cancelling.id}/cancel`, { reason }), "Cost cancelled").then(reload); }} />
       )}
     </Panel>
   );

@@ -196,7 +196,7 @@ export async function lookups() {
   const [customers, suppliers, products, warehouses, users, moneyAccounts, companies] = await Promise.all([
     db().customer.findMany({ where: { isActive: true }, orderBy: { name: "asc" }, select: { id: true, code: true, name: true, creditDays: true, deliveryAddress: true, contactPerson: true } }),
     db().supplier.findMany({ where: { isActive: true }, orderBy: { name: "asc" }, select: { id: true, code: true, name: true } }),
-    db().product.findMany({ where: { isActive: true }, orderBy: { name: "asc" }, select: { id: true, sku: true, name: true, unit: true, standardCost: true, sellingPrice: true } }),
+    db().product.findMany({ where: { isActive: true }, orderBy: { name: "asc" }, select: { id: true, sku: true, name: true, unit: true, category: true, standardCost: true, sellingPrice: true } }),
     db().warehouse.findMany({ where: { isActive: true }, orderBy: { name: "asc" }, select: { id: true, code: true, name: true } }),
     db().user.findMany({ where: { isActive: true }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
     db().account.findMany({ where: { ...MONEY_ACCOUNTS, isActive: true }, orderBy: { code: "asc" }, select: { id: true, code: true, name: true, accountNo: true, allowOverdraft: true } }),

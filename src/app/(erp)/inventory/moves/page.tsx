@@ -26,6 +26,8 @@ const SOURCE: Record<string, string> = {
   CREDIT_NOTE: "Customer return",
   STOCK_ADJUSTMENT: "Adjustment",
   STOCK_TRANSFER: "Transfer",
+  GIFT_EXPENSE: "Packaging on an order",
+  GIFT_EXPENSE_CANCEL: "Packaging cost cancelled",
 };
 
 export default function StockMovesPage() {

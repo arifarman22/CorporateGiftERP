@@ -86,7 +86,7 @@ export function updateSample(id: string, input: z.infer<typeof sampleUpdateSchem
           { account: ACC.SAMPLE_COSTS, debit: cost },
           sample.paidFrom === "PAYABLE"
             ? { account: ACC.PAYABLE, credit: cost, partyType: "SUPPLIER", partyId: supplierId! }
-            : { account: (await moneyAccount(tx, sample.accountId, sample.paidFrom)).code, credit: cost },
+            : { account: (await moneyAccount(tx, sample.accountId, sample.paidFrom === "CASH" ? "CASH" : "BANK")).code, credit: cost },
         ],
       });
     }

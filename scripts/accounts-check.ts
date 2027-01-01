@@ -19,6 +19,7 @@ import * as pay from "@/features/finance/payroll";
 import * as rec from "@/features/finance/reconciliation";
 import * as fin from "@/features/finance/server";
 import * as ord from "@/features/gifts/server/orders";
+import * as stk from "@/features/inventory/server";
 import * as companies from "@/features/masters/companies";
 import * as masters from "@/features/masters/server";
 import * as pur from "@/features/purchase/server";
@@ -179,6 +180,37 @@ async function main() {
   await rejects("cancelling a cost twice", () => ord.cancelOrderExpense(cost.id, "x", actor), /already cancelled/);
   await booksAgree();
   ok("a cancelled order cost gives the money back and leaves the profit of the order");
+
+  // ── Cartons and packaging go through the stock
+  const carton = await masters.createProduct(masters.productSchema.parse({ name: "Carton 5 ply", category: "Packaging" }));
+  const pack = async (more: object) => ord.addOrderExpense(a.id, ord.expenseSchema.parse({ date: today, type: "CARTON", productId: carton.id, warehouseId: wh.id, paidFrom: "BANK", accountId: bank.id, ...more }), actor);
+  const held = async () => {
+    const row = (await stk.stockSummary()).find((r) => r.product.id === carton.id);
+    return [row?.qty ?? 0, row?.value ?? 0];
+  };
+  const direct = async () => (await ord.getOrder(a.id)).profit.order.directCost;
+  const [inventory0, cashBefore] = [await bal(ACC.INVENTORY), await cashIn()];
+  await rejects("a carton cost without the item", () => pack({ amount: 100, boughtQty: 10, usedQty: 5, productId: null }), /Choose the carton/);
+  await rejects("using more cartons than there are", () => pack({ paidFrom: "STOCK", usedQty: 1 }), /Not enough stock/);
+  await rejects("transport from stock", () => pack({ type: "TRANSPORT", paidFrom: "STOCK" }), /Only cartons/);
+  const bought = await pack({ amount: 1000, boughtQty: 100, usedQty: 60 });
+  assert.deepEqual([await held(), await direct(), (await bal(ACC.INVENTORY)) - inventory0, (await cashIn()) - cashBefore], [[40, 400], 600, 400, -1000]);
+  await booksAgree();
+  const taken = await pack({ paidFrom: "STOCK", usedQty: 30 });
+  assert.deepEqual([await held(), await direct(), (await cashIn()) - cashBefore], [[10, 100], 900, -1000]);
+  await booksAgree();
+  ok("bought cartons go into stock; only the used part is a cost of the order, the rest can be used later");
+  await rejects("cancelling a purchase whose cartons are used elsewhere", () => ord.cancelOrderExpense(bought.id, "x", actor), /already used elsewhere/);
+  assert.deepEqual(await held(), [10, 100]);
+  await ord.cancelOrderExpense(taken.id, "Wrong order", actor);
+  assert.deepEqual([await held(), await direct()], [[40, 400], 600]);
+  await ord.cancelOrderExpense(bought.id, "Wrong order", actor);
+  assert.deepEqual([await held(), await direct(), await bal(ACC.INVENTORY), await cashIn()], [[0, 0], 0, inventory0, cashBefore]);
+  const uneven = await pack({ type: "PACKAGING", amount: 1000, boughtQty: 3000, usedQty: 3000 });
+  assert.deepEqual([await held(), await direct(), await bal(ACC.INVENTORY)], [[0, 0], 1000, inventory0]);
+  await ord.cancelOrderExpense(uneven.id, "Test", actor);
+  await booksAgree();
+  ok("a cancelled carton cost puts stock, money and ledger back; an uneven unit price loses nothing");
 
   // ── Office cost per company
   const share = async (id: string) => (await ord.getOrder(id)).profit.order.overhead;

@@ -337,6 +337,7 @@ model Product {
   reservations    StockReservation[]
   orderItems      GiftOrderItem[]
   poItems         PurchaseOrderItem[]
+  orderCosts      GiftOrderExpense[]
 }
 
 /// Supplier mapping and price history (never overwritten: blueprint §03).
@@ -371,6 +372,7 @@ model Warehouse {
   receipts     GoodsReceipt[]
   deliveries   GiftDelivery[]
   reservations StockReservation[]
+  orderCosts   GiftOrderExpense[]
 }
 
 // ─── Inventory ───────────────────────────────────────────────────────────────
@@ -1093,6 +1095,8 @@ enum CostPaidFrom {
   PAYABLE
   CASH
   BANK
+  /// Nothing is paid: packaging that is already in stock is used.
+  STOCK
 }
 
 /// Samples are costed separately and charged to the inquiry's order contribution.
@@ -1225,7 +1229,14 @@ model GiftOrderExpense {
   isDirect        Boolean         @default(true)
   description     String?
   supplierId      String?
+  /// What the order bears. Of packaging bought for more than this order: only the part it used.
   amount          Decimal         @db.Decimal(18, 2)
+  /// Cartons and packaging are kept in stock: what was bought, for how much, and what the order used.
+  productId       String?
+  warehouseId     String?
+  boughtQty       Decimal         @default(0) @db.Decimal(18, 3)
+  boughtAmount    Decimal         @default(0) @db.Decimal(18, 2)
+  usedQty         Decimal         @default(0) @db.Decimal(18, 3)
   paidFrom        CostPaidFrom    @default(PAYABLE)
   accountId       String?
   createdBy       String?
@@ -1236,6 +1247,8 @@ model GiftOrderExpense {
   orderItem       GiftOrderItem?  @relation(fields: [orderItemId], references: [id])
   account         Account?        @relation(fields: [accountId], references: [id])
   supplier        Supplier?       @relation(fields: [supplierId], references: [id])
+  product         Product?        @relation(fields: [productId], references: [id])
+  warehouse       Warehouse?      @relation(fields: [warehouseId], references: [id])
 }
 
 /// Delivery challan: stock out of a warehouse; partial deliveries allowed.

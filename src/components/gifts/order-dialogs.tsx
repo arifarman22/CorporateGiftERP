@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { apiRequest } from "@/lib/api/client";
 import { CompanyField, type CompanyName } from "@/components/erp/company-field";
-import { LineTable, money, post, put, qty, Td, useAction } from "@/components/erp/kit";
+import { LineTable, money, post, put, qty, Td, useAction, useApi } from "@/components/erp/kit";
 import { options, useLookups, usualAccount } from "@/components/erp/lookups";
 import { MoneyFields, PaidFromField } from "@/components/erp/money-fields";
 import { ProofFiles, uploadFiles } from "@/components/erp/proof-files";
@@ -12,11 +12,11 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { CheckboxField, SearchSelectField, SelectField, TextAreaField, TextField } from "@/components/ui/form-field";
 import { FieldGrid } from "@/components/ui/section";
-import { COST_TYPES, costType, costTypeLabel } from "@/lib/cost-types";
+import { COST_TYPES, costType, costTypeLabel, isStocked, PACKAGING_CATEGORY } from "@/lib/cost-types";
 import { discountLeft, invoiceDiscount, round2 } from "@/lib/money";
 import { useSession } from "@/lib/auth/session";
 import { toDateInput, todayIso } from "@/lib/validation";
-import { NUMBER, POSITIVE } from "@/lib/form-check";
+import { NUMBER, plainNumber, POSITIVE } from "@/lib/form-check";
 
 export interface OrderLine {
   id: string;
@@ -459,11 +459,23 @@ const OWN_TYPE = "own";
 export function ExpenseDialog({ orderId, lines, used, onClose }: { orderId: string; lines: OrderLine[]; used: { type: string; isDirect: boolean }[]; onClose: Close }) {
   const lookups = useLookups();
   const { pending, act } = useAction();
-  const [f, setF] = useState({ date: todayIso(), type: "PRINTING", ownType: "", isDirect: true, description: "", orderItemId: "", allocationBasis: "VALUE", supplierId: "", amount: "", paidFrom: "PAYABLE", accountId: "" });
+  const [f, setF] = useState({ date: todayIso(), type: "PRINTING", ownType: "", isDirect: true, description: "", orderItemId: "", allocationBasis: "VALUE", supplierId: "", amount: "", paidFrom: "PAYABLE", accountId: "", productId: "", warehouseId: "", boughtQty: "", usedQty: "" });
+  const [fromStock, setFromStock] = useState(false);
   const set = (p: Partial<typeof f>) => setF((x) => ({ ...x, ...p }));
   const own = f.type === OWN_TYPE;
   const earlier = [...new Map(used.filter((u) => !COST_TYPES.some((t) => t.id === u.type)).map((u) => [u.type, u.isDirect]))];
   const direct = own ? f.isDirect : (earlier.find(([type]) => type === f.type)?.[1] ?? costType(f.type, undefined).isDirect);
+  // Cartons and packaging are things in stock; every other cost is only money.
+  const stocked = isStocked(own ? f.ownType : f.type);
+  const using = stocked && fromStock;
+  const warehouseId = f.warehouseId || lookups?.warehouses[0]?.id || "";
+  const isPackaging = (p: { category: string | null }) => p.category?.trim().toLowerCase() === PACKAGING_CATEGORY.toLowerCase();
+  const items = [...(lookups?.products ?? [])].sort((a, b) => Number(isPackaging(b)) - Number(isPackaging(a)));
+  const unit = items.find((p) => p.id === f.productId)?.unit ?? "";
+  const { data: stock } = useApi<{ available: number; avgCost: number }>(stocked && f.productId && warehouseId ? `/api/inventory/availability?productId=${f.productId}&warehouseId=${warehouseId}` : null);
+  const number = (text: string) => Number(plainNumber(text)) || 0;
+  const free = stock?.available ?? 0;
+  const left = round2(free + (using ? 0 : number(f.boughtQty)) - number(f.usedQty));
   return (
     <Dialog
       open
@@ -473,7 +485,13 @@ export function ExpenseDialog({ orderId, lines, used, onClose }: { orderId: stri
       onClose={() => onClose(false)}
       onSubmit={async (e) => {
         e.preventDefault();
-        if (await act("save", () => post(`/api/gifts/orders/${orderId}/expenses`, { ...f, type: own ? f.ownType : f.type, isDirect: direct }), "Cost added")) onClose(true);
+        if (await act("save", () => post(`/api/gifts/orders/${orderId}/expenses`, {
+          ...f,
+          type: own ? f.ownType : f.type,
+          isDirect: direct,
+          ...(stocked ? { warehouseId } : { productId: "", warehouseId: "", boughtQty: 0, usedQty: 0 }),
+          ...(using ? { paidFrom: "STOCK", accountId: "", supplierId: "", amount: 0, boughtQty: 0 } : {}),
+        }), "Cost added")) onClose(true);
       }}
       footer={<Footer onClose={onClose} busy={pending === "save"} label="Add cost" />}
     >
@@ -484,6 +502,37 @@ export function ExpenseDialog({ orderId, lines, used, onClose }: { orderId: stri
           <>
             <TextField label="Name of the cost" required maxLength={60} value={f.ownType} onChange={(e) => set({ ownType: e.target.value })} placeholder="e.g. Ribbon, Courier, Tips" />
             <CheckboxField label="Part of the cost of the goods" hint="Off: it only lowers the profit of the order" checked={f.isDirect} onChange={(e) => set({ isDirect: e.target.checked })} />
+          </>
+        )}
+        {stocked && (
+          <>
+            <SelectField
+              label="Where it comes from"
+              required
+              value={fromStock ? "STOCK" : "BUY"}
+              options={[
+                { value: "BUY", label: "Bought now" },
+                { value: "STOCK", label: "Used from stock" },
+              ]}
+              onChange={(e) => setFromStock(e.target.value === "STOCK")}
+            />
+            <WithCreate kind="packaging" onCreated={(productId) => set({ productId })}>
+              <SearchSelectField label="Carton / packaging item" required value={f.productId} options={[{ value: "", label: "Choose an item" }, ...options(items)]} onChange={(e) => set({ productId: e.target.value })} />
+            </WithCreate>
+            <WithCreate kind="warehouse" onCreated={(id) => set({ warehouseId: id })}>
+              <SelectField label="Warehouse" required value={warehouseId} options={options(lookups?.warehouses)} onChange={(e) => set({ warehouseId: e.target.value })} hint={stock ? `In stock and free: ${qty(free)} ${unit}${free > 0 ? `, average ${money(stock.avgCost)}` : ""}` : undefined} />
+            </WithCreate>
+            {!using && <TextField label="Quantity bought" required {...POSITIVE} inputMode="decimal" value={f.boughtQty} onChange={(e) => set({ boughtQty: e.target.value })} hint="All of it goes into stock" />}
+            <TextField
+              label="Used on this order"
+              required
+              {...POSITIVE}
+              inputMode="decimal"
+              value={f.usedQty}
+              onChange={(e) => set({ usedQty: e.target.value })}
+              hint={stock && left >= 0 ? `Left in stock after this: ${qty(left)} ${unit}` : "Only this part is a cost of the order"}
+              error={stock && number(f.usedQty) > 0 && left < 0 ? `${qty(-left)} ${unit} more than there is in stock` : undefined}
+            />
           </>
         )}
         <SelectField label="For item" value={f.orderItemId} options={[{ value: "", label: "Whole order (shared)" }, ...lines.map((l) => ({ value: l.id, label: l.description }))]} onChange={(e) => set({ orderItemId: e.target.value })} />
@@ -498,11 +547,15 @@ export function ExpenseDialog({ orderId, lines, used, onClose }: { orderId: stri
             onChange={(e) => set({ allocationBasis: e.target.value })}
           />
         )}
-        <TextField label="Amount (BDT)" required {...POSITIVE} inputMode="decimal" value={f.amount} onChange={(e) => set({ amount: e.target.value })} />
-        <PaidFromField value={f} amount={f.amount} lookups={lookups} onChange={set} />
-        <WithCreate kind="supplier" onCreated={(supplierId) => set({ supplierId })}>
-          <SearchSelectField label="Supplier" required={f.paidFrom === "PAYABLE"} value={f.supplierId} options={[{ value: "", label: "None" }, ...options(lookups?.suppliers)]} onChange={(e) => set({ supplierId: e.target.value })} />
-        </WithCreate>
+        {!using && (
+          <>
+            <TextField label={stocked ? "Total bill (BDT)" : "Amount (BDT)"} required {...POSITIVE} inputMode="decimal" value={f.amount} onChange={(e) => set({ amount: e.target.value })} hint={stocked ? "For everything that was bought" : undefined} />
+            <PaidFromField value={f} amount={f.amount} lookups={lookups} onChange={set} />
+            <WithCreate kind="supplier" onCreated={(supplierId) => set({ supplierId })}>
+              <SearchSelectField label="Supplier" required={f.paidFrom === "PAYABLE"} value={f.supplierId} options={[{ value: "", label: "None" }, ...options(lookups?.suppliers)]} onChange={(e) => set({ supplierId: e.target.value })} />
+            </WithCreate>
+          </>
+        )}
         <TextField label="Description" value={f.description} onChange={(e) => set({ description: e.target.value })} />
       </FieldGrid>
     </Dialog>
