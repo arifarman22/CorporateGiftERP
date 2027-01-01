@@ -13,7 +13,7 @@ import { FieldGrid } from "@/components/ui/section";
 import { cn } from "@/lib/cn";
 import { COST_FIELDS, unitCost } from "./inquiry-form";
 import { NUMBER, plainNumber, POSITIVE } from "@/lib/form-check";
-import { IMPORT_COSTS, type ImportBasis, importCostLines, type ImportCostId, type ImportCosts, landedPrice as landed, supplierPrice } from "@/lib/import-costs";
+import { costsFor, IMPORT_COSTS, type ImportBasis, importCostLines, type ImportCostId, type ImportCosts, landedPrice as landed, supplierPrice } from "@/lib/import-costs";
 import { SUPPLIER_TYPES, type SupplierType } from "@/lib/supplier-type";
 import { todayIso } from "@/lib/validation";
 
@@ -23,7 +23,7 @@ export interface Offer {
   supplier: { id: string; name: string; code: string; type: SupplierType };
   offerDate: string | null;
   importCosts: ImportCosts | null;
-  /** Import costs of one piece, BDT. */
+  /** Costs of one piece on top of the supplier's price, BDT. */
   importCost: number;
   unitPrice: number;
   currency: string;
@@ -130,7 +130,7 @@ export function SourcingItem({ item, editable, onChange }: { item: InquiryItem; 
                 {money(landed(o))}
                 {o.importCost > 0 && (
                   <span className="block text-xs font-normal whitespace-nowrap text-ink-faint" title={importCostLines(o.importCosts, supplierPrice(o)).map((l) => `${l.label}: ${money(l.perUnit)}`).join("\n")}>
-                    {money(supplierPrice(o))} + import {money(o.importCost)}
+                    {money(supplierPrice(o))} + costs {money(o.importCost)}
                   </span>
                 )}
               </Td>
@@ -156,7 +156,7 @@ export function SourcingItem({ item, editable, onChange }: { item: InquiryItem; 
   );
 }
 
-/** What one import cost is typed as. */
+/** What one cost is typed as. */
 const BASES: { value: ImportBasis; label: string }[] = [
   { value: "TOTAL", label: "BDT in total" },
   { value: "UNIT", label: "BDT per piece" },
@@ -165,19 +165,20 @@ const BASES: { value: ImportBasis; label: string }[] = [
 
 type ImportDraft = Record<ImportCostId, { value: string; basis: ImportBasis }>;
 
-/** Every cost of bringing the goods in; the price per piece follows while typing. */
-function ImportCostFields({ draft, qty: shipment, costs, price, onChange, onQty }: { draft: ImportDraft; qty: string; costs: ImportCosts; price: number; onChange: (d: ImportDraft) => void; onQty: (v: string) => void }) {
+/** Every cost on top of the supplier's price; the price per piece follows while typing. */
+function OfferCostFields({ imported, draft, qty: shipment, costs, price, onChange, onQty }: { imported: boolean; draft: ImportDraft; qty: string; costs: ImportCosts; price: number; onChange: (d: ImportDraft) => void; onQty: (v: string) => void }) {
   const lines = importCostLines(costs, price);
   const total = lines.reduce((t, l) => t + l.perUnit, 0);
+  const title = imported ? "Import and other costs" : "Other costs";
   const cell = "h-9 w-full rounded border border-line-strong bg-surface px-2 text-[13px]";
   return (
-    <section aria-label="Import costs" className="flex flex-col gap-3 rounded border border-line bg-control/40 p-3 md:col-span-2">
+    <section aria-label={title} className="flex flex-col gap-3 rounded border border-line bg-control/40 p-3 md:col-span-2">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h3 className="text-[13px] font-semibold text-ink">Import costs</h3>
-          <p className="text-xs text-ink-faint">Leave out what does not apply. Duty and advance tax are on goods, freight and insurance; VAT is on that and the duty.</p>
+          <h3 className="text-[13px] font-semibold text-ink">{title}</h3>
+          <p className="text-xs text-ink-faint">Leave out what does not apply or is already in the supplier&apos;s price.{imported && " Duty and advance tax are on goods, freight and insurance; VAT is on that and the duty."}</p>
         </div>
-        <TextField label="Pieces in the shipment" required {...POSITIVE} inputMode="decimal" value={shipment} onChange={(e) => onQty(e.target.value)} hint="Totals are shared over them" className="w-44" />
+        <TextField label={imported ? "Pieces in the shipment" : "Pieces"} required {...POSITIVE} inputMode="decimal" value={shipment} onChange={(e) => onQty(e.target.value)} hint="Totals are shared over them" className="w-44" />
       </div>
       <LineTable
         head={["Cost", "Amount", "Given as", "BDT / piece"]}
@@ -188,7 +189,7 @@ function ImportCostFields({ draft, qty: shipment, costs, price, onChange, onQty 
               <Td num>{money(price)}</Td>
             </tr>
             <tr>
-              <Td colSpan={3}>Import costs</Td>
+              <Td colSpan={3}>{title}</Td>
               <Td num>{money(total)}</Td>
             </tr>
             <tr className="text-base">
@@ -198,7 +199,7 @@ function ImportCostFields({ draft, qty: shipment, costs, price, onChange, onQty 
           </>
         }
       >
-        {IMPORT_COSTS.map((c) => (
+        {costsFor(imported).map((c) => (
           <tr key={c.id}>
             <Td className="min-w-40">{c.label}</Td>
             <Td className="w-32">
@@ -228,9 +229,9 @@ function OfferDialog({ itemId, itemQty, onClose }: { itemId: string; itemQty: nu
   const [draft, setDraft] = useState(() => Object.fromEntries(IMPORT_COSTS.map((c) => [c.id, { value: "", basis: c.basis }])) as ImportDraft);
   const [shipment, setShipment] = useState(String(itemQty));
   const suppliers = lookups?.suppliers.filter((s) => !type || s.type === type);
-  const imported = lookups?.suppliers.find((s) => s.id === f.supplierId)?.type === "IMPORTED";
+  const imported = (lookups?.suppliers.find((s) => s.id === f.supplierId)?.type ?? type) === "IMPORTED";
   const number = (v: string) => Number(plainNumber(v)) || 0;
-  const costs: ImportCosts = { qty: number(shipment), lines: IMPORT_COSTS.map((c) => ({ id: c.id, value: number(draft[c.id].value), basis: draft[c.id].basis })).filter((l) => l.value > 0) };
+  const costs: ImportCosts = { qty: number(shipment), lines: costsFor(imported).map((c) => ({ id: c.id, value: number(draft[c.id].value), basis: draft[c.id].basis })).filter((l) => l.value > 0) };
   return (
     <Dialog
       open
@@ -239,7 +240,7 @@ function OfferDialog({ itemId, itemQty, onClose }: { itemId: string; itemQty: nu
       onClose={() => onClose(false)}
       onSubmit={async (e) => {
         e.preventDefault();
-        const body = { ...f, moq: f.moq || null, leadTimeDays: f.leadTimeDays || null, quality: f.quality || null, validUntil: f.validUntil || null, importCosts: imported && costs.lines.length ? costs : null };
+        const body = { ...f, moq: f.moq || null, leadTimeDays: f.leadTimeDays || null, quality: f.quality || null, validUntil: f.validUntil || null, importCosts: costs.lines.length ? costs : null };
         if (await act("save", () => post(`/api/gifts/inquiry-items/${itemId}/offers`, body), "Offer added")) onClose(true);
       }}
       footer={
@@ -259,7 +260,7 @@ function OfferDialog({ itemId, itemQty, onClose }: { itemId: string; itemQty: nu
         <TextField label="Date of the offer" type="date" required max={todayIso()} value={f.offerDate} onChange={(e) => set({ offerDate: e.target.value })} hint="The exchange rate is that of this day" />
         <TextField label="Unit price" required {...NUMBER} inputMode="decimal" value={f.unitPrice} onChange={(e) => set({ unitPrice: e.target.value })} />
         <CurrencyFields currency={f.currency} rate={f.exchangeRate} date={f.offerDate} onChange={set} />
-        {imported && <ImportCostFields draft={draft} qty={shipment} costs={costs} price={supplierPrice({ unitPrice: number(f.unitPrice), exchangeRate: number(f.exchangeRate) })} onChange={setDraft} onQty={setShipment} />}
+        <OfferCostFields imported={imported} draft={draft} qty={shipment} costs={costs} price={supplierPrice({ unitPrice: number(f.unitPrice), exchangeRate: number(f.exchangeRate) })} onChange={setDraft} onQty={setShipment} />
         <TextField label="Price from quantity (MOQ)" inputMode="decimal" value={f.moq} onChange={(e) => set({ moq: e.target.value })} />
         <TextField label="Lead time (days)" inputMode="numeric" value={f.leadTimeDays} onChange={(e) => set({ leadTimeDays: e.target.value })} />
         <TextField label="Valid until" type="date" value={f.validUntil} onChange={(e) => set({ validUntil: e.target.value })} />

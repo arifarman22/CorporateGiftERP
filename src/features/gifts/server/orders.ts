@@ -341,7 +341,7 @@ export async function soldItems(filter: { from: Date; to: Date; customerId?: str
 }
 
 /**
- * The import costs the price of the order was made with, and what was recorded of each so far. The
+ * The costs on top of the supplier's price the order was priced with, and what was recorded of each so far. The
  * purchase order holds only the supplier's price, so these are paid and recorded as order costs.
  */
 function importPlanOf(order: LoadedOrder, plan: Map<string, { unitPrice: unknown; exchangeRate: unknown; importCosts: unknown; allocatedQty: unknown }[]>) {

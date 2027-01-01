@@ -70,7 +70,7 @@ interface Order {
   invoices: { id: string; no: string; date: string; dueDate: string | null; status: string; discount: number; total: number; paid: number; credited: number; outstanding: number; billNo: string | null; billSubmittedAt: string | null }[];
   creditNotes: { id: string; no: string; date: string; total: number; reason: string; invoice: { no: string } }[];
   totals: { subtotal: number; discount: number; net: number; vat: number; total: number };
-  /** Import costs the price was made with, and what was recorded of them. */
+  /** Costs on top of the supplier's price the order was priced with, and what was recorded of them. */
   importPlan?: { id: string; label: string; type: string; planned: number; recorded: number }[];
   billing: { invoicedTotal: number; received: number; credited: number; outstanding: number; advance: number; toPay: number; paymentStatus: string; paidPct: number };
   expected: { vat: number; ait: number; aitPct: number; amount: number; date: string | null };
@@ -96,7 +96,7 @@ function OrderView({ order: o, reload }: { order: Order; reload: () => void }) {
   const toast = useToast();
   const [tab, setTab] = useState<Tab>("lines");
   const [dialog, setDialog] = useState<DialogName>(null);
-  /** The import cost the cost dialog was opened for. */
+  /** The planned cost the cost dialog was opened for. */
   const [preset, setPreset] = useState<{ type: string; amount: number }>();
   const addCost = can("purchase:create") && OPEN.includes(o.status) && !!o.releasedAt ? (cost?: { type: string; amount: number }) => { setPreset(cost); setDialog("expense"); } : undefined;
   const open = OPEN.includes(o.status);
@@ -409,7 +409,7 @@ type AddCost = (cost?: { type: string; amount: number }) => void;
 function ImportPlanPanel({ order: o, onExpense }: { order: Order; onExpense?: AddCost }) {
   if (!o.importPlan?.length) return null;
   return (
-    <Panel title="Import costs: planned and recorded" flush>
+    <Panel title="Costs of the supplier offers: planned and recorded" flush>
       <LineTable head={["Cost", "Planned in the price", "Recorded", "Difference", ...(onExpense ? [""] : [])]}>
         {o.importPlan.map((c) => (
           <tr key={c.id}>

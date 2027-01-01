@@ -4,7 +4,7 @@ import { notify } from "@/features/notifications/server";
 import type { Actor } from "@/lib/auth/actor";
 import { badRequest, notFound } from "@/lib/api/errors";
 import { DOC, nextDocNo } from "@/lib/doc-no";
-import { IMPORT_BASES, IMPORT_COSTS, type ImportCostId, importCostOf, landedPrice, supplierPrice } from "@/lib/import-costs";
+import { costsFor, IMPORT_BASES, IMPORT_COSTS, type ImportCostId, importCostOf, landedPrice, supplierPrice } from "@/lib/import-costs";
 import { num, round4 } from "@/lib/money";
 import { ORDER_POS } from "@/lib/po-numbers";
 import { db, transaction, type Tx } from "@/lib/prisma/client";
@@ -111,8 +111,8 @@ function itemData(item: z.infer<typeof itemSchema>, lineNo: number) {
 
 /**
  * Keeps an item's costs in step: the selected offers share the item's quantity (in the same
- * proportion when it changed), the purchase cost is their weighted price with the import costs, and
- * VAT given as a percentage follows what the suppliers get (VAT at import is an import cost).
+ * proportion when it changed), the purchase cost is their weighted price with the costs on top, and
+ * VAT given as a percentage follows what the suppliers get (VAT at import is one of the costs on top).
  */
 async function syncCosts(tx: Tx, itemId: string) {
   const item = await tx.giftInquiryItem.findUniqueOrThrow({ where: { id: itemId }, include: { offers: { where: { isSelected: true }, orderBy: { createdAt: "asc" } } } });
@@ -223,13 +223,14 @@ export const offerSchema = z.object({
   quality: z.coerce.number().int().min(1).max(5).nullish(),
   terms: optionalText,
   notes: optionalText,
-  /** Only for imported suppliers: freight, duty, tax … to bring the goods in. */
+  /** Printing, branding, packaging, transport; for imported suppliers also freight, duty, tax … */
   importCosts: importCostsSchema.nullish(),
 });
 
 /**
  * New offers never overwrite earlier ones; an inquiry receiving its first offer moves to Sourcing.
- * The import costs of an imported supplier raise the price per piece that is compared and quoted.
+ * The costs on top raise the price per piece that is compared and quoted; those of bringing goods in
+ * are kept for imported suppliers only.
  */
 export async function addOffer(itemId: string, { importCosts, ...input }: z.infer<typeof offerSchema>) {
   return transaction(async (tx) => {
@@ -239,7 +240,9 @@ export async function addOffer(itemId: string, { importCosts, ...input }: z.infe
     if (item.inquiry.status === "NEW") await tx.giftInquiry.update({ where: { id: item.inquiryId }, data: { status: "SOURCING" } });
     const supplier = await tx.supplier.findUnique({ where: { id: input.supplierId }, select: { type: true } });
     if (!supplier) throw notFound("Supplier");
-    const costs = supplier.type === "IMPORTED" && importCosts?.lines.length ? importCosts : null;
+    const allowed = new Set<ImportCostId>(costsFor(supplier.type === "IMPORTED").map((c) => c.id));
+    const lines = importCosts?.lines.filter((l) => allowed.has(l.id)) ?? [];
+    const costs = importCosts && lines.length ? { ...importCosts, lines } : null;
     return tx.giftSupplierOffer.create({ data: { ...input, itemId, importCosts: costs ?? undefined, importCost: importCostOf(costs, supplierPrice(input)) } });
   });
 }

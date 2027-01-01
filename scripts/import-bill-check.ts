@@ -22,7 +22,7 @@ import * as masters from "@/features/masters/server";
 import * as pur from "@/features/purchase/server";
 import { ACC } from "@/lib/accounting";
 import type { Actor } from "@/lib/auth/actor";
-import { importCostLines, landedPrice, supplierPrice } from "@/lib/import-costs";
+import { type ImportCosts, importCostLines, landedPrice, supplierPrice } from "@/lib/import-costs";
 import { poNumbers } from "@/lib/po-numbers";
 import { db } from "@/lib/prisma/client";
 import { todayIso } from "@/lib/validation";
@@ -76,6 +76,12 @@ async function main() {
   const [chosen, fromLocal] = [await offer(abroad.id), await offer(local.id, { unitPrice: 310, currency: "BDT", exchangeRate: 1 })];
   assert.deepEqual([supplierPrice(chosen), Number(chosen.importCost), landedPrice(chosen), Number(fromLocal.importCost), landedPrice(fromLocal)], [240, 57, 297, 0, 310]);
   ok("freight and duty raise the imported offer from 240 to 297 per piece; a local offer has none");
+  // Printing 2,000 / 100 = 20, branding 5, packaging 1% of the price, transport 500 / 100 = 5
+  const extras = { qty: 100, lines: [{ id: "printing", value: 2000, basis: "TOTAL" }, { id: "branding", value: 5, basis: "UNIT" }, { id: "packaging", value: 1, basis: "PERCENT" }, { id: "transport", value: 500, basis: "TOTAL" }, { id: "freight", value: 3000, basis: "TOTAL" }] };
+  const [localPlus, abroadPlus] = [await offer(local.id, { unitPrice: 300, currency: "BDT", exchangeRate: 1, importCosts: extras }), await offer(abroad.id, { importCosts: extras })];
+  assert.deepEqual([landedPrice(localPlus), landedPrice(abroadPlus)], [333, 302.4]);
+  assert.deepEqual([localPlus, abroadPlus].map((o) => importCostLines(o.importCosts as unknown as ImportCosts, supplierPrice(o)).map((l) => l.expense)), [["PRINTING", "BRANDING", "PACKAGING", "TRANSPORT"], ["PRINTING", "BRANDING", "PACKAGING", "TRANSPORT", "FREIGHT"]]);
+  ok("printing, branding, packaging and transport raise the offer of every supplier; freight only that of an imported one");
   const all = importCostLines({ qty: 10, lines: [{ id: "freight", value: 10, basis: "UNIT" }, { id: "insurance", value: 1, basis: "PERCENT" }, { id: "duty", value: 25, basis: "PERCENT" }, { id: "vat", value: 15, basis: "PERCENT" }, { id: "tax", value: 5, basis: "PERCENT" }, { id: "clearing", value: 50, basis: "TOTAL" }] }, 100);
   assert.deepEqual(all.map((l) => [l.id, l.perUnit]), [["freight", 10], ["insurance", 1], ["duty", 27.75], ["vat", 20.8125], ["tax", 5.55], ["clearing", 5]]);
   ok("percentages follow customs: duty and advance tax on goods + freight + insurance, VAT also on the duty");
