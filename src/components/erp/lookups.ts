@@ -6,7 +6,7 @@ import { money, useApi } from "./kit";
 export interface Lookups {
   customers: { id: string; code: string; name: string; creditDays: number; deliveryAddress: string | null; contactPerson: string | null }[];
   suppliers: { id: string; code: string; name: string }[];
-  products: { id: string; sku: string; name: string; unit: string; standardCost: number; sellingPrice: number }[];
+  products: { id: string; sku: string; name: string; unit: string; category: string | null; standardCost: number; sellingPrice: number }[];
   warehouses: { id: string; code: string; name: string }[];
   users: { id: string; name: string }[];
   /** Our own companies, the main one first. */

@@ -11,13 +11,13 @@ import { AppError, badRequest, notFound } from "@/lib/api/errors";
 import { recordApproval } from "@/lib/approvals";
 import { quotationStagesFor } from "@/lib/approval-levels";
 import type { Actor } from "@/lib/auth/actor";
-import { costType, costTypeLabel } from "@/lib/cost-types";
+import { costType, costTypeLabel, isStocked } from "@/lib/cost-types";
 import { DOC, nextDocNo, nextMasterCode } from "@/lib/doc-no";
 import { discountLeft, invoiceDiscount, lowMarginCount, marginOf, num, round2, round4 } from "@/lib/money";
 import { assertReleased } from "@/lib/order-release";
 import { can } from "@/lib/permissions";
 import { db, transaction, type Tx } from "@/lib/prisma/client";
-import { releaseOrderReservations, reserve, stockBalance, reservedQty, stockOut } from "@/lib/stock";
+import { lockStock, releaseOrderReservations, reserve, stockBalance, reservedQty, stockIn, stockOut } from "@/lib/stock";
 import { amount, dateField, optionalDate, optionalText, optionalUuid, positiveQty, requiredText, todayIso, uuid } from "@/lib/validation";
 
 const ORDER_INCLUDE = {
@@ -36,7 +36,7 @@ const ORDER_INCLUDE = {
     },
   },
   purchaseOrders: { orderBy: { createdAt: "asc" as const }, include: { supplier: { select: { id: true, name: true } }, items: { select: { qty: true, unitCost: true } }, receipts: { select: { items: { select: { qty: true, unitCost: true } } } }, payments: { select: { amount: true } } } },
-  expenses: { orderBy: { date: "asc" as const }, include: { supplier: { select: { name: true } }, account: { select: { name: true } }, orderItem: { select: { description: true } } } },
+  expenses: { orderBy: { date: "asc" as const }, include: { supplier: { select: { name: true } }, account: { select: { name: true } }, orderItem: { select: { description: true } }, product: { select: { name: true, unit: true } }, warehouse: { select: { name: true } } } },
   deliveries: { orderBy: { date: "asc" as const }, include: { warehouse: { select: { name: true } }, items: { select: { qty: true } } } },
   invoices: { orderBy: { date: "asc" as const }, include: { allocations: { select: { amount: true } }, creditNotes: { select: { total: true } } } },
   creditNotes: { orderBy: { date: "asc" as const }, include: { invoice: { select: { no: true } } } },
@@ -716,16 +716,31 @@ export const expenseSchema = z
     isDirect: z.boolean().optional(),
     description: optionalText,
     supplierId: optionalUuid,
-    amount: z.coerce.number().positive("Enter the amount"),
-    paidFrom: z.enum(["PAYABLE", "CASH", "BANK"]),
+    /** The bill. Not asked when packaging is used from stock: it then costs its average price. */
+    amount: amount.default(0),
+    /** STOCK: packaging that is already in stock, nothing is paid. */
+    paidFrom: z.enum(["PAYABLE", "CASH", "BANK", "STOCK"]),
     /** Account it is paid from, when it is not owed to a supplier. */
     accountId: optionalUuid,
+    /** Cartons and packaging only: the item, where it is kept, what was bought and what this order uses. */
+    productId: optionalUuid,
+    warehouseId: optionalUuid,
+    boughtQty: amount.default(0),
+    usedQty: amount.default(0),
   })
-  .refine((e) => e.paidFrom !== "PAYABLE" || e.supplierId, { message: "Choose the supplier to be paid", path: ["supplierId"] });
+  .refine((e) => e.paidFrom !== "PAYABLE" || e.supplierId, { message: "Choose the supplier to be paid", path: ["supplierId"] })
+  .refine((e) => e.paidFrom === "STOCK" || e.amount > 0, { message: "Enter the amount", path: ["amount"] })
+  .refine((e) => e.paidFrom !== "STOCK" || isStocked(e.type), { message: "Only cartons and packaging can be used from stock", path: ["paidFrom"] })
+  .refine((e) => !isStocked(e.type) || e.productId, { message: "Choose the carton or packaging item", path: ["productId"] })
+  .refine((e) => !isStocked(e.type) || e.warehouseId, { message: "Choose the warehouse", path: ["warehouseId"] })
+  .refine((e) => !isStocked(e.type) || e.usedQty > 0, { message: "Enter the quantity used on this order", path: ["usedQty"] })
+  .refine((e) => !isStocked(e.type) || e.paidFrom === "STOCK" || e.boughtQty > 0, { message: "Enter the quantity bought", path: ["boughtQty"] });
 
 /**
  * An actual cost on the order. Direct costs (printing, transport, …) post to Direct costs, the
  * rest to Operating expenses, both under Corporate Gifts; credit Payable or the account it is paid from.
+ * Cartons and packaging go through the stock: what is bought comes in, what the order uses goes out at
+ * average cost, and only that part is a cost of the order. The rest stays in Inventory for other orders.
  */
 export function addOrderExpense(orderId: string, input: z.infer<typeof expenseSchema>, actor: Actor) {
   return transaction(async (tx) => {
@@ -735,8 +750,32 @@ export function addOrderExpense(orderId: string, input: z.infer<typeof expenseSc
     assertReleased(order);
     const no = await nextDocNo(tx, DOC.EXPENSE, input.date);
     const kind = costType(input.type, input.isDirect);
-    const account = input.paidFrom === "PAYABLE" ? null : await moneyAccount(tx, input.accountId, input.paidFrom);
-    const expense = await tx.giftOrderExpense.create({ data: { ...input, ...kind, accountId: account?.id ?? null, no, orderId, createdBy: actor.id } });
+    const fromStock = input.paidFrom === "STOCK";
+    const account = input.paidFrom === "PAYABLE" || input.paidFrom === "STOCK" ? null : await moneyAccount(tx, input.accountId, input.paidFrom);
+    const { productId, warehouseId, boughtQty, usedQty, ...rest } = input;
+    const bill = fromStock ? 0 : input.amount;
+    const expense = await tx.giftOrderExpense.create({ data: { ...rest, ...kind, amount: bill, supplierId: fromStock ? null : input.supplierId, accountId: account?.id ?? null, no, orderId, createdBy: actor.id } });
+    /** Value that came into stock and value that left it for this order. */
+    let stocked = 0;
+    let used = 0;
+    let cost = bill;
+    if (isStocked(kind.type)) {
+      const product = await tx.product.findUnique({ where: { id: productId! }, select: { name: true } });
+      if (!product) throw notFound("Packaging item");
+      if (!(await tx.warehouse.findUnique({ where: { id: warehouseId! }, select: { id: true } }))) throw notFound("Warehouse");
+      const move = { date: input.date, productId: productId!, warehouseId: warehouseId!, business: "CORPORATE_GIFTS" as const, sourceType: "GIFT_EXPENSE", sourceId: expense.id, sourceNo: no };
+      const bought = fromStock ? 0 : boughtQty;
+      if (bought > 0) {
+        await lockStock(tx, productId!, warehouseId!);
+        const unitCost = round4(bill / bought);
+        await stockIn(tx, { ...move, qty: bought, unitCost });
+        stocked = round2(bought * unitCost);
+      }
+      used = round2(usedQty * (await stockOut(tx, { ...move, qty: usedQty, label: product.name })));
+      // The order takes what rounding the unit cost leaves of the bill.
+      cost = round2(used + bill - stocked);
+      await tx.giftOrderExpense.update({ where: { id: expense.id }, data: { amount: cost, productId, warehouseId, boughtQty: bought, boughtAmount: bill, usedQty } });
+    }
     await post(tx, {
       date: input.date,
       business: "CORPORATE_GIFTS",
@@ -747,21 +786,37 @@ export function addOrderExpense(orderId: string, input: z.infer<typeof expenseSc
       sourceNo: no,
       createdBy: actor.id,
       lines: [
-        { account: kind.isDirect ? ACC.DIRECT_COSTS : ACC.OPERATING, debit: input.amount },
-        account ? { account: account.code, credit: input.amount } : { account: ACC.PAYABLE, credit: input.amount, partyType: "SUPPLIER", partyId: input.supplierId! },
+        { account: kind.isDirect ? ACC.DIRECT_COSTS : ACC.OPERATING, debit: cost },
+        { account: ACC.INVENTORY, debit: stocked },
+        { account: ACC.INVENTORY, credit: used },
+        ...(fromStock ? [] : [account ? { account: account.code, credit: bill } : { account: ACC.PAYABLE, credit: bill, partyType: "SUPPLIER" as const, partyId: input.supplierId! }]),
       ],
     });
-    return expense;
+    return { ...expense, amount: cost };
   });
 }
 
-/** A wrong cost is taken back in the ledger on its own date; it no longer counts in the profit of the order. */
+/**
+ * A wrong cost is taken back in the ledger on its own date; it no longer counts in the profit of the
+ * order. Packaging it used goes back into stock, and what it bought leaves it again at the same prices.
+ */
 export function cancelOrderExpense(id: string, reason: string, actor: Actor) {
   return transaction(async (tx) => {
     const { count } = await tx.giftOrderExpense.updateMany({ where: { id, cancelledAt: null }, data: { cancelledAt: new Date(), cancelReason: reason } });
     const expense = await tx.giftOrderExpense.findUnique({ where: { id } });
     if (!expense) throw notFound("Order cost");
     if (!count) throw badRequest("This cost is already cancelled.");
+    if (expense.productId && expense.warehouseId) {
+      const { productId, warehouseId } = expense;
+      await lockStock(tx, productId, warehouseId);
+      const moves = await tx.stockMove.findMany({ where: { sourceType: "GIFT_EXPENSE", sourceId: id } });
+      await tx.stockMove.createMany({ data: moves.map((m) => ({ date: m.date, productId, warehouseId, qty: -num(m.qty), unitCost: m.unitCost, business: m.business, sourceType: "GIFT_EXPENSE_CANCEL", sourceId: id, sourceNo: m.sourceNo })) });
+      const left = await stockBalance(tx, productId, warehouseId);
+      const free = round4(left.qty - (await reservedQty(tx, productId, warehouseId)));
+      if (num(expense.boughtQty) > 0 && (free < 0 || left.value < -1 || (left.qty === 0 && left.value > 1))) {
+        throw badRequest("Some of what was bought with this cost is already used elsewhere. Cancel those costs first, or correct the quantity under Inventory › Adjustments.");
+      }
+    }
     await reverse(tx, "GIFT_EXPENSE", id, expense.date, actor.id);
     await recordApproval(tx, actor, { entityType: "GIFT_ORDER", entityId: expense.orderId, action: `Cancel cost ${expense.no}`, decision: "APPROVED", reason });
     return expense;

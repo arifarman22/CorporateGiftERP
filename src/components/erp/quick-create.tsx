@@ -8,6 +8,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { SelectField, TextAreaField, TextField } from "@/components/ui/form-field";
 import { useSession } from "@/lib/auth/session";
 import { ROLE_LABELS, ROLES, type Permission } from "@/lib/permissions";
+import { PACKAGING_CATEGORY } from "@/lib/cost-types";
 import { plainNumber } from "@/lib/form-check";
 import { todayIso } from "@/lib/validation";
 import { post, useAction } from "./kit";
@@ -20,6 +21,12 @@ const KINDS = {
     path: "/api/masters/warehouses",
     may: ["inventory:create", "purchase:create"] as Permission[],
     fields: [{ key: "name", label: "Name", required: true }, { key: "address", label: "Address", rows: 2 }] as Field[],
+  },
+  packaging: {
+    title: "New packaging item",
+    path: "/api/masters/products",
+    may: ["masters:create"] as Permission[],
+    fields: [{ key: "name", label: "Name", required: true, hint: "With the size, for example Carton 5 ply 18×12×12" }, { key: "unit", label: "Unit", required: true, hint: "pcs, roll, kg …" }] as Field[],
   },
   supplier: {
     title: "New supplier",
@@ -51,7 +58,7 @@ const KINDS = {
   },
 };
 
-/** Puts a "+" beside a picker to add a missing warehouse, supplier, company of ours, bank account or employee without leaving the form. */
+/** Puts a "+" beside a picker to add a missing warehouse, packaging item, supplier, company of ours, bank account or employee without leaving the form. */
 export function WithCreate({ kind, onCreated, children }: { kind: keyof typeof KINDS; onCreated: (id: string) => void; children: ReactNode }) {
   const { can } = useSession();
   const [open, setOpen] = useState(false);
@@ -85,7 +92,7 @@ function CreateDialog({ kind, onClose }: { kind: keyof typeof KINDS; onClose: (i
   const { title, path, fields } = KINDS[kind];
   const { pending, act } = useAction();
   const { user } = useSession();
-  const [f, setF] = useState<Record<string, string>>(kind === "employee" ? { role: "SALES_OFFICER" } : kind === "account" ? { date: todayIso() } : {});
+  const [f, setF] = useState<Record<string, string>>(kind === "employee" ? { role: "SALES_OFFICER" } : kind === "account" ? { date: todayIso() } : kind === "packaging" ? { unit: "pcs", category: PACKAGING_CATEGORY } : {});
   return (
     <Dialog
       open

@@ -661,7 +661,8 @@ async function main() {
 
   // ── Costs with own names, office cost on the goods, order results = balance sheet
   const cost = (type: string, amount: number, more = {}) => ord.addOrderExpense(boxOrder.id, ord.expenseSchema.parse({ date: today, type, amount, paidFrom: "BANK", accountId: bkash.id, ...more }), accountant);
-  await cost("CARTON", 600);
+  const boxCarton = await masters.createProduct(masters.productSchema.parse({ name: "Carton", category: "Packaging" }));
+  await cost("CARTON", 600, { productId: boxCarton.id, warehouseId: (await prisma.warehouse.findFirstOrThrow()).id, boughtQty: 100, usedQty: 100 });
   await cost("Night guard", 400, { isDirect: true });
   assert.equal(await left(bkash.id), 47000);
   const rent = await office.createOfficeExpense(office.officeExpenseSchema.parse({ date: today, category: "Office rent", amount: 6000, method: "BANK", accountId: bank.id }), actor);
