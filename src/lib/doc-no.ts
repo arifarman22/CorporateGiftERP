@@ -14,6 +14,7 @@ export const DOC = {
   EXPENSE: "CG-EXP",
   DELIVERY: "CG-DC",
   INVOICE: "CG-INV",
+  BILL: "CG-BILL",
   RECEIPT: "CG-RCV",
   SUPPLIER_PAYMENT: "CG-PAY",
   OFFICE_EXPENSE: "CG-OFF",
@@ -26,8 +27,9 @@ export const DOC = {
   JOURNAL: "JV",
   /** Counter only; customers have a plain number (nextCustomerNo). */
   CUSTOMER: "CUS",
-  /** Counter only; suppliers have a plain number (nextSupplierNo). */
-  SUPPLIER: "SUP",
+  /** Counters only; suppliers have a plain number (nextSupplierNo). */
+  LOCAL_SUPPLIER: "SUP-LOCAL",
+  IMPORTED_SUPPLIER: "SUP-IMPORTED",
   WAREHOUSE: "WH",
   PRODUCT: "GFT",
 } as const;
@@ -57,8 +59,9 @@ async function nextNumber(tx: Tx, key: string) {
 
 /** Customer numbers are six digits only: 100001, 100002, … */
 export const nextCustomerNo = async (tx: Tx) => String(100_000 + (await nextNumber(tx, DOC.CUSTOMER)));
-/** Supplier (vendor) numbers too: 200001, 200002, … */
-export const nextSupplierNo = async (tx: Tx) => String(200_000 + (await nextNumber(tx, DOC.SUPPLIER)));
+/** Supplier numbers tell where they are: local 10001, 10002, …; imported 20001, 20002, … */
+export const nextSupplierNo = async (tx: Tx, type: "LOCAL" | "IMPORTED") =>
+  String(type === "IMPORTED" ? 20_000 + (await nextNumber(tx, DOC.IMPORTED_SUPPLIER)) : 10_000 + (await nextNumber(tx, DOC.LOCAL_SUPPLIER)));
 
 /** Master codes without a year: GFT-00001. */
 export async function nextMasterCode(tx: Tx, prefix: string): Promise<string> {

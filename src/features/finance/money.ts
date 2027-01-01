@@ -8,6 +8,7 @@ import { badRequest, notFound } from "@/lib/api/errors";
 import type { Actor } from "@/lib/auth/actor";
 import { DOC, nextDocNo } from "@/lib/doc-no";
 import { formatMoney, num, round2 } from "@/lib/money";
+import { ORDER_POS, poNumbers, type OrderPos } from "@/lib/po-numbers";
 import { db, transaction, type Tx } from "@/lib/prisma/client";
 import { dateField, optionalText, optionalUuid, requiredText, uuid } from "@/lib/validation";
 
@@ -73,13 +74,50 @@ function describe(e: Entry, names: Map<string, string>) {
 /** Assets and costs grow with a debit; what we owe, own and sell with a credit. */
 const change = (l: Entry["lines"][number]) => round2((l.account.type === "ASSET" || l.account.type === "EXPENSE" ? 1 : -1) * (num(l.debit) - num(l.credit)));
 
+/** The PO numbers and order number behind each entry, by the id of its document. A payment can be for several orders. */
+async function poNumbersOf(entries: Entry[]) {
+  const ids = new Map<string, string[]>();
+  for (const e of entries) {
+    const source = e.sourceType?.split(":")[0];
+    if (source && e.sourceId) ids.set(source, [...(ids.get(source) ?? []), documentId(e.sourceId)]);
+  }
+  const of = (source: string) => ({ id: { in: [...new Set(ids.get(source) ?? [])] } });
+  const order = ORDER_POS;
+  const ofOrder = { id: true, order };
+  const receipt = { giftOrder: order, allocations: { select: { invoice: { select: { order } } } } };
+  const po = { select: { no: true, giftOrder: order } };
+  const [receipts, allocations, refunds, payments, grns, expenses, samples, deliveries, invoices, notes] = await Promise.all([
+    db().customerReceipt.findMany({ where: of("CUSTOMER_RECEIPT"), select: { id: true, ...receipt } }),
+    db().receiptAllocation.findMany({ where: of("RECEIPT_ALLOCATION"), select: { id: true, invoice: { select: { order } } } }),
+    db().customerRefund.findMany({ where: of("CUSTOMER_REFUND"), select: { id: true, receipt: { select: receipt } } }),
+    db().supplierPayment.findMany({ where: of("SUPPLIER_PAYMENT"), select: { id: true, po } }),
+    db().goodsReceipt.findMany({ where: of("GOODS_RECEIPT"), select: { id: true, po } }),
+    db().giftOrderExpense.findMany({ where: of("GIFT_EXPENSE"), select: ofOrder }),
+    db().giftSample.findMany({ where: of("GIFT_SAMPLE"), select: { id: true, inquiry: { select: { orders: order } } } }),
+    db().giftDelivery.findMany({ where: of("GIFT_DELIVERY"), select: ofOrder }),
+    db().giftInvoice.findMany({ where: of("GIFT_INVOICE"), select: ofOrder }),
+    db().giftCreditNote.findMany({ where: of("GIFT_CREDIT_NOTE"), select: ofOrder }),
+  ]);
+  const map = new Map<string, string[]>();
+  const add = (id: string, orders: (OrderPos | null | undefined)[], own: string[] = []) => map.set(id, [...new Set([...own, ...orders.flatMap((o) => (o ? [...poNumbers(o), o.no] : []))])]);
+  const ofReceipt = (r: { giftOrder: OrderPos | null; allocations: { invoice: { order: OrderPos } }[] }) => [r.giftOrder, ...r.allocations.map((a) => a.invoice.order)];
+  for (const r of receipts) add(r.id, ofReceipt(r));
+  for (const a of allocations) add(a.id, [a.invoice.order]);
+  for (const r of refunds) add(r.id, ofReceipt(r.receipt));
+  // One of our purchase orders is about that one, not about the others of the same sales order.
+  for (const p of [...payments, ...grns]) if (p.po) add(p.id, [p.po.giftOrder && { ...p.po.giftOrder, purchaseOrders: [] }], [p.po.no]);
+  for (const s of samples) add(s.id, s.inquiry?.orders ?? []);
+  for (const row of [...expenses, ...deliveries, ...invoices, ...notes]) add(row.id, [row.order]);
+  return map;
+}
+
 /** Every transaction of a period: what happened, with whom, and which accounts went up or down. */
 export async function allTransactions({ from, to, business }: Period) {
   const entries = await loadEntries({ business, date: { gte: from, lte: to } });
-  const names = await partyNames(entries);
+  const [names, pos] = await Promise.all([partyNames(entries), poNumbersOf(entries)]);
   return entries.reverse().map((e) => {
     const lines = e.lines.map((l) => ({ id: l.id, code: l.account.code, account: l.account.name, type: l.account.type, money: l.account.parent?.code === ACC.MONEY_GROUP, change: change(l) }));
-    return { ...describe(e, names), amount: round2(e.lines.reduce((t, l) => t + num(l.debit), 0)), money: round2(lines.filter((l) => l.money).reduce((t, l) => t + l.change, 0)), lines };
+    return { ...describe(e, names), pos: (e.sourceId && pos.get(documentId(e.sourceId))) || [], amount: round2(e.lines.reduce((t, l) => t + num(l.debit), 0)), money: round2(lines.filter((l) => l.money).reduce((t, l) => t + l.change, 0)), lines };
   });
 }
 

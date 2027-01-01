@@ -36,6 +36,7 @@ const giftsWorkspace: Workspace = {
         { label: "Sales Orders", href: "/gifts/orders", description: "Procurement, reservations, delivery and billing", keywords: ["so", "direct order", "without rfq", "release", "po"] },
         { label: "Delivery Challans", href: "/gifts/deliveries", description: "Partial and full deliveries", keywords: ["challan", "dc"] },
         { label: "Invoices", href: "/gifts/invoices", description: "Customer invoices", permission: "finance:view" },
+        { label: "Bill Submission", href: "/gifts/bills", description: "Bills to give to customers, and who received them", keywords: ["submit bill", "bill paper", "billing"], permission: "finance:view" },
         { label: "Credit Notes", href: "/gifts/credit-notes", description: "Returns and price corrections", permission: "finance:view" },
       ],
     },
@@ -60,6 +61,7 @@ const giftsWorkspace: Workspace = {
     { pattern: "/gifts/orders/[id]", label: "Sales Order", parent: "/gifts/orders" },
     { pattern: "/gifts/deliveries/[id]", label: "Delivery Challan", parent: "/gifts/deliveries" },
     { pattern: "/gifts/invoices/[id]", label: "Invoice", parent: "/gifts/invoices" },
+    { pattern: "/gifts/bills/[id]", label: "Bill", parent: "/gifts/bills" },
   ],
 };
 
@@ -177,6 +179,7 @@ const financeWorkspace: Workspace = {
         { label: "Balance Sheet", href: "/finance/reports/balance-sheet" },
         { label: "Cash Flow", href: "/finance/reports/cash-flow" },
         { label: "Trial Balance", href: "/finance/reports/trial-balance" },
+        { label: "Order Report", href: "/finance/reports/order", description: "One order from the inquiry to its closing, with all its cash flow", keywords: ["po", "story", "history", "one order", "cash flow"] },
       ],
     },
     {

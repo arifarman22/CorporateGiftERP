@@ -1,8 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { date, humanize, ListPage, money, NewButton, Num, Status } from "@/components/erp/kit";
+import { date, humanize, ListPage, money, NewButton, Num, PoCell, Status } from "@/components/erp/kit";
 import { SelectField } from "@/components/ui/form-field";
+import { type OrderPos, poNumbers } from "@/lib/po-numbers";
 
 interface Row {
   id: string;
@@ -15,6 +16,7 @@ interface Row {
   occasion: string | null;
   customer: { name: string };
   company: { name: string };
+  orders: OrderPos[];
   itemCount: number;
   estCost: number;
   missingSpecs: number;
@@ -43,10 +45,12 @@ export default function InquiriesPage() {
       rowHref={(r) => `/gifts/inquiries/${r.id}`}
       rowLabel={(r) => r.no}
       searchText={(r) => `${r.no} ${r.customer.name} ${r.company.name} ${r.occasion ?? ""} ${r.ownerName ?? ""} ${r.status}`}
+      poOf={(r) => r.orders.flatMap(poNumbers)}
       columns={[
         { id: "no", header: "Inquiry", cell: (r) => <span className="font-mono text-xs font-semibold">{r.no}</span>, sortValue: (r) => r.no },
         { id: "date", header: "Date", cell: (r) => date(r.date), sortValue: (r) => r.date, hideBelow: "sm" },
         { id: "customer", header: "Customer", cell: (r) => <span className="flex flex-col"><span>{r.customer.name}</span>{r.occasion && <span className="text-xs text-ink-faint">{r.occasion}</span>}</span>, sortValue: (r) => r.customer.name },
+        { id: "po", header: "PO number", cell: (r) => <PoCell pos={r.orders.flatMap(poNumbers)} />, sortValue: (r) => r.orders.flatMap(poNumbers)[0] ?? "", hideBelow: "md" },
         { id: "company", header: "Ordered By", cell: (r) => r.company.name, sortValue: (r) => r.company.name, hideBelow: "lg" },
         { id: "owner", header: "Employee", cell: (r) => r.ownerName ?? "—", sortValue: (r) => r.ownerName ?? "", hideBelow: "md" },
         {

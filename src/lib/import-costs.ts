@@ -1,0 +1,69 @@
+import { num, round4 } from "@/lib/money";
+
+/**
+ * Costs of bringing imported goods in, on a supplier offer. They raise the price per piece that is
+ * compared and quoted. They are paid to others than the supplier, so the purchase order keeps the
+ * supplier's own price and each cost is recorded on the order (as `expense`) when it is paid.
+ */
+export const IMPORT_COSTS = [
+  { id: "freight", label: "Freight (sea / air)", basis: "TOTAL", expense: "FREIGHT" },
+  { id: "insurance", label: "Insurance", basis: "TOTAL", expense: "Insurance" },
+  { id: "duty", label: "Customs duty", basis: "PERCENT", expense: "CUSTOMS" },
+  { id: "vat", label: "VAT at import (not recoverable)", basis: "PERCENT", expense: "VAT" },
+  { id: "tax", label: "Advance tax (AIT / AT)", basis: "PERCENT", expense: "Advance tax at import" },
+  { id: "clearing", label: "C&F agent and port charges", basis: "TOTAL", expense: "C&F and port charges" },
+  { id: "bank", label: "LC and bank charges", basis: "TOTAL", expense: "LC and bank charges" },
+  { id: "transport", label: "Transport to our warehouse", basis: "TOTAL", expense: "TRANSPORT" },
+  { id: "other", label: "Other import cost", basis: "TOTAL", expense: "Other import cost" },
+] as const;
+
+export type ImportCostId = (typeof IMPORT_COSTS)[number]["id"];
+export const IMPORT_BASES = ["TOTAL", "UNIT", "PERCENT"] as const;
+export type ImportBasis = (typeof IMPORT_BASES)[number];
+
+export interface ImportCosts {
+  /** Pieces the "total" amounts are for. */
+  qty: number;
+  lines: { id: ImportCostId; value: number; basis: ImportBasis }[];
+}
+
+export interface ImportCostLine {
+  id: ImportCostId;
+  label: string;
+  expense: string;
+  /** BDT for one piece. */
+  perUnit: number;
+}
+
+/**
+ * What every cost adds to one piece at `price` (BDT, as paid to the supplier). Percentages follow
+ * customs: freight and insurance on the goods; duty and advance tax on goods + freight + insurance;
+ * VAT on all that plus the duty.
+ */
+export function importCostLines(costs: ImportCosts | null | undefined, price: number): ImportCostLine[] {
+  if (!costs) return [];
+  const qty = num(costs.qty);
+  const per = (id: ImportCostId, base: number) => {
+    const line = costs.lines.find((l) => l.id === id);
+    if (!line) return 0;
+    const value = num(line.value);
+    return line.basis === "UNIT" ? value : line.basis === "PERCENT" ? (base * value) / 100 : qty > 0 ? value / qty : 0;
+  };
+  const landed = price + per("freight", price) + per("insurance", price);
+  const withDuty = landed + per("duty", landed);
+  const baseOf = (id: ImportCostId) => (id === "duty" || id === "tax" ? landed : id === "vat" ? withDuty : price);
+  return IMPORT_COSTS.map(({ id, label, expense }) => ({ id, label, expense, perUnit: round4(per(id, baseOf(id))) })).filter((l) => l.perUnit > 0);
+}
+
+/** All import costs of one piece, BDT. */
+export const importCostOf = (costs: ImportCosts | null | undefined, price: number) => round4(importCostLines(costs, price).reduce((t, l) => t + l.perUnit, 0));
+
+interface OfferPrice {
+  unitPrice: unknown;
+  exchangeRate: unknown;
+  importCost?: unknown;
+}
+/** BDT per piece that the supplier gets. */
+export const supplierPrice = (o: OfferPrice) => round4(num(o.unitPrice) * num(o.exchangeRate));
+/** BDT per piece in our warehouse: the supplier's price and the import costs. */
+export const landedPrice = (o: OfferPrice) => round4(supplierPrice(o) + num(o.importCost));

@@ -18,6 +18,8 @@ interface Row {
   href: string;
   party: string | null;
   memo: string | null;
+  /** The PO and order numbers it belongs to. */
+  pos: string[];
   amount: number;
   /** Change of cash and bank together. */
   money: number;
@@ -30,7 +32,8 @@ const signed = (v: number) => (v > 0 ? `+ ${money(v)}` : `− ${money(-v)}`);
 export default function TransactionsPage() {
   const [kind, setKind] = useState("");
   const [search, setSearch] = useState("");
-  const shown = (rows: Row[]) => rows.filter((r) => (!kind || r.kind === kind) && `${r.label} ${r.documentNo} ${r.party} ${r.memo} ${r.lines.map((l) => l.account).join(" ")}`.toLowerCase().includes(search.toLowerCase()));
+  const [po, setPo] = useState("");
+  const shown = (rows: Row[]) => rows.filter((r) => (!kind || r.kind === kind) && r.pos.join(" ").toLowerCase().includes(po.trim().toLowerCase()) && `${r.label} ${r.documentNo} ${r.party} ${r.memo} ${r.lines.map((l) => l.account).join(" ")}`.toLowerCase().includes(search.toLowerCase()));
   return (
     <ReportPage<Row[], Row>
       title="All transactions"
@@ -39,6 +42,7 @@ export default function TransactionsPage() {
         <>
           <SelectField label="Show" value={kind} onChange={(e) => setKind(e.target.value)} options={KINDS} className="w-56" />
           <TextField label="Search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Customer, supplier, number…" className="w-56" />
+          <TextField label="PO or order number" value={po} onChange={(e) => setPo(e.target.value)} placeholder="Customer PO, our PO…" className="w-48" />
         </>
       }
       exportRows={(d) => ({
@@ -47,6 +51,7 @@ export default function TransactionsPage() {
           { header: "Date", value: (r) => date(r.date) },
           { header: "What happened", value: (r) => r.label },
           { header: "Document", value: (r) => r.documentNo ?? "" },
+          { header: "PO / order", value: (r) => r.pos.join(", ") },
           { header: "Party", value: (r) => r.party ?? "" },
           { header: "Accounts", value: (r) => r.lines.map((l) => `${l.account} ${signed(l.change)}`).join("; ") },
           { header: "Cash and bank", value: (r) => r.money, numFmt: MONEY_FMT },
@@ -66,6 +71,7 @@ export default function TransactionsPage() {
                       <Link href={r.href} className="font-medium text-accent-strong hover:underline">{r.label}</Link>
                       <span className="block">{r.party}</span>
                       <span className="block text-xs text-ink-faint">{[r.documentNo, r.memo].filter(Boolean).join(" · ")}</span>
+                      {r.pos.length > 0 && <span className="block text-xs text-ink-faint">PO / order: {r.pos.join(", ")}</span>}
                     </Td>
                     <Td className="min-w-72">
                       {r.lines.map((l) => (

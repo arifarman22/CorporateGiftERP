@@ -1,17 +1,19 @@
 "use client";
 
-import { Ban, Check, PackageOpen, Printer, Wallet, X } from "lucide-react";
+import { Ban, Check, PackageOpen, Pencil, Printer, Wallet, X } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState } from "react";
 import { ApprovalSteps } from "@/components/approvals/approval-steps";
-import { PrintDoc, PrintTable, type PrintCompany } from "@/components/erp/print-doc";
+import type { PrintCompany } from "@/components/erp/print-doc";
 import { ReasonDialog } from "@/components/erp/reason-dialog";
 import { Activities, Attachments } from "@/components/erp/record-extras";
 import { date, Facts, LineTable, Loaded, money, Panel, post, qty, Stat, Status, Td, useAction, useApi } from "@/components/erp/kit";
 import { options, useLookups } from "@/components/erp/lookups";
 import { WithCreate } from "@/components/erp/quick-create";
 import { SupplierPaymentDialog } from "@/components/purchase/payment-dialog";
+import { PurchaseOrderPrint } from "@/components/purchase/po-print";
+import { PoDetailsDialog } from "@/components/purchase/po-terms";
 import { PageContainer, PageHead } from "@/components/layout/page";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -22,6 +24,7 @@ import { useSession } from "@/lib/auth/session";
 import { formatDateTime } from "@/lib/format";
 import { todayIso } from "@/lib/validation";
 import { NUMBER } from "@/lib/form-check";
+import { poTotals } from "@/lib/po-total";
 
 interface Po {
   id: string;
@@ -31,10 +34,22 @@ interface Po {
   status: string;
   notes: string | null;
   cancelReason: string | null;
-  supplier: { id: string; name: string; address: string | null; phone: string | null; email: string | null; paymentTerms: string | null };
+  vatPct: number;
+  discount: number;
+  transportCharge: number;
+  prNo: string | null;
+  prDate: string | null;
+  deliveryPlace: string | null;
+  partialDelivery: string | null;
+  paymentTerms: string | null;
+  tolerance: string | null;
+  taxTerms: string | null;
+  otherCondition: string | null;
+  cc: string | null;
+  supplier: { id: string; code: string; name: string; country: string | null; address: string | null; phone: string | null; email: string | null; paymentTerms: string | null };
   company: PrintCompany;
-  giftOrder: { id: string; no: string; customer: { name: string } } | null;
-  items: { id: string; lineNo: number; description: string; qty: number; unitCost: number; receivedQty: number; rejectedQty: number; damagedQty: number; outstandingQty: number; giftOrderItem: { description: string } | null }[];
+  giftOrder: { id: string; no: string; date: string; customer: { name: string } } | null;
+  items: { id: string; lineNo: number; description: string; spec: string | null; packSize: string | null; product: { sku: string; unit: string }; landedCost: number; qty: number; unitCost: number; receivedQty: number; rejectedQty: number; damagedQty: number; outstandingQty: number; extraQty: number; giftOrderItem: { description: string } | null }[];
   receipts: { id: string; no: string; date: string; supplierRef: string | null; warehouse: { name: string }; items: { qty: number; rejectedQty: number; damagedQty: number; unitCost: number }[] }[];
   payments: { id: string; no: string; date: string; amount: number; method: string; reference: string | null; account: { name: string } | null }[];
   approvals: { id: string; action: string; decision: string; reason: string | null; userName: string; at: string }[];
@@ -56,8 +71,9 @@ function PoView({ po, reload }: { po: Po; reload: () => void }) {
   // The first stage is the release by whoever gives the PO; then Accounts and the owner sign.
   const releasing = po.approval?.steps.find((s) => s.status === "PENDING")?.release;
   const { pending, act } = useAction();
-  const [dialog, setDialog] = useState<null | "receive" | "reject" | "cancel" | "pay">(null);
+  const [dialog, setDialog] = useState<null | "receive" | "reject" | "cancel" | "pay" | "details">(null);
   const receivable = po.status === "ORDERED" || po.status === "PARTIALLY_RECEIVED";
+  const sums = poTotals(po);
   const nothingReceived = po.items.every((i) => i.receivedQty === 0);
   const action = (name: string, body: unknown, msg: string) => act(name, () => post(`/api/purchase/orders/${po.id}/${name}`, body), msg).then(reload);
 
@@ -75,6 +91,12 @@ function PoView({ po, reload }: { po: Po; reload: () => void }) {
                   <Printer aria-hidden="true" className="size-3.5" />
                   Print / PDF
                 </Button>
+                {po.status !== "CANCELLED" && can("purchase:edit") && (
+                  <Button onClick={() => setDialog("details")}>
+                    <Pencil aria-hidden="true" className="size-3.5" />
+                    Edit details
+                  </Button>
+                )}
                 {po.status === "PENDING_APPROVAL" && (po.approval ? !block : can("purchase:approve")) && (
                   <>
                     <Button onClick={() => setDialog("reject")}>
@@ -117,7 +139,7 @@ function PoView({ po, reload }: { po: Po; reload: () => void }) {
               </div>
             )}
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <Stat label="PO value" value={money(po.total)} />
+              <Stat label="PO value" value={money(po.total)} hint={sums.net !== sums.grand ? "With VAT, discount and transport" : undefined} />
               <Stat label="Received value" value={money(po.receivedValue)} hint="Accepted goods" />
               <Stat label="Paid" value={money(po.paid)} />
               <Stat label="Supplier due" value={money(po.receivedValue - po.paid)} tone={po.receivedValue - po.paid > 0.009 ? "warn" : undefined} hint={po.paid - po.receivedValue > 0.009 ? "Paid ahead of the goods" : "Received, not paid"} />
@@ -129,7 +151,11 @@ function PoView({ po, reload }: { po: Po; reload: () => void }) {
                   ["Supplier", po.supplier.name],
                   ["PO date", date(po.date)],
                   ["Expected", po.expectedDate ? date(po.expectedDate) : null],
-                  ["Payment terms", po.supplier.paymentTerms],
+                  ["Payment terms", po.paymentTerms ?? po.supplier.paymentTerms],
+                  ["Goods", sums.net !== sums.grand && money(sums.net)],
+                  ["VAT", po.vatPct > 0 && `${money(sums.vat)} (${po.vatPct}%)`],
+                  ["Discount", po.discount > 0 && money(po.discount)],
+                  ["Transport charge", po.transportCharge > 0 && money(po.transportCharge)],
                   ["Sales order", po.giftOrder && <Link key="o" href={`/gifts/orders/${po.giftOrder.id}`} className="text-accent-strong hover:underline">{po.giftOrder.no}</Link>],
                   ["Notes", po.notes],
                 ]}
@@ -143,7 +169,7 @@ function PoView({ po, reload }: { po: Po; reload: () => void }) {
                     <Td>{i.description}</Td>
                     <Td num>{qty(i.qty)}</Td>
                     <Td num>{money(i.unitCost)}</Td>
-                    <Td num className="text-success">{qty(i.receivedQty)}</Td>
+                    <Td num className="text-success">{qty(i.receivedQty)}{i.extraQty > 0 && <span className="block text-xs text-ink-faint">{qty(i.extraQty)} extra</span>}</Td>
                     <Td num className={i.rejectedQty ? "text-danger" : "text-ink-faint"}>{qty(i.rejectedQty)}</Td>
                     <Td num className={i.damagedQty ? "text-danger" : "text-ink-faint"}>{qty(i.damagedQty)}</Td>
                     <Td num className="font-semibold">{qty(i.outstandingQty)}</Td>
@@ -205,31 +231,9 @@ function PoView({ po, reload }: { po: Po; reload: () => void }) {
         </PageContainer>
       </div>
 
-      <PrintDoc
-        company={po.company}
-        title="Purchase order"
-        meta={[
-          ["PO no.", po.no],
-          ["Date", date(po.date)],
-          ["Delivery by", po.expectedDate ? date(po.expectedDate) : "—"],
-        ]}
-        party={{ name: po.supplier.name, lines: [po.supplier.address, [po.supplier.phone, po.supplier.email].filter(Boolean).join(" · ")] }}
-        partyLabel="Supplier"
-        footer={
-          <div className="flex flex-col gap-1">
-            {po.supplier.paymentTerms && <p><span className="font-semibold">Payment terms:</span> {po.supplier.paymentTerms}</p>}
-            {po.notes && <p className="whitespace-pre-line">{po.notes}</p>}
-          </div>
-        }
-      >
-        <PrintTable
-          head={["#", "Description", "Qty", "Unit cost (BDT)", "Amount (BDT)"]}
-          numeric={[2, 3, 4]}
-          rows={po.items.map((i) => [i.lineNo, i.description, qty(i.qty), money(i.unitCost), money(i.qty * i.unitCost)])}
-          foot={[["Total", money(po.total)]]}
-        />
-      </PrintDoc>
+      <PurchaseOrderPrint po={po} />
 
+      {dialog === "details" && <PoDetailsDialog po={po} onClose={(saved) => { setDialog(null); if (saved) reload(); }} />}
       {dialog === "receive" && <ReceiveDialog po={po} onClose={(saved) => { setDialog(null); if (saved) reload(); }} />}
       {dialog === "pay" && <SupplierPaymentDialog supplierId={po.supplier.id} poId={po.id} amount={String(Math.max(0, po.receivedValue - po.paid) || "")} onClose={(saved) => { setDialog(null); if (saved) reload(); }} />}
       {dialog === "reject" && <ReasonDialog title={`Reject ${po.no}`} label="Why is it rejected?" confirm="Reject" onClose={(reason) => { setDialog(null); if (reason) void action("decide", { approve: false, reason }, "Purchase order rejected"); }} />}
@@ -245,8 +249,8 @@ function ReceiveDialog({ po, onClose }: { po: Po; onClose: (saved: boolean) => v
   const [f, setF] = useState({ date: todayIso(), warehouseId: "", supplierRef: "", notes: "" });
   const warehouseId = f.warehouseId || lookups?.warehouses[0]?.id || "";
   const open = po.items.filter((i) => i.outstandingQty > 0);
-  const [rows, setRows] = useState<Record<string, { qty: string; rejectedQty: string; damagedQty: string; unitCost: string }>>(() =>
-    Object.fromEntries(open.map((i) => [i.id, { qty: String(i.outstandingQty), rejectedQty: "0", damagedQty: "0", unitCost: String(i.unitCost) }])),
+  const [rows, setRows] = useState<Record<string, { qty: string; rejectedQty: string; damagedQty: string; unitCost: string; extraFree: boolean }>>(() =>
+    Object.fromEntries(open.map((i) => [i.id, { qty: String(i.outstandingQty), rejectedQty: "0", damagedQty: "0", unitCost: String(i.landedCost), extraFree: false }])),
   );
   const set = (id: string, p: Partial<(typeof rows)[string]>) => setRows((r) => ({ ...r, [id]: { ...r[id], ...p } }));
   const cell = "h-9 w-20 rounded border border-line-strong bg-surface px-2 text-right text-[13px] tabular-nums";
@@ -255,11 +259,11 @@ function ReceiveDialog({ po, onClose }: { po: Po; onClose: (saved: boolean) => v
       open
       size="2xl"
       title={`Receive goods — ${po.no}`}
-      description="Only accepted goods go into stock and are owed to the supplier. Goods for a sales order are reserved for it."
+      description="Only accepted goods go into stock and are owed to the supplier. You can accept more than was ordered. Goods for a sales order are reserved for it. The cost includes the VAT, discount and transport of the purchase order."
       onClose={() => onClose(false)}
       onSubmit={async (e) => {
         e.preventDefault();
-        const items = open.map((i) => ({ poItemId: i.id, qty: Number(rows[i.id].qty) || 0, rejectedQty: Number(rows[i.id].rejectedQty) || 0, damagedQty: Number(rows[i.id].damagedQty) || 0, unitCost: rows[i.id].unitCost })).filter((i) => i.qty + i.rejectedQty + i.damagedQty > 0);
+        const items = open.map((i) => ({ poItemId: i.id, qty: Number(rows[i.id].qty) || 0, rejectedQty: Number(rows[i.id].rejectedQty) || 0, damagedQty: Number(rows[i.id].damagedQty) || 0, unitCost: rows[i.id].unitCost, extraFree: rows[i.id].extraFree })).filter((i) => i.qty + i.rejectedQty + i.damagedQty > 0);
         if (await act("save", () => post(`/api/purchase/orders/${po.id}/receive`, { ...f, warehouseId, items }), "Goods received")) onClose(true);
       }}
       footer={
@@ -283,7 +287,18 @@ function ReceiveDialog({ po, onClose }: { po: Po; onClose: (saved: boolean) => v
         <LineTable head={["Item", "Outstanding", "Accepted", "Rejected", "Damaged", "Landed unit cost *"]}>
           {open.map((i) => (
             <tr key={i.id}>
-              <Td>{i.description}</Td>
+              <Td>
+                {i.description}
+                {Number(rows[i.id].qty) > i.outstandingQty && (
+                  <span className="mt-1 block text-xs text-warning">
+                    {qty(Number(rows[i.id].qty) - i.outstandingQty)} more than ordered.
+                    <label className="mt-1 flex items-center gap-1.5 text-ink">
+                      <input type="checkbox" checked={rows[i.id].extraFree} onChange={(e) => set(i.id, { extraFree: e.target.checked })} />
+                      The supplier gives the extra free
+                    </label>
+                  </span>
+                )}
+              </Td>
               <Td num>{qty(i.outstandingQty)}</Td>
               <Td><input aria-label={`Accepted ${i.description}`} inputMode="decimal" className={cell} value={rows[i.id].qty} onChange={(e) => set(i.id, { qty: e.target.value })} /></Td>
               <Td><input aria-label={`Rejected ${i.description}`} inputMode="decimal" className={cell} value={rows[i.id].rejectedQty} onChange={(e) => set(i.id, { rejectedQty: e.target.value })} /></Td>

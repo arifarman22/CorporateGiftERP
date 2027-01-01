@@ -16,7 +16,7 @@ import type { PrintCompany } from "@/components/erp/print-doc";
 import { PageContainer, PageHead } from "@/components/layout/page";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
-import { SelectField, TextAreaField, TextField } from "@/components/ui/form-field";
+import { CheckboxField, SelectField, TextAreaField, TextField } from "@/components/ui/form-field";
 import { FieldGrid } from "@/components/ui/section";
 import { approvalBlock, type ApprovalView, quotationStagesFor, stageLabel, type StageView } from "@/lib/approval-levels";
 import { useSession } from "@/lib/auth/session";
@@ -53,6 +53,8 @@ interface Quotation {
   discount: number;
   vatPct: number;
   aitPct: number;
+  /** The PDF shows the prices with VAT. */
+  showVat: boolean;
   terms: string | null;
   paymentTerms: string | null;
   notes: string | null;
@@ -60,7 +62,7 @@ interface Quotation {
   company: PrintCompany & { name: string };
   inquiry: { id: string; no: string; contactPerson: string | null; occasion: string | null };
   items: Item[];
-  order: { id: string; no: string } | null;
+  order: { id: string; no: string; customerPoNo: string | null } | null;
   totals: { subtotal: number; discount: number; net: number; vat: number; total: number; ait: number; receivable: number; cost: number; profit: number; marginPct: number; markupPct: number };
   revisions: { id: string; revision: number; status: string; date: string }[];
   approvals: { id: string; action: string; decision: string; reason: string | null; userName: string; at: string }[];
@@ -109,6 +111,13 @@ function QuotationView({ q, reload }: { q: Quotation; reload: () => void }) {
     photos: Object.fromEntries(q.items.map((i) => [i.id, i.imageUrl])) as Record<string, string | null>,
     descriptions: Object.fromEntries(q.items.map((i) => [i.id, i.description])) as Record<string, string>,
   }));
+  /** Saved at once, in every status: it changes the paper, not the agreed price. */
+  const [showVat, setShowVat] = useState(q.showVat);
+  const mayEdit = can("gifts:edit");
+  async function printVat(next: boolean) {
+    setShowVat(next);
+    if (mayEdit && !(await act("print", () => post(`/api/gifts/quotations/${q.id}/print`, { showVat: next }), next ? "The PDF shows prices with VAT" : "The PDF shows prices without VAT"))) setShowVat(!next);
+  }
   const [dialog, setDialog] = useState<null | "reject-approval" | "reject-customer" | "accept">(null);
   const set = (p: Partial<typeof edit>) => setEdit((e) => ({ ...e, ...p }));
 
@@ -237,12 +246,18 @@ function QuotationView({ q, reload }: { q: Quotation; reload: () => void }) {
                 next={draft ? `check the prices and terms, then choose ${levels.length ? "Submit for approval" : "Approve"}.` : NEXT[q.status]}
               />
             )}
+            {q.vatPct > 0 || draft ? (
+              <div className="rounded border border-line bg-surface px-3 py-2.5 shadow-xs">
+                <CheckboxField label="VAT included in the PDF" checked={showVat} onChange={(e) => void printVat(e.target.checked)} hint={showVat ? `The printed prices contain ${q.vatPct}% VAT${q.vatPct ? "" : ". Set the VAT % below"}` : "The printed prices are without VAT, and the PDF says so"} />
+              </div>
+            ) : null}
             {q.order && (
               <p className="rounded border border-success/30 bg-success/10 px-3 py-2 text-[13px] text-success">
                 Accepted. Sales order{" "}
                 <Link href={`/gifts/orders/${q.order.id}`} className="font-semibold underline">
                   {q.order.no}
                 </Link>
+                {q.order.customerPoNo && ` · customer PO ${q.order.customerPoNo}`}
               </p>
             )}
             {low && (
@@ -324,13 +339,13 @@ function QuotationView({ q, reload }: { q: Quotation; reload: () => void }) {
                       label="Price by"
                       value={edit.pricingMethod}
                       options={[
-                        { value: "MARGIN", label: "Margin %" },
                         { value: "MARKUP", label: "Markup %" },
+                        { value: "MARGIN", label: "Margin %" },
                       ]}
                       onChange={(e) => set({ pricingMethod: e.target.value as "MARGIN" | "MARKUP" })}
                       className="w-32"
                     />
-                    <TextField label="Apply to all" inputMode="decimal" placeholder="%" className="w-24" onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); applyAll((e.target as HTMLInputElement).value); } }} onBlur={(e) => e.target.value && applyAll(e.target.value)} />
+                    <TextField label="Apply to all" inputMode="decimal" placeholder={`${q.defaultMarginPct}%`} className="w-24" onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); applyAll((e.target as HTMLInputElement).value); } }} onBlur={(e) => e.target.value && applyAll(e.target.value)} />
                   </div>
                 )
               }
@@ -429,7 +444,7 @@ function QuotationView({ q, reload }: { q: Quotation; reload: () => void }) {
         </PageContainer>
       </div>
 
-      <QuotationPrint q={q} />
+      <QuotationPrint q={q} showVat={showVat} />
 
       {dialog === "reject-approval" && (
         <ReasonDialog title="Return to draft" label="What should change?" confirm="Return to draft" onClose={async (reason) => { setDialog(null); if (reason) { await action("decide", { approve: false, reason }, "Returned to draft"); reload(); } }} />

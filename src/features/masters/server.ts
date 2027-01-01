@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { notFound } from "@/lib/api/errors";
 import { MONEY_ACCOUNTS } from "@/lib/accounting";
+import { supplierNoFits } from "@/lib/supplier-type";
 import { DOC, nextCustomerNo, nextMasterCode, nextSupplierNo } from "@/lib/doc-no";
 import { num } from "@/lib/money";
 import { db, transaction } from "@/lib/prisma/client";
@@ -53,6 +54,7 @@ export function updateCustomer(id: string, input: z.infer<typeof customerSchema>
 
 export const supplierSchema = z.object({
   name: requiredText("Name"),
+  type: z.enum(["LOCAL", "IMPORTED"]).default("LOCAL"),
   contactPerson: optionalText,
   phone: optionalText,
   email: optionalText,
@@ -74,11 +76,18 @@ export async function getSupplier(id: string) {
 }
 
 export function createSupplier(input: z.infer<typeof supplierSchema>) {
-  return transaction(async (tx) => tx.supplier.create({ data: { ...input, code: await nextSupplierNo(tx) } }));
+  return transaction(async (tx) => tx.supplier.create({ data: { ...input, code: await nextSupplierNo(tx, input.type) } }));
 }
 
-export function updateSupplier(id: string, input: z.infer<typeof supplierSchema>) {
-  return db().supplier.update({ where: { id }, data: input });
+/** The number stays as it is on old papers, unless a new one of the supplier's type is asked for. */
+export const supplierUpdateSchema = supplierSchema.extend({ type: z.enum(["LOCAL", "IMPORTED"]).optional(), newNumber: z.boolean().default(false) });
+
+export function updateSupplier(id: string, { newNumber, ...input }: z.infer<typeof supplierUpdateSchema>) {
+  return transaction(async (tx) => {
+    const saved = await tx.supplier.update({ where: { id }, data: input });
+    if (!newNumber || supplierNoFits(saved)) return saved;
+    return tx.supplier.update({ where: { id }, data: { code: await nextSupplierNo(tx, saved.type) } });
+  });
 }
 
 // ─── Products (gift catalogue) ───────────────────────────────────────────────
@@ -195,7 +204,7 @@ export function updateWarehouse(id: string, input: z.infer<typeof warehouseSchem
 export async function lookups() {
   const [customers, suppliers, products, warehouses, users, moneyAccounts, companies] = await Promise.all([
     db().customer.findMany({ where: { isActive: true }, orderBy: { name: "asc" }, select: { id: true, code: true, name: true, creditDays: true, deliveryAddress: true, contactPerson: true } }),
-    db().supplier.findMany({ where: { isActive: true }, orderBy: { name: "asc" }, select: { id: true, code: true, name: true } }),
+    db().supplier.findMany({ where: { isActive: true }, orderBy: { name: "asc" }, select: { id: true, code: true, name: true, type: true } }),
     db().product.findMany({ where: { isActive: true }, orderBy: { name: "asc" }, select: { id: true, sku: true, name: true, unit: true, category: true, standardCost: true, sellingPrice: true } }),
     db().warehouse.findMany({ where: { isActive: true }, orderBy: { name: "asc" }, select: { id: true, code: true, name: true } }),
     db().user.findMany({ where: { isActive: true }, orderBy: { name: "asc" }, select: { id: true, name: true } }),

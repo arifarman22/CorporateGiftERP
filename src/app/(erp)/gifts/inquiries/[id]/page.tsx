@@ -16,6 +16,8 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { SelectField, TextField } from "@/components/ui/form-field";
 import { useSession } from "@/lib/auth/session";
+import { NUMBER } from "@/lib/form-check";
+import { PRICING_METHODS } from "@/lib/pricing-methods";
 
 interface Inquiry {
   id: string;
@@ -200,8 +202,11 @@ function InquiryView({ inq, reload, onEdit }: { inq: Inquiry; reload: () => void
 
 function QuoteDialog({ inquiryId, onClose }: { inquiryId: string; onClose: (quotationId?: string) => void }) {
   const { pending, act } = useAction();
-  const [method, setMethod] = useState("MARGIN");
-  const [pctValue, setPct] = useState("");
+  const settings = useApi<{ gifts: { defaultPricingMethod: string; defaultMarginPct: number } }>("/api/settings", { live: false }).data?.gifts;
+  /** As typed; before that the usual method and profit from Settings. */
+  const [typed, setTyped] = useState<{ method?: string; pct?: string }>({});
+  const method = typed.method ?? settings?.defaultPricingMethod ?? "MARKUP";
+  const pctValue = typed.pct ?? String(settings?.defaultMarginPct ?? 20);
   return (
     <Dialog
       open
@@ -226,13 +231,10 @@ function QuoteDialog({ inquiryId, onClose }: { inquiryId: string; onClose: (quot
         <SelectField
           label="Pricing method" required
           value={method}
-          options={[
-            { value: "MARGIN", label: "Margin — profit as % of the selling price" },
-            { value: "MARKUP", label: "Markup — profit as % of the cost" },
-          ]}
-          onChange={(e) => setMethod(e.target.value)}
+          options={PRICING_METHODS}
+          onChange={(e) => setTyped({ ...typed, method: e.target.value })}
         />
-        <TextField label={method === "MARGIN" ? "Margin %" : "Markup %"} inputMode="decimal" value={pctValue} onChange={(e) => setPct(e.target.value)} hint="Empty = the default from Settings" />
+        <TextField label={method === "MARGIN" ? "Margin profit %" : "Markup profit %"} required {...NUMBER} inputMode="decimal" value={pctValue} onChange={(e) => setTyped({ ...typed, pct: e.target.value })} hint="You can change it here, and the usual one under Settings" />
       </div>
     </Dialog>
   );

@@ -11,7 +11,7 @@ import { cn } from "@/lib/cn";
 
 interface Reminder {
   id: string;
-  kind: "INQUIRY" | "QUOTATION" | "ORDER" | "INVOICE";
+  kind: "INQUIRY" | "QUOTATION" | "ORDER" | "INVOICE" | "BILL";
   recordId: string;
   no: string;
   customer: string;
@@ -25,12 +25,12 @@ type Kind = "deliveries" | "bills" | "payments" | "followUps" | "quotations";
 
 const SECTIONS: { id: Kind; title: string; empty: string; amount?: string }[] = [
   { id: "deliveries", title: "Due for delivery", empty: "No deliveries due." },
-  { id: "bills", title: "Bills to submit", empty: "No bills to submit.", amount: "Delivered, not billed" },
+  { id: "bills", title: "Bills to submit", empty: "No bills to submit.", amount: "Amount" },
   { id: "payments", title: "Customer payments due and overdue", empty: "No customer payments due.", amount: "Outstanding" },
   { id: "followUps", title: "Follow-ups", empty: "No follow-ups due." },
   { id: "quotations", title: "Quotations to give", empty: "No quotations due." },
 ];
-const PATHS = { INQUIRY: "/gifts/inquiries", QUOTATION: "/gifts/quotations", ORDER: "/gifts/orders", INVOICE: "/gifts/invoices" };
+const PATHS = { INQUIRY: "/gifts/inquiries", QUOTATION: "/gifts/quotations", ORDER: "/gifts/orders", INVOICE: "/gifts/invoices", BILL: "/gifts/bills" };
 
 function timing(days: number | null) {
   if (days === null) return "No date set";
@@ -71,7 +71,7 @@ export default function RemindersPage() {
                     {d[s.id].map((r) => (
                       <tr key={r.id}>
                         <Td className="font-mono text-xs font-semibold">
-                          {r.kind === "INVOICE" && !can("finance:view") ? r.no : <Link href={`${PATHS[r.kind]}/${r.recordId}`} className="text-accent-strong hover:underline">{r.no}</Link>}
+                          {(r.kind === "INVOICE" || r.kind === "BILL") && !can("finance:view") ? r.no : <Link href={`${PATHS[r.kind]}/${r.recordId}`} className="text-accent-strong hover:underline">{r.no}</Link>}
                         </Td>
                         <Td>{r.customer}</Td>
                         <Td>{r.owner ?? "—"}</Td>

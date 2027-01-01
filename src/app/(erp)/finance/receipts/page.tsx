@@ -4,7 +4,7 @@ import { Link2, Plus } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { chosenCompany, CompanyField, type CompanyName } from "@/components/erp/company-field";
-import { date, humanize, LineTable, ListPage, money, Num, post, Td, useAction } from "@/components/erp/kit";
+import { date, humanize, LineTable, ListPage, money, Num, PoCell, post, Td, useAction } from "@/components/erp/kit";
 import { options, useLookups, usualAccount } from "@/components/erp/lookups";
 import { MoneyFields } from "@/components/erp/money-fields";
 import { ProofFiles, uploadFiles } from "@/components/erp/proof-files";
@@ -17,6 +17,7 @@ import { useSession } from "@/lib/auth/session";
 import { todayIso } from "@/lib/validation";
 import { NUMBER, plainNumber, POSITIVE } from "@/lib/form-check";
 import { round2 } from "@/lib/money";
+import { type OrderPos, poNumbers } from "@/lib/po-numbers";
 
 interface Row {
   id: string;
@@ -33,8 +34,12 @@ interface Row {
   unapplied: number;
   customer: { id: string; name: string };
   company: CompanyName;
-  invoices: { id: string; no: string }[];
+  giftOrder: OrderPos | null;
+  invoices: { id: string; no: string; order: OrderPos }[];
 }
+/** The customer POs the money is for. */
+const posOf = (r: Row) => [...new Set([...poNumbers(r.giftOrder), ...r.invoices.flatMap((i) => poNumbers(i.order))])];
+
 interface OpenItems {
   invoices: { id: string; no: string; company: CompanyName; date: string; dueDate: string | null; total: number; outstanding: number }[];
   advances: { id: string; no: string; company: CompanyName; date: string; unapplied: number }[];
@@ -78,6 +83,7 @@ export default function ReceiptsPage() {
           </>
         )
       }
+      poOf={posOf}
       rowHref={(r) => `/finance/receipts/${r.id}`}
       rowLabel={(r) => r.no}
       searchText={(r) => `${r.no} ${r.customer.name} ${r.company.name} ${r.reference ?? ""} ${r.invoices.map((i) => i.no).join(" ")}`}
@@ -89,6 +95,7 @@ export default function ReceiptsPage() {
         { id: "method", header: "Method", cell: (r) => `${humanize(r.method)}${r.reference ? ` · ${r.reference}` : ""}`, hideBelow: "md" },
         { id: "account", header: "Into account", cell: (r) => r.account?.name ?? "—", sortValue: (r) => r.account?.name ?? "", hideBelow: "md" },
         { id: "invoices", header: "Applied to", cell: (r) => <span className="font-mono text-xs text-ink-muted">{r.invoices.map((i) => i.no).join(", ") || "—"}</span>, hideBelow: "lg" },
+        { id: "po", header: "PO number", cell: (r) => <PoCell pos={posOf(r)} />, sortValue: (r) => posOf(r)[0] ?? "", hideBelow: "md" },
         { id: "kept", header: "VAT + AIT kept", cell: (r) => <Num tone={r.vatKept + r.aitKept > 0 ? undefined : "muted"}>{money(r.vatKept + r.aitKept)}</Num>, sortValue: (r) => r.vatKept + r.aitKept, className: "text-right", hideBelow: "lg" },
         { id: "amount", header: "Amount", cell: (r) => <Num>{money(r.amount)}</Num>, sortValue: (r) => r.amount, className: "text-right" },
         { id: "unapplied", header: "Advance", cell: (r) => <Num tone={r.unapplied > 0 ? undefined : "muted"}>{money(r.unapplied)}</Num>, sortValue: (r) => r.unapplied, className: "text-right" },

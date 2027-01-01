@@ -16,7 +16,7 @@ export interface ReminderFilter {
 
 export interface Reminder {
   id: string;
-  kind: "INQUIRY" | "QUOTATION" | "ORDER" | "INVOICE";
+  kind: "INQUIRY" | "QUOTATION" | "ORDER" | "INVOICE" | "BILL";
   recordId: string;
   no: string;
   customer: string;
@@ -40,7 +40,7 @@ export async function listReminders({ customerId, ownerId, days }: ReminderFilte
   const customer = { select: { name: true } } as const;
   const inquiry = { select: { ownerName: true } } as const;
 
-  const [inquiries, notes, orders, invoices] = await Promise.all([
+  const [inquiries, notes, orders, invoices, unsubmitted] = await Promise.all([
     db().giftInquiry.findMany({
       where: { customerId, ownerId, OR: [{ status: { in: ["NEW", "SOURCING", "QUOTED"] }, followUpDate: { lte: until } }, { status: { in: ["NEW", "SOURCING"] }, dueDate: { lte: until } }] },
       select: { id: true, no: true, status: true, ownerName: true, followUpDate: true, dueDate: true, customer },
@@ -59,12 +59,17 @@ export async function listReminders({ customerId, ownerId, days }: ReminderFilte
         billSubmissionDate: true,
         customer,
         ownerName: true,
-        items: { select: { qty: true, unitPrice: true, deliveryItems: { select: { qty: true } }, invoiceItems: { where: { invoice: { status: { not: "CANCELLED" } } }, select: { qty: true } } } },
+        items: { select: { qty: true, unitPrice: true, deliveryItems: { select: { qty: true, freeQty: true } }, invoiceItems: { where: { invoice: { status: { not: "CANCELLED" } } }, select: { qty: true } } } },
       },
     }),
     db().giftInvoice.findMany({
       where: { customerId, status: { in: ["UNPAID", "PARTIALLY_PAID"] }, dueDate: { lte: until }, ...(ownerId ? { order: { ownerId } } : {}) },
       select: { id: true, no: true, dueDate: true, total: true, customer, order: { select: { no: true, ownerName: true } }, allocations: { select: { amount: true } }, creditNotes: { select: { total: true } } },
+    }),
+    // Made, but the customer does not have the bill yet.
+    db().giftInvoice.findMany({
+      where: { customerId, status: { in: ["UNPAID", "PARTIALLY_PAID"] }, billSubmittedAt: null, ...(ownerId ? { order: { ownerId } } : {}) },
+      select: { id: true, no: true, billNo: true, date: true, total: true, customer, order: { select: { no: true, customerPoNo: true, billSubmissionDate: true, ownerName: true } }, allocations: { select: { amount: true } }, creditNotes: { select: { total: true } } },
     }),
   ]);
 
@@ -86,6 +91,7 @@ export async function listReminders({ customerId, ownerId, days }: ReminderFilte
   const soon = (d: Date | null) => d !== null && d <= until;
   // Oldest date first; records without a date last.
   const sorted = (rows: Reminder[]) => rows.sort((a, b) => (a.dueDate?.getTime() ?? Infinity) - (b.dueDate?.getTime() ?? Infinity));
+  const openOf = (i: { total: unknown; allocations: { amount: unknown }[]; creditNotes: { total: unknown }[] }) => round2(num(i.total) - i.allocations.reduce((t, a) => t + num(a.amount), 0) - i.creditNotes.reduce((t, c) => t + num(c.total), 0));
   const sumQty = (rows: { qty: unknown }[]) => rows.reduce((t, r) => t + num(r.qty), 0);
 
   return {
@@ -105,16 +111,23 @@ export async function listReminders({ customerId, ownerId, days }: ReminderFilte
         return [o.deliveryDate ? row : { ...row, note: [row.note, `no delivery date set, ${NO_DATE_DAYS} days after the PO`].filter(Boolean).join(" · ") }];
       }),
     ),
-    // Not fully billed and the submission date has come, or goods delivered with no date agreed.
-    bills: sorted(
-      orders.flatMap((o) => {
-        const open = o.items.map((i) => ({ price: num(i.unitPrice), delivered: sumQty(i.deliveryItems), billed: sumQty(i.invoiceItems), ordered: num(i.qty) }));
+    // An invoice whose bill the customer does not have, or an order that is not fully billed although
+    // the submission date has come, or goods were delivered with no date agreed.
+    bills: sorted([
+      ...unsubmitted.flatMap((i): Reminder[] => {
+        const due = i.order.billSubmissionDate && i.order.billSubmissionDate > i.date ? i.order.billSubmissionDate : i.date;
+        if (!soon(due)) return [];
+        const note = [`Submit the bill of ${i.no}`, `order ${i.order.no}`, i.order.customerPoNo && `PO ${i.order.customerPoNo}`].filter(Boolean).join(" · ");
+        return [{ id: i.id, kind: "BILL", recordId: i.id, no: i.billNo ?? i.no, customer: i.customer.name, owner: i.order.ownerName, dueDate: due, daysLate: lateBy(due), amount: openOf(i), note }];
+      }),
+      ...orders.flatMap((o) => {
+        const open = o.items.map((i) => ({ price: num(i.unitPrice), delivered: sumQty(i.deliveryItems) - i.deliveryItems.reduce((t, d) => t + num(d.freeQty), 0), billed: sumQty(i.invoiceItems), ordered: num(i.qty) }));
         const unbilled = open.some((i) => i.billed + 1e-9 < i.ordered);
         const deliveredValue = round2(open.reduce((t, i) => t + Math.max(0, i.delivered - i.billed) * i.price, 0));
         if (!unbilled || !(o.billSubmissionDate ? soon(o.billSubmissionDate) : deliveredValue > 0)) return [];
         return [{ ...fromOrder(o, o.billSubmissionDate), amount: deliveredValue }];
       }),
-    ),
+    ]),
     payments: sorted(
       invoices.map((i) => ({
         id: i.id,
@@ -125,7 +138,7 @@ export async function listReminders({ customerId, ownerId, days }: ReminderFilte
         owner: i.order.ownerName,
         dueDate: i.dueDate,
         daysLate: lateBy(i.dueDate),
-        amount: round2(num(i.total) - i.allocations.reduce((t, a) => t + num(a.amount), 0) - i.creditNotes.reduce((t, c) => t + num(c.total), 0)),
+        amount: openOf(i),
         note: `Order ${i.order.no}`,
       })),
     ),

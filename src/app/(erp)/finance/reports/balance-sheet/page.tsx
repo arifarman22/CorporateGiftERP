@@ -1,9 +1,10 @@
 "use client";
 
-import { Fragment } from "react";
+import { Fragment, useState } from "react";
 import Link from "next/link";
 import { date, LineTable, money, Panel, Profit, Td } from "@/components/erp/kit";
 import { ReportPage } from "@/components/erp/report";
+import { TextField } from "@/components/ui/form-field";
 import { MONEY_FMT } from "@/lib/export";
 
 interface Line { id: string; code: string; name: string; amount: number }
@@ -18,15 +19,21 @@ interface Results {
 type Flat = { section: string; label: string; amount: number };
 
 function OrderResults({ results: d }: { results: Results }) {
-  const sum = (of: (r: Results["rows"][number]) => number) => money(d.rows.reduce((t, r) => t + of(r), 0));
+  const [po, setPo] = useState("");
+  const wanted = po.trim().toLowerCase();
+  const rows = d.rows.filter((r) => [r.no, r.customerPoNo, r.customer.name, ...r.purchaseOrders.map((p) => p.no)].join(" ").toLowerCase().includes(wanted));
+  const sum = (of: (r: Results["rows"][number]) => number) => money(rows.reduce((t, r) => t + of(r), 0));
   return (
     <Panel title="Profit or loss per sales order / PO" flush>
+      <div className="p-3">
+        <TextField label="Find by PO" value={po} onChange={(e) => setPo(e.target.value)} placeholder="Customer PO, our PO, order or customer" className="w-full sm:w-72" />
+      </div>
       <LineTable
         head={["Sales order", "Customer PO / our POs", "Sales", "Goods cost", "Direct costs", "Samples", "Other", "Order profit", "Office share", "Net profit"]}
         foot={
           <>
             <tr>
-              <Td colSpan={2}>All orders</Td>
+              <Td colSpan={2}>{wanted ? `${rows.length} of ${d.rows.length} orders` : "All orders"}</Td>
               <Td num>{sum((r) => r.sales)}</Td>
               <Td num>{sum((r) => r.goods)}</Td>
               <Td num>{sum((r) => r.direct)}</Td>
@@ -34,22 +41,24 @@ function OrderResults({ results: d }: { results: Results }) {
               <Td num>{sum((r) => r.other)}</Td>
               <Td num>{sum((r) => r.profit)}</Td>
               <Td num>{sum((r) => r.overhead)}</Td>
-              <Td num><Profit value={d.ordersNet} /></Td>
+              <Td num><Profit value={wanted ? rows.reduce((t, r) => t + r.net, 0) : d.ordersNet} /></Td>
             </tr>
-            {d.unallocated.map((r) => (
+            {!wanted && d.unallocated.map((r) => (
               <tr key={r.label} className="font-normal text-ink-muted">
                 <Td colSpan={9}>{r.label}</Td>
                 <Td num><Profit value={r.amount} /></Td>
               </tr>
             ))}
-            <tr>
-              <Td colSpan={9}>= Profit / loss to date (same as in the equity above)</Td>
-              <Td num><Profit value={d.total} /></Td>
-            </tr>
+            {!wanted && (
+              <tr>
+                <Td colSpan={9}>= Profit / loss to date (same as in the equity above)</Td>
+                <Td num><Profit value={d.total} /></Td>
+              </tr>
+            )}
           </>
         }
       >
-        {d.rows.map((r) => (
+        {rows.map((r) => (
           <tr key={r.id}>
             <Td>
               <Link href={`/gifts/orders/${r.id}`} className="font-mono text-xs font-semibold text-accent-strong hover:underline">{r.no}</Link>

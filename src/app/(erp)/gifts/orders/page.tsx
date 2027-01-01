@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { CompanyFilter, type CompanyName } from "@/components/erp/company-field";
-import { Bar, date, ListPage, money, NewButton, Num, Profit, Status } from "@/components/erp/kit";
+import { Bar, date, ListPage, money, NewButton, Num, PoCell, Profit, Status } from "@/components/erp/kit";
 import { paymentLabel } from "@/components/gifts/payment";
 import { SelectField } from "@/components/ui/form-field";
 import { useSession } from "@/lib/auth/session";
@@ -31,6 +31,8 @@ interface Row {
   expected: { amount: number; date: string | null };
   profit?: { estProfit: number; grossProfit: number; contribution: number };
 }
+
+const posOf = (r: Row) => [...(r.customerPoNo ? [r.customerPoNo] : []), ...r.supplierPos];
 
 const PENDING = ["CONFIRMED", "IN_PROCUREMENT", "PARTIALLY_DELIVERED"];
 const VIEWS: Record<string, (r: Row) => boolean> = {
@@ -86,11 +88,13 @@ export default function OrdersPage() {
       )}
       rowHref={(r) => `/gifts/orders/${r.id}`}
       rowLabel={(r) => r.no}
-      searchText={(r) => `${r.no} ${r.customer.name} ${r.company.name} ${r.customerPoNo ?? ""} ${r.supplierPos.join(" ")} ${r.status} ${r.direct ? "direct without rfq" : "with rfq"}`}
+      searchText={(r) => `${r.no} ${r.customer.name} ${r.company.name} ${r.status} ${r.direct ? "direct without rfq" : "with rfq"}`}
       searchPlaceholder="Search order, customer or PO…"
+      poOf={posOf}
       columns={[
         { id: "no", header: "Order", cell: (r) => <span className="flex flex-col"><span className="font-mono text-xs font-semibold">{r.no}</span><span className="text-xs text-ink-faint">{r.direct ? "Without RFQ" : "With RFQ"}</span></span>, sortValue: (r) => r.no },
-        { id: "customer", header: "Customer", cell: (r) => <span className="flex flex-col"><span>{r.customer.name}</span>{r.customerPoNo && <span className="text-xs text-ink-faint">PO {r.customerPoNo}</span>}</span>, sortValue: (r) => r.customer.name },
+        { id: "customer", header: "Customer", cell: (r) => r.customer.name, sortValue: (r) => r.customer.name },
+        { id: "po", header: "PO number", cell: (r) => <PoCell pos={posOf(r)} />, sortValue: (r) => posOf(r)[0] ?? "", hideBelow: "md" },
         { id: "company", header: "Ordered By", cell: (r) => r.company.name, sortValue: (r) => r.company.name, hideBelow: "lg" },
         { id: "delivery", header: "Delivery by", cell: (r) => (r.deliveryDate ? <span className={PENDING.includes(r.status) && r.deliveryDate.slice(0, 10) < today ? "font-medium text-danger" : ""}>{date(r.deliveryDate)}</span> : "—"), sortValue: (r) => r.deliveryDate ?? "", hideBelow: "md" },
         { id: "total", header: "Value", cell: (r) => <Num>{money(r.total)}</Num>, sortValue: (r) => r.total, className: "text-right" },

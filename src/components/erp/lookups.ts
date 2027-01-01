@@ -1,11 +1,12 @@
 "use client";
 
 import { useEffect } from "react";
+import type { SupplierType } from "@/lib/supplier-type";
 import { money, useApi } from "./kit";
 
 export interface Lookups {
   customers: { id: string; code: string; name: string; creditDays: number; deliveryAddress: string | null; contactPerson: string | null }[];
-  suppliers: { id: string; code: string; name: string }[];
+  suppliers: { id: string; code: string; name: string; type: SupplierType }[];
   products: { id: string; sku: string; name: string; unit: string; category: string | null; standardCost: number; sellingPrice: number }[];
   warehouses: { id: string; code: string; name: string }[];
   users: { id: string; name: string }[];
@@ -40,7 +41,7 @@ export const usualAccount = (lookups: Lookups | undefined, method: string) => {
   return fitting.length === 1 ? fitting[0].id : "";
 };
 
-export const options = <T extends { id: string; name: string; code?: string; sku?: string }>(rows: readonly T[] | undefined) =>
+export const options = (rows: readonly { id: string; name: string; code?: string; sku?: string }[] | undefined) =>
   (rows ?? []).map((r) => ({ value: r.id, label: r.code || r.sku ? `${r.name} (${r.code ?? r.sku})` : r.name }));
 
 export const PAYMENT_METHODS = [

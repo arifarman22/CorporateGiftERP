@@ -13,7 +13,9 @@ import { Dialog } from "@/components/ui/dialog";
 import { CheckboxField, SearchSelectField, SelectField, TextAreaField, TextField } from "@/components/ui/form-field";
 import { FieldGrid } from "@/components/ui/section";
 import { COST_TYPES, costType, costTypeLabel, isStocked, PACKAGING_CATEGORY } from "@/lib/cost-types";
+import { NO_TERMS, PoAmountFields, PoTermFields, termsBody } from "@/components/purchase/po-terms";
 import { discountLeft, invoiceDiscount, round2 } from "@/lib/money";
+import { poTotals } from "@/lib/po-total";
 import { useSession } from "@/lib/auth/session";
 import { toDateInput, todayIso } from "@/lib/validation";
 import { NUMBER, plainNumber, POSITIVE } from "@/lib/form-check";
@@ -30,6 +32,9 @@ export interface OrderLine {
   receivedQty: number;
   reservedQty: number;
   deliveredQty: number;
+  /** Extra pieces given free, on top. */
+  freeQty: number;
+  freeCost?: number;
   invoicedQty: number;
   returnedQty: number;
   sourcing?: { supplierId: string; supplierName: string; unitCost: number; qty: number }[];
@@ -100,7 +105,8 @@ export function PurchaseDialog({ orderId, lines, onClose }: { orderId: string; l
     return { qty: String(source ? Math.min(source.qty, toBuy) : l.sourcing?.length ? 0 : toBuy), unitCost: String(source?.unitCost ?? l.estUnitCost ?? 0) };
   };
   const setRow = (id: string, p: Partial<{ qty: string; unitCost: string }>, l: OrderLine) => setRows((r) => ({ ...r, [id]: { ...row(l), ...p } }));
-  const total = lines.reduce((t, l) => t + (Number(row(l).qty) || 0) * (Number(row(l).unitCost) || 0), 0);
+  const [terms, setTerms] = useState(NO_TERMS);
+  const total = poTotals({ ...terms, items: lines.map(row) }).grand;
 
   return (
     <Dialog
@@ -112,7 +118,7 @@ export function PurchaseDialog({ orderId, lines, onClose }: { orderId: string; l
       onSubmit={async (e) => {
         e.preventDefault();
         const items = lines.map((l) => ({ orderItemId: l.id, qty: Number(row(l).qty) || 0, unitCost: Number(row(l).unitCost) || 0 })).filter((i) => i.qty > 0);
-        if (await act("save", () => post(`/api/gifts/orders/${orderId}/purchase-orders`, { supplierId, date, expectedDate: expectedDate || null, items }), "Purchase order created")) onClose(true);
+        if (await act("save", () => post(`/api/gifts/orders/${orderId}/purchase-orders`, { supplierId, date, expectedDate: expectedDate || null, items, terms: termsBody(terms) }), "Purchase order created")) onClose(true);
       }}
       footer={<Footer onClose={onClose} busy={pending === "save"} label={`Create PO · ${money(total)}`} disabled={!!supplierId && total <= 0} />}
     >
@@ -145,6 +151,13 @@ export function PurchaseDialog({ orderId, lines, onClose }: { orderId: string; l
             </tr>
           ))}
         </LineTable>
+        <PoAmountFields value={terms} onChange={setTerms} />
+        <details>
+          <summary className="cursor-pointer text-[13px] font-medium">Conditions on the purchase order</summary>
+          <div className="mt-3">
+            <PoTermFields value={terms} onChange={setTerms} />
+          </div>
+        </details>
       </div>
     </Dialog>
   );
@@ -199,6 +212,7 @@ export function DeliveryDialog({ orderId, lines, address, onClose }: { orderId: 
   const [f, setF] = useState({ date: todayIso(), receivedBy: "", vehicleNo: "", podRef: "", notes: "" });
   const [files, setFiles] = useState<File[]>([]);
   const [rows, setRows] = useState<Record<string, string>>({});
+  const [free, setFree] = useState<Record<string, string>>({});
   const value = (l: OrderLine) => rows[l.id] ?? String(Math.max(0, Math.min(l.orderedQty - l.deliveredQty, l.reservations.filter((r) => r.warehouseId === warehouseId).reduce((t, r) => t + r.qty, 0))));
   return (
     <Dialog
@@ -209,7 +223,7 @@ export function DeliveryDialog({ orderId, lines, address, onClose }: { orderId: 
       onClose={() => onClose()}
       onSubmit={async (e) => {
         e.preventDefault();
-        const items = lines.map((l) => ({ orderItemId: l.id, qty: Number(value(l)) || 0 })).filter((i) => i.qty > 0);
+        const items = lines.map((l) => ({ orderItemId: l.id, qty: Number(value(l)) || 0, freeQty: Number(free[l.id]) || 0 })).filter((i) => i.qty + i.freeQty > 0);
         const d = await act("save", () => post<{ id: string; invoice: { no: string } | null }>(`/api/gifts/orders/${orderId}/deliveries`, { ...f, warehouseId, items }));
         if (!d) return;
         await act("save", () => uploadFiles("GIFT_DELIVERY", d.id, files), d.invoice ? `Delivery recorded. Invoice ${d.invoice.no} was made for it` : "Delivery recorded");
@@ -236,7 +250,7 @@ export function DeliveryDialog({ orderId, lines, address, onClose }: { orderId: 
           <TextAreaField label="Notes" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} rows={1} />
         </FieldGrid>
         <ProofFiles label="Proof of delivery files" hint="Signed challan or photo." onChange={setFiles} />
-        <LineTable head={["Item", "Ordered", "Delivered", "Reserved here", "Deliver now"]}>
+        <LineTable head={["Item", "Ordered", "Delivered", "Reserved here", "Deliver now", "Free extra"]}>
           {lines.map((l) => (
             <tr key={l.id}>
               <Td>{l.description}</Td>
@@ -246,9 +260,13 @@ export function DeliveryDialog({ orderId, lines, address, onClose }: { orderId: 
               <Td>
                 <input aria-label={`Deliver ${l.description}`} inputMode="decimal" className={qtyInput} value={value(l)} onChange={(e) => setRows((r) => ({ ...r, [l.id]: e.target.value }))} />
               </Td>
+              <Td>
+                <input aria-label={`Free extra ${l.description}`} {...NUMBER} inputMode="decimal" placeholder="0" className={qtyInput} value={free[l.id] ?? ""} onChange={(e) => setFree((r) => ({ ...r, [l.id]: e.target.value }))} />
+              </Td>
             </tr>
           ))}
         </LineTable>
+        <p className="text-xs text-ink-faint">Free extra: pieces you give the customer on top of the order, for example 1,000 and 20 free. They leave the stock and their cost lowers the profit of the order, but they are not billed.</p>
       </div>
     </Dialog>
   );
@@ -456,10 +474,10 @@ export function OrderDetailsDialog({ order: o, onClose }: { order: OrderDetails;
 const OWN_TYPE = "own";
 
 /** Actual cost on the order (printing, transport, …), posted to the ledger. `used`: types typed on this order before. */
-export function ExpenseDialog({ orderId, lines, used, onClose }: { orderId: string; lines: OrderLine[]; used: { type: string; isDirect: boolean }[]; onClose: Close }) {
+export function ExpenseDialog({ orderId, lines, used, preset, onClose }: { orderId: string; lines: OrderLine[]; used: { type: string; isDirect: boolean }[]; preset?: { type: string; amount: number }; onClose: Close }) {
   const lookups = useLookups();
   const { pending, act } = useAction();
-  const [f, setF] = useState({ date: todayIso(), type: "PRINTING", ownType: "", isDirect: true, description: "", orderItemId: "", allocationBasis: "VALUE", supplierId: "", amount: "", paidFrom: "PAYABLE", accountId: "", productId: "", warehouseId: "", boughtQty: "", usedQty: "" });
+  const [f, setF] = useState({ date: todayIso(), type: !preset ? "PRINTING" : COST_TYPES.some((t) => t.id === preset.type) ? preset.type : OWN_TYPE, ownType: preset?.type ?? "", isDirect: true, description: "", orderItemId: "", allocationBasis: "VALUE", supplierId: "", amount: preset?.amount ? String(preset.amount) : "", paidFrom: "PAYABLE", accountId: "", productId: "", warehouseId: "", boughtQty: "", usedQty: "" });
   const [fromStock, setFromStock] = useState(false);
   const set = (p: Partial<typeof f>) => setF((x) => ({ ...x, ...p }));
   const own = f.type === OWN_TYPE;

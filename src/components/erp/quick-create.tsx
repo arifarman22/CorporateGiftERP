@@ -7,8 +7,10 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { SelectField, TextAreaField, TextField } from "@/components/ui/form-field";
 import { useSession } from "@/lib/auth/session";
+import { cn } from "@/lib/cn";
 import { ROLE_LABELS, ROLES, type Permission } from "@/lib/permissions";
 import { PACKAGING_CATEGORY } from "@/lib/cost-types";
+import { SUPPLIER_TYPES } from "@/lib/supplier-type";
 import { plainNumber } from "@/lib/form-check";
 import { todayIso } from "@/lib/validation";
 import { post, useAction } from "./kit";
@@ -59,7 +61,7 @@ const KINDS = {
 };
 
 /** Puts a "+" beside a picker to add a missing warehouse, packaging item, supplier, company of ours, bank account or employee without leaving the form. */
-export function WithCreate({ kind, onCreated, children }: { kind: keyof typeof KINDS; onCreated: (id: string) => void; children: ReactNode }) {
+export function WithCreate({ kind, onCreated, children, label = "New", className = "mt-5 h-9" }: { kind: keyof typeof KINDS; onCreated: (id: string) => void; children: ReactNode; label?: string; className?: string }) {
   const { can } = useSession();
   const [open, setOpen] = useState(false);
   const { title, may } = KINDS[kind];
@@ -67,9 +69,9 @@ export function WithCreate({ kind, onCreated, children }: { kind: keyof typeof K
   return (
     <div className="flex items-start gap-1.5 [&>:first-child]:min-w-0 [&>:first-child]:flex-1">
       {children}
-      <Button className="mt-5 h-9 shrink-0" aria-label={title} title={title} onClick={() => setOpen(true)}>
+      <Button className={cn("shrink-0", className)} aria-label={title} title={title} onClick={() => setOpen(true)}>
         <Plus aria-hidden="true" className="size-3.5" />
-        New
+        {label}
       </Button>
       {open &&
         createPortal(
@@ -92,7 +94,7 @@ function CreateDialog({ kind, onClose }: { kind: keyof typeof KINDS; onClose: (i
   const { title, path, fields } = KINDS[kind];
   const { pending, act } = useAction();
   const { user } = useSession();
-  const [f, setF] = useState<Record<string, string>>(kind === "employee" ? { role: "SALES_OFFICER" } : kind === "account" ? { date: todayIso() } : kind === "packaging" ? { unit: "pcs", category: PACKAGING_CATEGORY } : {});
+  const [f, setF] = useState<Record<string, string>>(kind === "employee" ? { role: "SALES_OFFICER" } : kind === "account" ? { date: todayIso() } : kind === "packaging" ? { unit: "pcs", category: PACKAGING_CATEGORY } : kind === "supplier" ? { type: "LOCAL" } : {});
   return (
     <Dialog
       open
@@ -119,6 +121,7 @@ function CreateDialog({ kind, onClose }: { kind: keyof typeof KINDS; onClose: (i
             <TextField key={key} {...field} autoComplete={field.type === "password" ? "new-password" : "off"} value={f[key] ?? ""} onChange={(e) => setF({ ...f, [key]: e.target.value })} />
           ),
         )}
+        {kind === "supplier" && <SelectField label="Type" required value={f.type} options={SUPPLIER_TYPES.map((t) => ({ value: t.value, label: `${t.label} (${t.series} …)` }))} onChange={(e) => setF({ ...f, type: e.target.value })} hint="Gives the supplier number. Imported: offers also ask for freight, duty and tax" />}
         {kind === "employee" && (
           <SelectField label="Role" required value={f.role} options={ROLES.filter((r) => r !== "OWNER" || user?.role === "OWNER").map((r) => ({ value: r, label: ROLE_LABELS[r] }))} onChange={(e) => setF({ ...f, role: e.target.value })} hint="Decides what this person can see and do" />
         )}

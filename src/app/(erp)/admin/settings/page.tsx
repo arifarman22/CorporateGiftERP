@@ -6,16 +6,17 @@ import { TwoFactorPanel } from "@/components/admin/two-factor-panel";
 import { Loaded, Panel, put, useAction, useApi } from "@/components/erp/kit";
 import { PageContainer, PageHead } from "@/components/layout/page";
 import { Button } from "@/components/ui/button";
-import { CheckboxField, RequiredNote, TextAreaField, TextField } from "@/components/ui/form-field";
+import { CheckboxField, RequiredNote, SelectField, TextAreaField, TextField } from "@/components/ui/form-field";
 import { FieldGrid } from "@/components/ui/section";
 import { useSaveShortcut } from "@/hooks/use-save-shortcut";
 import { useSession } from "@/lib/auth/session";
 import type { ApprovalStage } from "@/lib/approval-levels";
 import { formComplete, NUMBER, POSITIVE } from "@/lib/form-check";
+import { PRICING_METHODS } from "@/lib/pricing-methods";
 
 interface Settings {
   company: { name: string; address: string | null; registeredAddress: string | null; phone: string | null; email: string | null; binNo: string | null };
-  gifts: { minMarginPct: number; defaultMarginPct: number; defaultVatPct: number; quotationValidityDays: number; defaultTerms: string | null; aitPct: number; quotationApproval: ApprovalStage[]; poApproval: ApprovalStage[]; paymentApproval: ApprovalStage[]; autoPurchase: boolean; autoInvoice: boolean };
+  gifts: { minMarginPct: number; defaultPricingMethod: string; defaultMarginPct: number; defaultVatPct: number; quotationValidityDays: number; defaultTerms: string | null; aitPct: number; quotationApproval: ApprovalStage[]; poApproval: ApprovalStage[]; paymentApproval: ApprovalStage[]; autoPurchase: boolean; autoInvoice: boolean };
 }
 
 export default function SettingsPage() {
@@ -60,7 +61,8 @@ function SettingsForm({ initial }: { initial: Settings }) {
         </Panel>
         <Panel title="Corporate Gifts rules">
           <FieldGrid className="lg:grid-cols-3">
-            <TextField label="Default margin %" required {...NUMBER} inputMode="decimal" value={g.defaultMarginPct} onChange={(e) => setG({ ...g, defaultMarginPct: e.target.value })} hint="Used when pricing a new quotation" />
+            <SelectField label="Pricing method" required value={g.defaultPricingMethod} options={PRICING_METHODS} onChange={(e) => setG({ ...g, defaultPricingMethod: e.target.value })} hint="First choice on a new quotation" />
+            <TextField label="Default profit %" required {...NUMBER} inputMode="decimal" value={g.defaultMarginPct} onChange={(e) => setG({ ...g, defaultMarginPct: e.target.value })} hint="Filled in on a new quotation; it can be changed there" />
             <TextField label="Minimum margin %" required {...NUMBER} inputMode="decimal" value={g.minMarginPct} onChange={(e) => setG({ ...g, minMarginPct: e.target.value })} hint="Prices below it are marked on the quotation" />
             <TextField label="Default VAT %" required {...NUMBER} inputMode="decimal" value={g.defaultVatPct} onChange={(e) => setG({ ...g, defaultVatPct: e.target.value })} />
             <TextField label="Quotation validity (days)" required {...POSITIVE} inputMode="numeric" value={g.quotationValidityDays} onChange={(e) => setG({ ...g, quotationValidityDays: e.target.value })} />

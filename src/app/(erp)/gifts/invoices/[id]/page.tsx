@@ -1,6 +1,6 @@
 "use client";
 
-import { Ban, Printer, ReceiptText, Undo2 } from "lucide-react";
+import { Ban, Printer, ReceiptText, Send, Undo2 } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState } from "react";
@@ -30,6 +30,8 @@ interface Invoice {
   total: number;
   notes: string | null;
   cancelReason: string | null;
+  billNo: string | null;
+  billSubmittedAt: string | null;
   customer: { id: string; name: string; billingAddress: string | null; binNo: string | null; phone: string | null };
   company: PrintCompany;
   order: { id: string; no: string; customerPoNo: string | null };
@@ -70,8 +72,14 @@ function InvoiceView({ inv, reload }: { inv: Invoice; reload: () => void }) {
                   <Printer aria-hidden="true" className="size-3.5" />
                   Print / PDF
                 </Button>
+                {live && (
+                  <Link href={`/gifts/bills/${inv.id}`} className={buttonClasses(inv.billSubmittedAt ? "secondary" : "primary")}>
+                    <Send aria-hidden="true" className="size-3.5" />
+                    {inv.billSubmittedAt ? "Bill" : "Submit bill"}
+                  </Link>
+                )}
                 {live && inv.outstanding > 0 && can("finance:create") && (
-                  <Link href={`/finance/receipts?customerId=${inv.customer.id}&invoiceId=${inv.id}`} className={buttonClasses("primary")}>
+                  <Link href={`/finance/receipts?customerId=${inv.customer.id}&invoiceId=${inv.id}`} className={buttonClasses(inv.billSubmittedAt ? "primary" : "secondary")}>
                     <ReceiptText aria-hidden="true" className="size-3.5" />
                     Record payment
                   </Link>
@@ -107,6 +115,7 @@ function InvoiceView({ inv, reload }: { inv: Invoice; reload: () => void }) {
                   ["Due date", inv.dueDate ? date(inv.dueDate) : null],
                   ["Order", <Link key="o" href={`/gifts/orders/${inv.order.id}`} className="text-accent-strong hover:underline">{inv.order.no}</Link>],
                   ["Customer PO", inv.order.customerPoNo],
+                  ["Bill", live ? <Link key="b" href={`/gifts/bills/${inv.id}`} className="text-accent-strong hover:underline">{inv.billNo ?? "Not made yet"}{inv.billSubmittedAt ? ` · submitted ${date(inv.billSubmittedAt)}` : inv.billNo ? " · not submitted" : ""}</Link> : null],
                   ["Approvals", inv.approvals.length ? inv.approvals.map((a) => `${a.action} by ${a.userName}${a.reason ? `: ${a.reason}` : ""}`).join(" · ") : null],
                   ["Notes", inv.notes],
                 ]}

@@ -70,9 +70,9 @@ async function main() {
 
   const customer = await masters.createCustomer(masters.customerSchema.parse({ name: "Acme Pharma Ltd", creditDays: 30, contacts: [{ name: "Ms. Rahman", isPrimary: true }] }));
   const supA = await masters.createSupplier(masters.supplierSchema.parse({ name: "Dhaka Gifts" }));
-  const supB = await masters.createSupplier(masters.supplierSchema.parse({ name: "Shenzhen Promo", country: "China" }));
-  assert.deepEqual([customer.code, supA.code, supB.code], ["100001", "200001", "200002"]);
-  ok(`masters: ${customer.code}, ${supA.code}, ${supB.code}; customer and vendor numbers are six digits`);
+  const supB = await masters.createSupplier(masters.supplierSchema.parse({ name: "Shenzhen Promo", type: "IMPORTED", country: "China" }));
+  assert.deepEqual([customer.code, supA.code, supB.code], ["100001", "10001", "20001"]);
+  ok(`masters: ${customer.code}, ${supA.code}, ${supB.code}; customers, local and imported suppliers have their own numbers`);
 
   // ── Inquiry and sourcing
   const inquiry = await inq.createInquiry(

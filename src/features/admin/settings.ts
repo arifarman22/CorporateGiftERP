@@ -55,13 +55,17 @@ export const giftsSettingsSchema = z
     autoPurchase: z.boolean().default(true),
     /** A delivery challan makes the invoice for what was delivered. */
     autoInvoice: z.boolean().default(true),
-    defaultMarginPct: z.coerce.number().min(0).max(99),
+    /** How a new quotation is priced at first: markup on the cost, or margin on the price. */
+    defaultPricingMethod: z.enum(["MARKUP", "MARGIN"]).default("MARKUP"),
+    /** The profit % used with it. */
+    defaultMarginPct: z.coerce.number().min(0).max(1000),
     defaultVatPct: z.coerce.number().min(0).max(100),
     quotationValidityDays: z.coerce.number().int().min(1).max(365),
     defaultTerms: optionalText,
     /** Advance income tax customers keep back from their payments; only forecasts use it. */
     aitPct: z.coerce.number().min(0).max(99).default(5),
-  });
+  })
+  .refine((g) => g.defaultPricingMethod === "MARKUP" || g.defaultMarginPct < 100, { message: "A margin must be under 100%.", path: ["defaultMarginPct"] });
 
 export type CompanySettings = z.infer<typeof companySchema>;
 export type GiftsSettings = z.infer<typeof giftsSettingsSchema>;
@@ -76,7 +80,8 @@ export const DEFAULT_GIFTS: GiftsSettings = {
   paymentApproval: [stage("GENERAL_MANAGER")],
   autoPurchase: true,
   autoInvoice: true,
-  defaultMarginPct: 25,
+  defaultPricingMethod: "MARKUP",
+  defaultMarginPct: 20,
   defaultVatPct: 0,
   quotationValidityDays: 15,
   aitPct: 5,

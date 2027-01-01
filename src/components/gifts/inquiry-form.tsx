@@ -40,6 +40,8 @@ export type ItemDraft = {
   /** VAT as % of the purchase price; "" = the VAT amount is typed. */
   purchaseVatPct: string;
   hasOffers?: boolean;
+  /** Import costs inside the purchase cost of the chosen offers; VAT % is not on them. */
+  importCost?: number;
 } & Record<CostKey, string>;
 
 export interface InquiryDraft {
@@ -64,7 +66,9 @@ const blankItem = (): ItemDraft => ({ productId: "", description: "", specificat
 export const unitCost = (item: Record<CostKey, string | number>) => COST_FIELDS.reduce((t, [k]) => t + (Number(item[k]) || 0), 0);
 
 /** VAT given as a percentage follows the purchase price. */
-const withVat = (item: ItemDraft): ItemDraft => (item.purchaseVatPct === "" ? item : { ...item, vatCost: String(round4(((Number(item.purchaseCost) || 0) * (Number(item.purchaseVatPct) || 0)) / 100)) });
+const withVat = (item: ItemDraft): ItemDraft => (item.purchaseVatPct === "" ? item : { ...item, vatCost: String(round4((((Number(item.purchaseCost) || 0) - (item.importCost ?? 0)) * (Number(item.purchaseVatPct) || 0)) / 100)) });
+
+const chosenOffers = (item: Record<string, unknown>) => ((item.offers ?? []) as { isSelected: boolean; importCost: number; allocatedQty: number | null }[]).filter((o) => o.isSelected);
 
 /** Loaded inquiry → editable draft. */
 export function draftOf(inq: Record<string, unknown> & { items: Record<string, unknown>[] }): InquiryDraft {
@@ -90,7 +94,8 @@ export function draftOf(inq: Record<string, unknown> & { items: Record<string, u
       qty: s(i.qty),
       brandingNotes: s(i.brandingNotes),
       purchaseVatPct: s(i.purchaseVatPct),
-      hasOffers: Array.isArray(i.offers) && (i.offers as { isSelected: boolean }[]).some((o) => o.isSelected),
+      hasOffers: chosenOffers(i).length > 0,
+      importCost: chosenOffers(i).reduce((t, o) => t + o.importCost * (o.allocatedQty ?? 0), 0) / (Number(i.qty) || 1),
       ...(Object.fromEntries(COST_FIELDS.map(([k]) => [k, s(i[k])])) as Record<CostKey, string>),
     })),
   };
@@ -109,7 +114,7 @@ export function InquiryForm({ id, initial, title, onDone }: { id?: string; initi
   async function save() {
     if (!formComplete("inquiry-form")) return;
     const { company: _c, ...header } = form;
-    const body = { ...header, companyId: chosenCompany(lookups, form.companyId), budget: form.budget || null, items: form.items.map(({ hasOffers: _h, ...i }) => i) };
+    const body = { ...header, companyId: chosenCompany(lookups, form.companyId), budget: form.budget || null, items: form.items.map(({ hasOffers: _h, importCost: _i, ...i }) => i) };
     const saved = await act("save", () => (id ? put<{ id: string }>(`/api/gifts/inquiries/${id}`, body) : post<{ id: string }>("/api/gifts/inquiries", body)), id ? "Inquiry saved" : "Inquiry created");
     if (saved) {
       if (onDone) onDone(true);

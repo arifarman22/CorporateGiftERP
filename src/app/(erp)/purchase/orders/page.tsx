@@ -5,7 +5,9 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { chosenCompany, CompanyField, CompanyFilter, type CompanyName } from "@/components/erp/company-field";
 import { Bar, date, LineTable, ListPage, money, Num, post, Status, Td, useAction } from "@/components/erp/kit";
+import { WithCreate } from "@/components/erp/quick-create";
 import { options, useLookups } from "@/components/erp/lookups";
+import { NO_TERMS, PoAmountFields, PoTermFields, termsBody } from "@/components/purchase/po-terms";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { SearchSelectField, TextAreaField, TextField } from "@/components/ui/form-field";
@@ -13,6 +15,7 @@ import { FieldGrid } from "@/components/ui/section";
 import { useSession } from "@/lib/auth/session";
 import { todayIso } from "@/lib/validation";
 import { POSITIVE } from "@/lib/form-check";
+import { poTotals } from "@/lib/po-total";
 
 interface Row {
   id: string;
@@ -53,6 +56,7 @@ export default function PurchaseOrdersPage() {
         rowHref={(r) => `/purchase/orders/${r.id}`}
         rowLabel={(r) => r.no}
         searchText={(r) => `${r.no} ${r.supplier.name} ${r.company.name} ${r.giftOrder?.no ?? ""} ${r.giftOrder?.customerPoNo ?? ""} ${r.status}`}
+        poOf={(r) => [r.no, ...(r.giftOrder?.customerPoNo ? [r.giftOrder.customerPoNo] : [])]}
         searchPlaceholder="Search PO, order or supplier…"
         columns={[
           { id: "no", header: "PO", cell: (r) => <span className="font-mono text-xs font-semibold">{r.no}</span>, sortValue: (r) => r.no },
@@ -80,7 +84,8 @@ function StockPoDialog({ onClose }: { onClose: () => void }) {
   const [f, setF] = useState({ supplierId: "", companyId: "", date: todayIso(), expectedDate: "", notes: "" });
   const [items, setItems] = useState([{ productId: "", description: "", qty: "1", unitCost: "0" }]);
   const setItem = (i: number, p: Partial<(typeof items)[number]>) => setItems((rows) => rows.map((r, j) => (j === i ? { ...r, ...p } : r)));
-  const total = items.reduce((t, i) => t + (Number(i.qty) || 0) * (Number(i.unitCost) || 0), 0);
+  const [terms, setTerms] = useState(NO_TERMS);
+  const total = poTotals({ ...terms, items }).grand;
   const cell = "h-9 w-full rounded border border-line-strong bg-surface px-2 text-[13px]";
   return (
     <Dialog
@@ -90,7 +95,7 @@ function StockPoDialog({ onClose }: { onClose: () => void }) {
       onClose={onClose}
       onSubmit={async (e) => {
         e.preventDefault();
-        const po = await act("save", () => post<{ id: string }>("/api/purchase/orders", { ...f, companyId: chosenCompany(lookups, f.companyId), expectedDate: f.expectedDate || null, items }), "Purchase order created");
+        const po = await act("save", () => post<{ id: string }>("/api/purchase/orders", { ...termsBody(terms), ...f, companyId: chosenCompany(lookups, f.companyId), expectedDate: f.expectedDate || null, items }), "Purchase order created");
         if (po) router.push(`/purchase/orders/${po.id}`);
       }}
       footer={
@@ -104,7 +109,9 @@ function StockPoDialog({ onClose }: { onClose: () => void }) {
     >
       <div className="flex flex-col gap-4">
         <FieldGrid className="lg:grid-cols-3">
-          <SearchSelectField label="Supplier" required value={f.supplierId} options={[{ value: "", label: "Choose a supplier" }, ...options(lookups?.suppliers)]} onChange={(e) => setF({ ...f, supplierId: e.target.value })} />
+          <WithCreate kind="supplier" onCreated={(supplierId) => setF((x) => ({ ...x, supplierId }))}>
+            <SearchSelectField label="Supplier" required value={f.supplierId} options={[{ value: "", label: "Choose a supplier" }, ...options(lookups?.suppliers)]} onChange={(e) => setF({ ...f, supplierId: e.target.value })} />
+          </WithCreate>
           <CompanyField lookups={lookups} value={f.companyId} hint="The PO is made in its name" onChange={(id) => setF((x) => ({ ...x, companyId: id }))} />
           <TextField label="PO date" type="date" required value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
           <TextField label="Expected" type="date" value={f.expectedDate} onChange={(e) => setF({ ...f, expectedDate: e.target.value })} />
@@ -121,7 +128,7 @@ function StockPoDialog({ onClose }: { onClose: () => void }) {
                   ))}
                 </select>
               </Td>
-              <Td className="min-w-48"><input aria-label={`Description of line ${i + 1}`} required className={cell} value={it.description} onChange={(e) => setItem(i, { description: e.target.value })} /></Td>
+              <Td className="min-w-48"><input aria-label={`Description of line ${i + 1}`} required className={cell} value={it.description} placeholder={lookups?.products.find((p) => p.id === it.productId)?.name} onChange={(e) => setItem(i, { description: e.target.value })} /></Td>
               <Td className="w-24"><input aria-label={`Quantity of line ${i + 1}`} required {...POSITIVE} inputMode="decimal" className={`${cell} text-right`} value={it.qty} onChange={(e) => setItem(i, { qty: e.target.value })} /></Td>
               <Td className="w-28"><input aria-label={`Unit cost of line ${i + 1}`} required {...POSITIVE} inputMode="decimal" className={`${cell} text-right`} value={it.unitCost} onChange={(e) => setItem(i, { unitCost: e.target.value })} /></Td>
               <Td>
@@ -134,10 +141,22 @@ function StockPoDialog({ onClose }: { onClose: () => void }) {
             </tr>
           ))}
         </LineTable>
-        <Button className="self-start" onClick={() => setItems([...items, { productId: "", description: "", qty: "1", unitCost: "0" }])}>
-          <Plus aria-hidden="true" className="size-3.5" />
-          Add line
-        </Button>
+        <WithCreate kind="packaging" label="New carton / packaging item" className="" onCreated={(productId) => setItems((rows) => [...rows.filter((r) => r.productId), { productId, description: "", qty: "1", unitCost: "0" }])}>
+          <div>
+            <Button onClick={() => setItems([...items, { productId: "", description: "", qty: "1", unitCost: "0" }])}>
+              <Plus aria-hidden="true" className="size-3.5" />
+              Add line
+            </Button>
+          </div>
+        </WithCreate>
+        <PoAmountFields value={terms} onChange={setTerms} />
+        <details>
+          <summary className="cursor-pointer text-[13px] font-medium">Conditions on the purchase order</summary>
+          <div className="mt-3">
+            <PoTermFields value={terms} onChange={setTerms} />
+          </div>
+        </details>
+        <p className="text-xs text-ink-faint">Cartons and other packaging can be bought here too. Everything goes into stock when it is received on the purchase order.</p>
       </div>
     </Dialog>
   );

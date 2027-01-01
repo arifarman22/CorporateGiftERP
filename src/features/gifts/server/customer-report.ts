@@ -4,6 +4,7 @@ import type { Actor } from "@/lib/auth/actor";
 import { notFound } from "@/lib/api/errors";
 import { LIVE_REFUNDS, unusedOf } from "@/features/finance/server";
 import { num, round2 } from "@/lib/money";
+import { poTotals } from "@/lib/po-total";
 import { can } from "@/lib/permissions";
 import { db } from "@/lib/prisma/client";
 import { forOrderViewer } from "@/lib/redact";
@@ -18,7 +19,7 @@ export async function customerReport(customerId: string, actor: Actor) {
     db().giftInquiry.findMany({ where: { customerId }, ...byDate, select: { id: true, no: true, date: true, status: true, ownerName: true, items: { select: { description: true, qty: true } } } }),
     db().giftQuotation.findMany({ where: { customerId, status: { not: "SUPERSEDED" } }, ...byDate, include: { items: { select: { qty: true, unitPrice: true, unitCost: true } } } }),
     listOrders().then((all) => all.filter((o) => o.customer.id === customerId)),
-    purchase ? db().purchaseOrder.findMany({ where: { giftOrder: { customerId } }, ...byDate, select: { id: true, no: true, date: true, status: true, supplier: { select: { name: true } }, giftOrder: { select: { no: true } }, items: { select: { qty: true, unitCost: true } }, payments: { select: { amount: true } } } }) : null,
+    purchase ? db().purchaseOrder.findMany({ where: { giftOrder: { customerId } }, ...byDate, select: { id: true, no: true, date: true, status: true, supplier: { select: { name: true } }, giftOrder: { select: { no: true } }, vatPct: true, discount: true, transportCharge: true, items: { select: { qty: true, unitCost: true } }, payments: { select: { amount: true } } } }) : null,
     db().giftDelivery.findMany({ where: { order: { customerId } }, ...byDate, select: { id: true, no: true, date: true, receivedBy: true, order: { select: { no: true } }, items: { select: { qty: true } } } }),
     finance ? db().giftInvoice.findMany({ where: { customerId }, ...byDate, select: { id: true, no: true, date: true, dueDate: true, status: true, total: true, order: { select: { no: true } }, allocations: { select: { amount: true } }, creditNotes: { select: { total: true } } } }) : null,
     finance ? db().customerReceipt.findMany({ where: { customerId }, ...byDate, select: { id: true, no: true, date: true, method: true, reference: true, amount: true, account: { select: { name: true } }, allocations: { select: { amount: true } }, refunds: LIVE_REFUNDS } }) : null,
@@ -46,7 +47,7 @@ export async function customerReport(customerId: string, actor: Actor) {
     inquiries,
     quotations: quotations.map(({ items, ...q }) => ({ id: q.id, no: q.no, revision: q.revision, date: q.date, status: q.status, validUntil: q.validUntil, total: quotationTotals({ ...q, items }).total })),
     orders: forOrderViewer(orders, actor),
-    purchases: purchases?.map(({ items, payments, ...p }) => ({ ...p, total: round2(items.reduce((t, i) => t + num(i.qty) * num(i.unitCost), 0)), paid: total(payments) })) ?? null,
+    purchases: purchases?.map(({ items, payments, ...p }) => ({ ...p, total: poTotals({ ...p, items }).grand, paid: total(payments) })) ?? null,
     deliveries: deliveries.map(({ items, ...d }) => ({ ...d, qty: items.reduce((t, i) => t + num(i.qty), 0) })),
     invoices: billed ?? null,
     receipts: received ?? null,

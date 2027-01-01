@@ -4,7 +4,9 @@ import { notify } from "@/features/notifications/server";
 import type { Actor } from "@/lib/auth/actor";
 import { badRequest, notFound } from "@/lib/api/errors";
 import { DOC, nextDocNo } from "@/lib/doc-no";
+import { IMPORT_BASES, IMPORT_COSTS, type ImportCostId, importCostOf, landedPrice, supplierPrice } from "@/lib/import-costs";
 import { num, round4 } from "@/lib/money";
+import { ORDER_POS } from "@/lib/po-numbers";
 import { db, transaction, type Tx } from "@/lib/prisma/client";
 import { amount, dateField, optionalDate, optionalText, optionalUuid, positiveQty, requiredText, uuid } from "@/lib/validation";
 
@@ -62,6 +64,7 @@ export async function listInquiries() {
       customer: { select: { id: true, name: true } },
       company: COMPANY_NAME,
       items: { select: { qty: true, specifications: true, ...Object.fromEntries(COST_FIELDS.map((f) => [f, true])) } },
+      orders: ORDER_POS,
       _count: { select: { quotations: true, samples: true } },
     },
   });
@@ -81,7 +84,7 @@ export async function getInquiry(id: string) {
       company: COMPANY_NAME,
       items: {
         orderBy: { lineNo: "asc" },
-        include: { offers: { orderBy: { createdAt: "asc" }, include: { supplier: { select: { id: true, name: true } } } } },
+        include: { offers: { orderBy: { createdAt: "asc" }, include: { supplier: { select: { id: true, name: true, code: true, type: true } } } } },
       },
       quotations: { orderBy: [{ no: "desc" }, { revision: "desc" }], select: { id: true, no: true, revision: true, date: true, status: true } },
       samples: { orderBy: { createdAt: "asc" }, include: { supplier: { select: { id: true, name: true } } } },
@@ -107,28 +110,32 @@ function itemData(item: z.infer<typeof itemSchema>, lineNo: number) {
 
 /**
  * Keeps an item's costs in step: the selected offers share the item's quantity (in the same
- * proportion when it changed), the purchase cost is their weighted price, and VAT given as a
- * percentage follows the purchase cost.
+ * proportion when it changed), the purchase cost is their weighted price with the import costs, and
+ * VAT given as a percentage follows what the suppliers get (VAT at import is an import cost).
  */
 async function syncCosts(tx: Tx, itemId: string) {
   const item = await tx.giftInquiryItem.findUniqueOrThrow({ where: { id: itemId }, include: { offers: { where: { isSelected: true }, orderBy: { createdAt: "asc" } } } });
   const qty = num(item.qty);
   const allocated = item.offers.reduce((t, o) => t + num(o.allocatedQty), 0);
   let purchaseCost = num(item.purchaseCost);
+  let vatBase = purchaseCost;
   if (allocated > 0) {
     const whole = Number.isInteger(qty) && item.offers.every((o) => Number.isInteger(num(o.allocatedQty)));
     let left = qty;
     let value = 0;
+    let imported = 0;
     for (const [i, offer] of item.offers.entries()) {
       const share = (num(offer.allocatedQty) * qty) / allocated;
       const part = i === item.offers.length - 1 ? round4(left) : Math.min(left, whole ? Math.round(share) : Math.round(share * 1000) / 1000);
       left -= part;
       value += part * landedPrice(offer);
+      imported += part * num(offer.importCost);
       if (part !== num(offer.allocatedQty)) await tx.giftSupplierOffer.update({ where: { id: offer.id }, data: part > 0 ? { allocatedQty: part } : { isSelected: false, allocatedQty: null } });
     }
     purchaseCost = round4(value / qty);
+    vatBase = round4((value - imported) / qty);
   }
-  return tx.giftInquiryItem.update({ where: { id: itemId }, data: { purchaseCost, ...(item.purchaseVatPct === null ? {} : { vatCost: vatOn(purchaseCost, item.purchaseVatPct) }) } });
+  return tx.giftInquiryItem.update({ where: { id: itemId }, data: { purchaseCost, ...(item.purchaseVatPct === null ? {} : { vatCost: vatOn(vatBase, item.purchaseVatPct) }) } });
 }
 
 function notifyAssigned(tx: Tx, actor: Actor, inquiry: { id: string; no: string; ownerId: string | null; customer: { name: string } }) {
@@ -199,8 +206,13 @@ export async function setInquiryStatus(id: string, input: z.infer<typeof inquiry
 
 // ─── Sourcing: supplier offers per item (blueprint §03) ──────────────────────
 
+const importCostsSchema = z
+  .object({ qty: positiveQty, lines: z.array(z.object({ id: z.enum(IMPORT_COSTS.map((c) => c.id) as [ImportCostId, ...ImportCostId[]]), value: amount, basis: z.enum(IMPORT_BASES) })).max(IMPORT_COSTS.length) })
+  .transform((c) => ({ ...c, lines: c.lines.filter((l) => l.value > 0) }));
+
 export const offerSchema = z.object({
   supplierId: uuid,
+  offerDate: optionalDate,
   unitPrice: amount,
   currency: z.string().trim().length(3).toUpperCase().default("BDT"),
   exchangeRate: z.coerce.number().positive("Enter the rate to BDT").default(1),
@@ -210,19 +222,24 @@ export const offerSchema = z.object({
   quality: z.coerce.number().int().min(1).max(5).nullish(),
   terms: optionalText,
   notes: optionalText,
+  /** Only for imported suppliers: freight, duty, tax … to bring the goods in. */
+  importCosts: importCostsSchema.nullish(),
 });
 
-/** BDT price per unit of an offer. */
-export const landedPrice = (o: { unitPrice: unknown; exchangeRate: unknown }) => round4(num(o.unitPrice) * num(o.exchangeRate));
-
-/** New offers never overwrite earlier ones; an inquiry receiving its first offer moves to Sourcing. */
-export async function addOffer(itemId: string, input: z.infer<typeof offerSchema>) {
+/**
+ * New offers never overwrite earlier ones; an inquiry receiving its first offer moves to Sourcing.
+ * The import costs of an imported supplier raise the price per piece that is compared and quoted.
+ */
+export async function addOffer(itemId: string, { importCosts, ...input }: z.infer<typeof offerSchema>) {
   return transaction(async (tx) => {
     const item = await tx.giftInquiryItem.findUnique({ where: { id: itemId }, select: { inquiryId: true, inquiry: { select: { status: true } } } });
     if (!item) throw notFound("Inquiry item");
     if (!(OPEN_STATUSES as readonly string[]).includes(item.inquiry.status)) throw badRequest("This inquiry is closed.");
     if (item.inquiry.status === "NEW") await tx.giftInquiry.update({ where: { id: item.inquiryId }, data: { status: "SOURCING" } });
-    return tx.giftSupplierOffer.create({ data: { ...input, itemId } });
+    const supplier = await tx.supplier.findUnique({ where: { id: input.supplierId }, select: { type: true } });
+    if (!supplier) throw notFound("Supplier");
+    const costs = supplier.type === "IMPORTED" && importCosts?.lines.length ? importCosts : null;
+    return tx.giftSupplierOffer.create({ data: { ...input, itemId, importCosts: costs ?? undefined, importCost: importCostOf(costs, supplierPrice(input)) } });
   });
 }
 

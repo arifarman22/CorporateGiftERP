@@ -67,9 +67,11 @@ interface Order {
   expenses?: { id: string; no: string; date: string; type: string; isDirect: boolean; description: string | null; amount: number; product: { name: string; unit: string } | null; warehouse: { name: string } | null; boughtQty: number; boughtAmount: number; usedQty: number; paidFrom: string; supplier: { name: string } | null; account: { name: string } | null; orderItem: { description: string } | null; allocationBasis: string; cancelledAt: string | null; cancelReason: string | null }[];
   deliveries: { id: string; no: string; date: string; warehouse: { name: string }; qty: number; receivedBy: string | null; proofs: number }[];
   advances: { id: string; no: string; date: string; amount: number; method: string; account: { name: string } | null; reference: string | null; applied: number; unapplied: number }[];
-  invoices: { id: string; no: string; date: string; dueDate: string | null; status: string; discount: number; total: number; paid: number; credited: number; outstanding: number }[];
+  invoices: { id: string; no: string; date: string; dueDate: string | null; status: string; discount: number; total: number; paid: number; credited: number; outstanding: number; billNo: string | null; billSubmittedAt: string | null }[];
   creditNotes: { id: string; no: string; date: string; total: number; reason: string; invoice: { no: string } }[];
   totals: { subtotal: number; discount: number; net: number; vat: number; total: number };
+  /** Import costs the price was made with, and what was recorded of them. */
+  importPlan?: { id: string; label: string; type: string; planned: number; recorded: number }[];
   billing: { invoicedTotal: number; received: number; credited: number; outstanding: number; advance: number; toPay: number; paymentStatus: string; paidPct: number };
   expected: { vat: number; ait: number; aitPct: number; amount: number; date: string | null };
   profit?: { items: (ProfitLine & { soldQty: number; fullUnitCost: number | null })[]; order: ProfitLine & { estMarginPct: number; sampleCost: number; variance: number } };
@@ -94,6 +96,9 @@ function OrderView({ order: o, reload }: { order: Order; reload: () => void }) {
   const toast = useToast();
   const [tab, setTab] = useState<Tab>("lines");
   const [dialog, setDialog] = useState<DialogName>(null);
+  /** The import cost the cost dialog was opened for. */
+  const [preset, setPreset] = useState<{ type: string; amount: number }>();
+  const addCost = can("purchase:create") && OPEN.includes(o.status) && !!o.releasedAt ? (cost?: { type: string; amount: number }) => { setPreset(cost); setDialog("expense"); } : undefined;
   const open = OPEN.includes(o.status);
   const released = !!o.releasedAt;
   const seesProfit = can("profit:view") && !!o.profit;
@@ -104,6 +109,7 @@ function OrderView({ order: o, reload }: { order: Order; reload: () => void }) {
   const status = (s: "CLOSED" | "CANCELLED" | "REOPEN", reason?: string) => act("status", () => post(`/api/gifts/orders/${o.id}/status`, { status: s, reason: reason || null }), s === "REOPEN" ? "Order reopened" : `Order ${s.toLowerCase()}`).then(reload);
 
   const more: MenuItem[] = [
+    ...(can("finance:view") ? [{ label: "Full report of this order", icon: <FileText aria-hidden="true" />, onSelect: () => router.push(`/finance/reports/order?orderId=${o.id}`) }] : []),
     ...(can("gifts:edit") ? [{ label: "Edit order details", icon: <Pencil aria-hidden="true" />, onSelect: () => setDialog("details") }] : []),
     ...(can("gifts:approve")
       ? [
@@ -266,10 +272,10 @@ function OrderView({ order: o, reload }: { order: Order; reload: () => void }) {
 
         <Tabs tabs={tabs} value={tab} onChange={setTab} label="Order sections">
           {tab === "lines" && <LinesTab order={o} />}
-          {tab === "purchasing" && <PurchasingTab order={o} reload={reload} onExpense={can("purchase:create") && open && released ? () => setDialog("expense") : undefined} />}
+          {tab === "purchasing" && <PurchasingTab order={o} reload={reload} onExpense={addCost} />}
           {tab === "deliveries" && <DeliveriesTab order={o} />}
           {tab === "billing" && <BillingTab order={o} />}
-          {tab === "profit" && seesProfit && <ProfitTab order={o} reload={reload} onExpense={can("purchase:create") && open && released ? () => setDialog("expense") : undefined} />}
+          {tab === "profit" && seesProfit && <ProfitTab order={o} reload={reload} onExpense={addCost} />}
           {tab === "notes" && (
             <div className="grid gap-4 lg:grid-cols-2">
               <Activities entityType="GIFT_ORDER" entityId={o.id} />
@@ -296,7 +302,7 @@ function OrderView({ order: o, reload }: { order: Order; reload: () => void }) {
       {dialog === "details" && <OrderDetailsDialog order={o} onClose={done} />}
       {dialog === "purchase" && <PurchaseDialog orderId={o.id} lines={o.items} onClose={done} />}
       {dialog === "reserve" && <ReserveDialog orderId={o.id} lines={o.items} onClose={done} />}
-      {dialog === "expense" && <ExpenseDialog orderId={o.id} lines={o.items} used={o.expenses ?? []} onClose={done} />}
+      {dialog === "expense" && <ExpenseDialog orderId={o.id} lines={o.items} used={o.expenses ?? []} preset={preset} onClose={done} />}
       {dialog === "deliver" && <DeliveryDialog orderId={o.id} lines={o.items} address={o.deliveryAddress} onClose={(id) => { done(id); if (id) router.push(`/gifts/deliveries/${id}`); }} />}
       {dialog === "invoice" && <InvoiceDialog orderId={o.id} lines={o.items} creditDays={o.creditDays} advance={o.billing.advance} vatPct={o.vatPct} orderDiscount={o.totals.discount} discountGiven={o.invoices.filter((i) => i.status !== "CANCELLED").reduce((t, i) => t + i.discount, 0)} onClose={(id) => { done(id); if (id) router.push(`/gifts/invoices/${id}`); }} />}
       {dialog === "close" && (
@@ -326,15 +332,19 @@ function progressOf(o: Order) {
   const full = (n: number) => n + 1e-9 >= ordered;
   const of = (n: number) => (full(n) ? undefined : `${qty(n)} of ${qty(ordered)}`);
   const paid = o.billing.paymentStatus === "PAID";
+  const bills = o.invoices.filter((i) => i.status !== "CANCELLED");
+  // A paid invoice needs no bill any more.
+  const toSubmit = bills.filter((i) => !i.billSubmittedAt && i.outstanding > 0);
   const steps = [
     { label: "Order confirmed", done: true, detail: date(o.date) },
     { label: "Released", done: !!o.releasedAt, detail: o.releasedBy ?? undefined },
     { label: "Goods ready", done: full(ready), detail: of(ready) },
     { label: "Delivered", done: full(delivered), detail: of(delivered) },
     { label: "Invoiced", done: full(invoiced), detail: of(invoiced) },
+    { label: "Bill submitted", done: full(invoiced) && toSubmit.length === 0, detail: bills.length > 0 && toSubmit.length > 0 ? `${bills.length - toSubmit.length} of ${bills.length}` : undefined },
     { label: "Paid", done: paid, detail: paid ? undefined : [o.billing.paidPct > 0 && `${o.billing.paidPct}% paid`, o.billing.outstanding > 0 && `${money(o.billing.outstanding)} due`].filter(Boolean).join(" · ") || undefined },
   ];
-  return { steps, ordered, ready, delivered, reserved, invoiced, paid, allReady: full(ready), allInvoiced: full(invoiced) };
+  return { steps, ordered, ready, delivered, reserved, invoiced, paid, toSubmit, allReady: full(ready), allInvoiced: full(invoiced) };
 }
 
 interface Next {
@@ -357,6 +367,7 @@ function nextStep(o: Order, p: ReturnType<typeof progressOf>): Next {
     return { text: `${qty(p.ordered - p.ready)} pieces are still needed. Buy them, or reserve them if they are in stock.`, label: "Buy goods", permission: "purchase:create", dialog: "purchase" };
   }
   if (!p.allInvoiced) return { text: "bill the customer for the rest of the order.", label: "Create invoice", permission: "finance:create", dialog: "invoice" };
+  if (p.toSubmit.length) return { text: `submit the bill of ${p.toSubmit[0].no} to the customer.`, label: "Submit bill", permission: "finance:view", href: `/gifts/bills/${p.toSubmit[0].id}` };
   if (!p.paid) return { text: `the customer still has to pay ${money(o.billing.outstanding)}.`, label: "Record payment", permission: "finance:view", href: `/finance/receipts?customerId=${o.customer.id}&invoiceId=${o.invoices.find((i) => i.outstanding > 0)?.id ?? ""}` };
   return { text: "everything is delivered and paid. Close the order.", label: "Close order", permission: "gifts:approve", dialog: "close" };
 }
@@ -377,7 +388,7 @@ function LinesTab({ order: o }: { order: Order }) {
             <QtyCell v={l.purchasedQty} of={l.orderedQty} />
             <QtyCell v={l.receivedQty} of={l.purchasedQty || l.orderedQty} />
             <Td num>{qty(l.reservedQty)}</Td>
-            <QtyCell v={l.deliveredQty} of={l.orderedQty} />
+            <QtyCell v={l.deliveredQty} of={l.orderedQty} note={l.freeQty > 0 && `+ ${qty(l.freeQty)} free${l.freeCost ? ` (cost ${money(l.freeCost)})` : ""}`} />
             <QtyCell v={l.invoicedQty} of={l.orderedQty} />
             <Td num className={cn(l.returnedQty > 0 && "text-danger")}>{qty(l.returnedQty)}</Td>
             <Td num>{money(l.unitPrice * l.orderedQty)}</Td>
@@ -388,11 +399,40 @@ function LinesTab({ order: o }: { order: Order }) {
   );
 }
 
-function QtyCell({ v, of }: { v: number; of: number }) {
-  return <Td num className={cn(v >= of && of > 0 ? "text-success" : v > 0 ? "text-warning" : "text-ink-faint")}>{qty(v)}</Td>;
+function QtyCell({ v, of, note }: { v: number; of: number; note?: string | false }) {
+  return <Td num className={cn(v >= of && of > 0 ? "text-success" : v > 0 ? "text-warning" : "text-ink-faint")}>{qty(v)}{note && <span className="block text-xs text-ink-faint">{note}</span>}</Td>;
 }
 
-function PurchasingTab({ order: o, onExpense, reload }: { order: Order; onExpense?: () => void; reload: () => void }) {
+type AddCost = (cost?: { type: string; amount: number }) => void;
+
+/** Freight, duty, tax … the offer was priced with. They are paid to others than the supplier, so each is recorded as an order cost. */
+function ImportPlanPanel({ order: o, onExpense }: { order: Order; onExpense?: AddCost }) {
+  if (!o.importPlan?.length) return null;
+  return (
+    <Panel title="Import costs: planned and recorded" flush>
+      <LineTable head={["Cost", "Planned in the price", "Recorded", "Difference", ...(onExpense ? [""] : [])]}>
+        {o.importPlan.map((c) => (
+          <tr key={c.id}>
+            <Td>{c.label}</Td>
+            <Td num>{money(c.planned)}</Td>
+            <Td num className={cn(!c.recorded && "text-warning")}>{money(c.recorded)}</Td>
+            <Td num className={cn(c.recorded > c.planned + 0.009 && "font-semibold text-danger")}>{money(c.planned - c.recorded)}</Td>
+            {onExpense && (
+              <Td>
+                <Button size="sm" aria-label={`Record ${c.label}`} onClick={() => onExpense({ type: c.type, amount: Math.max(0, Math.round((c.planned - c.recorded) * 100) / 100) })}>
+                  Record
+                </Button>
+              </Td>
+            )}
+          </tr>
+        ))}
+      </LineTable>
+      <p className="px-4 py-2.5 text-xs text-ink-faint">The purchase order holds only the supplier&apos;s own price. Record these costs when they are paid, so the profit of the order is right.</p>
+    </Panel>
+  );
+}
+
+function PurchasingTab({ order: o, onExpense, reload }: { order: Order; onExpense?: AddCost; reload: () => void }) {
   return (
     <div className="flex flex-col gap-4">
       <Panel title="Purchase orders" flush>
@@ -432,12 +472,13 @@ function PurchasingTab({ order: o, onExpense, reload }: { order: Order; onExpens
           </LineTable>
         )}
       </Panel>
+      <ImportPlanPanel order={o} onExpense={onExpense} />
       <ExpensesPanel order={o} onExpense={onExpense} reload={reload} />
     </div>
   );
 }
 
-function ExpensesPanel({ order: o, onExpense, reload }: { order: Order; onExpense?: () => void; reload: () => void }) {
+function ExpensesPanel({ order: o, onExpense, reload }: { order: Order; onExpense?: AddCost; reload: () => void }) {
   const { can } = useSession();
   const { act } = useAction();
   const [cancelling, setCancelling] = useState<{ id: string; no: string } | null>(null);
@@ -448,7 +489,7 @@ function ExpensesPanel({ order: o, onExpense, reload }: { order: Order; onExpens
       flush
       actions={
         onExpense && (
-          <Button size="sm" onClick={onExpense}>
+          <Button size="sm" onClick={() => onExpense()}>
             <Plus aria-hidden="true" className="size-3.5" />
             Add cost
           </Button>
@@ -531,7 +572,7 @@ function BillingTab({ order: o }: { order: Order }) {
         {o.invoices.length === 0 ? (
           <p className="p-4 text-[13px] text-ink-faint">No invoices yet.</p>
         ) : (
-          <LineTable head={["Invoice", "Date", "Due", "Total", "Received", "Credited", "Open", "Status"]}>
+          <LineTable head={["Invoice", "Date", "Bill", "Due", "Total", "Received", "Credited", "Open", "Status"]}>
             {o.invoices.map((i) => (
               <tr key={i.id}>
                 <Td>
@@ -540,6 +581,7 @@ function BillingTab({ order: o }: { order: Order }) {
                   </Link>
                 </Td>
                 <Td>{date(i.date)}</Td>
+                <Td>{i.status === "CANCELLED" ? "—" : <Link href={`/gifts/bills/${i.id}`} className={cn("hover:underline", i.billSubmittedAt ? "text-accent-strong" : "text-warning")}>{i.billSubmittedAt ? `Submitted ${date(i.billSubmittedAt)}` : "Submit bill"}</Link>}</Td>
                 <Td>{i.dueDate ? date(i.dueDate) : "—"}</Td>
                 <Td num>{money(i.total)}</Td>
                 <Td num>{money(i.paid)}</Td>
@@ -618,7 +660,7 @@ function CostWalk({ p }: { p: NonNullable<Order["profit"]>["order"] }) {
 }
 
 /** Blueprint §06: estimated vs actual gross profit, contribution and net profit. */
-function ProfitTab({ order: o, onExpense, reload }: { order: Order; onExpense?: () => void; reload: () => void }) {
+function ProfitTab({ order: o, onExpense, reload }: { order: Order; onExpense?: AddCost; reload: () => void }) {
   const p = o.profit!;
   return (
     <div className="flex flex-col gap-4">

@@ -11,6 +11,7 @@ import { BUSINESSES } from "@/lib/business";
 import { DOC, nextDocNo } from "@/lib/doc-no";
 import { formatMoney, num, round2, round4 } from "@/lib/money";
 import { db, transaction, type Tx } from "@/lib/prisma/client";
+import { ORDER_PO, ORDER_POS } from "@/lib/po-numbers";
 import { stockIn } from "@/lib/stock";
 import { dateField, optionalText, optionalUuid, requiredText, uuid } from "@/lib/validation";
 
@@ -42,7 +43,7 @@ function openAmount(inv: { total: unknown; status: string; allocations: { amount
 export async function listInvoices() {
   const rows = await db().giftInvoice.findMany({
     orderBy: { createdAt: "desc" },
-    include: { customer: { select: { id: true, name: true } }, company: COMPANY_NAME, order: { select: { id: true, no: true } }, allocations: { select: { amount: true } }, creditNotes: { select: { total: true } } },
+    include: { customer: { select: { id: true, name: true } }, company: COMPANY_NAME, order: ORDER_POS, allocations: { select: { amount: true } }, creditNotes: { select: { total: true } } },
   });
   return rows.map(({ allocations, creditNotes, ...inv }) => ({
     ...inv,
@@ -71,7 +72,7 @@ export async function getInvoice(id: string) {
     include: {
       customer: true,
       company: COMPANY_PRINT,
-      order: { select: { id: true, no: true, customerPoNo: true } },
+      order: { select: { id: true, no: true, customerPoNo: true, customerPoDate: true, paymentTerms: true, billSubmissionDate: true, creditDays: true, deliveries: { orderBy: { date: "asc" }, select: { no: true, date: true } } } },
       items: { include: { orderItem: { select: { lineNo: true, product: { select: { unit: true } } } } } },
       allocations: { orderBy: { date: "asc" }, include: { receipt: { select: { id: true, no: true, method: true, reference: true } } } },
       creditNotes: { orderBy: { date: "asc" }, select: { id: true, no: true, date: true, total: true, reason: true } },
@@ -283,7 +284,7 @@ export async function listReceipts(business?: Business) {
   const rows = await db().customerReceipt.findMany({
     where: { business },
     orderBy: { createdAt: "desc" },
-    include: { customer: { select: { id: true, name: true } }, company: COMPANY_NAME, account: { select: { id: true, code: true, name: true } }, allocations: { select: { amount: true, invoice: { select: { id: true, no: true } } } }, refunds: LIVE_REFUNDS },
+    include: { customer: { select: { id: true, name: true } }, company: COMPANY_NAME, account: { select: { id: true, code: true, name: true } }, giftOrder: ORDER_PO, allocations: { select: { amount: true, invoice: { select: { id: true, no: true, order: ORDER_PO } } } }, refunds: LIVE_REFUNDS },
   });
   return rows.map(({ allocations, refunds, ...r }) => {
     const applied = round2(allocations.reduce((t, a) => t + num(a.amount), 0));
@@ -536,7 +537,7 @@ export function saveCertificates(receiptId: string, input: z.infer<typeof certif
 }
 
 export function listCreditNotes() {
-  return db().giftCreditNote.findMany({ orderBy: { createdAt: "desc" }, include: { customer: { select: { id: true, name: true } }, invoice: { select: { id: true, no: true } }, order: { select: { id: true, no: true } } } });
+  return db().giftCreditNote.findMany({ orderBy: { createdAt: "desc" }, include: { customer: { select: { id: true, name: true } }, invoice: { select: { id: true, no: true } }, order: ORDER_POS } });
 }
 
 // ─── Chart of accounts and journals ──────────────────────────────────────────

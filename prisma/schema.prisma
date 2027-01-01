@@ -293,9 +293,17 @@ model CustomerContact {
   @@index([customerId])
 }
 
+/// Imported: offers also carry the costs of bringing the goods in.
+enum SupplierType {
+  LOCAL
+  IMPORTED
+}
+
 model Supplier {
   id             String                 @id @default(uuid())
+  /// Local 10001, 10002, …; imported 20001, 20002, …
   code           String                 @unique
+  type           SupplierType           @default(LOCAL)
   name           String
   contactPerson  String?
   phone          String?
@@ -815,28 +823,43 @@ enum PurchaseOrderStatus {
 }
 
 model PurchaseOrder {
-  id           String              @id @default(uuid())
-  no           String              @unique
-  business     Business
-  date         DateTime            @db.Date
-  supplierId   String
+  id              String              @id @default(uuid())
+  no              String              @unique
+  business        Business
+  date            DateTime            @db.Date
+  supplierId      String
   /// Our company that buys: that of the sales order.
-  companyId    String
-  giftOrderId  String?
-  expectedDate DateTime?           @db.Date
-  status       PurchaseOrderStatus @default(ORDERED)
-  approvedBy   String?
-  cancelReason String?
-  notes        String?
-  createdBy    String?
-  createdAt    DateTime            @default(now())
-  updatedAt    DateTime            @updatedAt
-  supplier     Supplier            @relation(fields: [supplierId], references: [id])
-  company      Company             @relation(fields: [companyId], references: [id])
-  giftOrder    GiftOrder?          @relation(fields: [giftOrderId], references: [id])
-  items        PurchaseOrderItem[]
-  receipts     GoodsReceipt[]
-  payments     SupplierPayment[]
+  companyId       String
+  giftOrderId     String?
+  expectedDate    DateTime?           @db.Date
+  status          PurchaseOrderStatus @default(ORDERED)
+  approvedBy      String?
+  cancelReason    String?
+  notes           String?
+  /// Conditions printed on the paper. Empty payment terms and place: those of the supplier and of our company.
+  prNo            String?
+  prDate          DateTime?           @db.Date
+  deliveryPlace   String?
+  partialDelivery String?
+  paymentTerms    String?
+  tolerance       String?
+  /// Tax and VAT deducted at source.
+  taxTerms        String?
+  otherCondition  String?
+  cc              String?
+  /// Added to (or taken off) the goods; shared over them by value when they are received.
+  vatPct          Decimal             @default(0) @db.Decimal(5, 2)
+  discount        Decimal             @default(0) @db.Decimal(18, 2)
+  transportCharge Decimal             @default(0) @db.Decimal(18, 2)
+  createdBy       String?
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+  supplier        Supplier            @relation(fields: [supplierId], references: [id])
+  company         Company             @relation(fields: [companyId], references: [id])
+  giftOrder       GiftOrder?          @relation(fields: [giftOrderId], references: [id])
+  items           PurchaseOrderItem[]
+  receipts        GoodsReceipt[]
+  payments        SupplierPayment[]
 
   @@index([giftOrderId])
 }
@@ -850,6 +873,8 @@ model PurchaseOrderItem {
   description     String
   qty             Decimal            @db.Decimal(18, 3)
   unitCost        Decimal            @db.Decimal(18, 4)
+  spec            String?
+  packSize        String?
   giftOrderItemId String?
   product         Product            @relation(fields: [productId], references: [id])
   po              PurchaseOrder      @relation(fields: [poId], references: [id], onDelete: Cascade)
@@ -996,6 +1021,12 @@ model GiftSupplierOffer {
   unitPrice    Decimal         @db.Decimal(18, 4)
   currency     String          @default("BDT")
   exchangeRate Decimal         @default(1) @db.Decimal(18, 6)
+  /// Day of the price and of its exchange rate.
+  offerDate    DateTime?       @db.Date
+  /// Imported goods: freight, duty, tax … as typed (lib/import-costs.ts).
+  importCosts  Json?
+  /// What they add to one piece, BDT. Not owed to the supplier, so it is not in the purchase order.
+  importCost   Decimal         @default(0) @db.Decimal(18, 4)
   /// Quantity break: the price applies from this quantity.
   moq          Decimal?        @db.Decimal(18, 3)
   leadTimeDays Int?
@@ -1040,12 +1071,14 @@ model GiftQuotation {
   date          DateTime            @db.Date
   validUntil    DateTime?           @db.Date
   status        GiftQuotationStatus @default(DRAFT)
-  pricingMethod PricingMethod       @default(MARGIN)
+  pricingMethod PricingMethod       @default(MARKUP)
   approvedBy    String?
   discount      Decimal             @default(0) @db.Decimal(18, 2)
   vatPct        Decimal             @default(0) @db.Decimal(5, 2)
   /// Income tax the customer keeps back from the payment. Empty = the rate in Settings.
   aitPct        Decimal?            @db.Decimal(5, 2)
+  /// The printed prices contain the VAT; otherwise they are printed without it.
+  showVat       Boolean             @default(true)
   terms         String?
   paymentTerms  String?
   notes         String?
@@ -1275,6 +1308,8 @@ model GiftDeliveryItem {
   deliveryId  String
   orderItemId String
   qty         Decimal       @db.Decimal(18, 3)
+  /// Of these, extra pieces given free: not billed, and not counted as delivery of the order.
+  freeQty     Decimal       @default(0) @db.Decimal(18, 3)
   /// Cost per unit taken out of stock (cost of goods sold).
   unitCost    Decimal       @db.Decimal(18, 4)
   delivery    GiftDelivery  @relation(fields: [deliveryId], references: [id], onDelete: Cascade)
@@ -1289,31 +1324,51 @@ enum InvoiceStatus {
 }
 
 /// Partial billing allowed; a line can never be billed beyond its ordered quantity.
+enum BillMethod {
+  BY_HAND
+  COURIER
+  EMAIL
+  PORTAL
+}
+
 model GiftInvoice {
-  id           String              @id @default(uuid())
-  no           String              @unique
-  date         DateTime            @db.Date
-  dueDate      DateTime?           @db.Date
-  orderId      String
-  customerId   String
-  companyId    String
-  subtotal     Decimal             @db.Decimal(18, 2)
-  discount     Decimal             @default(0) @db.Decimal(18, 2)
-  vatPct       Decimal             @default(0) @db.Decimal(5, 2)
-  vatAmount    Decimal             @default(0) @db.Decimal(18, 2)
-  total        Decimal             @db.Decimal(18, 2)
-  status       InvoiceStatus       @default(UNPAID)
-  cancelReason String?
-  notes        String?
-  createdBy    String?
-  createdAt    DateTime            @default(now())
-  updatedAt    DateTime            @updatedAt
-  order        GiftOrder           @relation(fields: [orderId], references: [id])
-  customer     Customer            @relation(fields: [customerId], references: [id])
-  company      Company             @relation(fields: [companyId], references: [id])
-  items        GiftInvoiceItem[]
-  allocations  ReceiptAllocation[]
-  creditNotes  GiftCreditNote[]
+  id              String              @id @default(uuid())
+  no              String              @unique
+  date            DateTime            @db.Date
+  dueDate         DateTime?           @db.Date
+  orderId         String
+  customerId      String
+  companyId       String
+  subtotal        Decimal             @db.Decimal(18, 2)
+  discount        Decimal             @default(0) @db.Decimal(18, 2)
+  vatPct          Decimal             @default(0) @db.Decimal(5, 2)
+  vatAmount       Decimal             @default(0) @db.Decimal(18, 2)
+  total           Decimal             @db.Decimal(18, 2)
+  status          InvoiceStatus       @default(UNPAID)
+  cancelReason    String?
+  notes           String?
+  /// The bill made from this invoice, given to the customer with the signed challan.
+  billNo          String?             @unique
+  billDate        DateTime?           @db.Date
+  billAttention   String?
+  billNotes       String?
+  /// Empty = the customer does not have the bill yet.
+  billSubmittedAt DateTime?           @db.Date
+  billMethod      BillMethod?
+  /// Our person who handed it over, and theirs who took it.
+  billSubmittedBy String?
+  billReceivedBy  String?
+  /// The customer's own receiving number.
+  billReference   String?
+  createdBy       String?
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+  order           GiftOrder           @relation(fields: [orderId], references: [id])
+  customer        Customer            @relation(fields: [customerId], references: [id])
+  company         Company             @relation(fields: [companyId], references: [id])
+  items           GiftInvoiceItem[]
+  allocations     ReceiptAllocation[]
+  creditNotes     GiftCreditNote[]
 }
 
 model GiftInvoiceItem {

@@ -2,11 +2,11 @@
 
 import { ArrowRight, ChevronDown, Plus } from "lucide-react";
 import Link from "next/link";
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { PageContainer, PageHead } from "@/components/layout/page";
 import { buttonClasses } from "@/components/ui/button";
 import { DataTable, type Column } from "@/components/ui/data-table";
-import { RequiredMark } from "@/components/ui/form-field";
+import { RequiredMark, TextField } from "@/components/ui/form-field";
 import { Indicator, type IndicatorColor } from "@/components/ui/indicator";
 import { Card, EmptyState, ErrorState, LoadingState } from "@/components/ui/section";
 import { useToast } from "@/components/ui/toast";
@@ -150,6 +150,7 @@ export function ListPage<T extends { id: string }>({
   empty,
   above,
   rowFilter,
+  poOf,
 }: {
   title: string;
   subtitle?: ReactNode;
@@ -165,26 +166,38 @@ export function ListPage<T extends { id: string }>({
   above?: (rows: T[]) => ReactNode;
   /** Shows only these rows (`above` still gets all of them). */
   rowFilter?: (row: T) => boolean;
+  /** PO numbers a row belongs to. Given, the list has a PO filter and its search finds them too. */
+  poOf?: (row: T) => string[];
 }) {
   const state = useApi<T[]>(endpoint);
+  const [po, setPo] = useState("");
+  const wanted = po.trim().toLowerCase();
+  const shows = (r: T) => (!rowFilter || rowFilter(r)) && (!wanted || !!poOf?.(r).some((no) => no.toLowerCase().includes(wanted)));
   // Rows exist, but the chosen view hides them all.
-  const filtered = !!rowFilter && !!state.data?.length;
+  const filtered = (!!rowFilter || !!wanted) && !!state.data?.length;
   return (
     <PageContainer>
       <PageHead title={title} subtitle={subtitle} actions={typeof actions === "function" ? actions(state.reload) : actions} />
       <Loaded state={state}>
         {(rows) => (
           <div className="flex flex-col gap-3">
-            {above?.(rows)}
+            {poOf ? (
+              <div className="flex flex-wrap items-end gap-3">
+                {above?.(rows)}
+                <TextField label="PO number" type="search" value={po} onChange={(e) => setPo(e.target.value)} placeholder="Customer or supplier PO" className="w-52" />
+              </div>
+            ) : (
+              above?.(rows)
+            )}
             <Card className="overflow-hidden">
               <DataTable
-              rows={rowFilter ? rows.filter(rowFilter) : rows}
+              rows={rows.filter(shows)}
               columns={columns}
               getRowId={(r) => r.id}
               rowHref={rowHref}
               getRowLabel={rowLabel}
               footer={footer}
-              search={{ placeholder: searchPlaceholder ?? `Search ${title.toLowerCase()}…`, match: (r, q) => searchText(r).toLowerCase().includes(q.toLowerCase()) }}
+              search={{ placeholder: searchPlaceholder ?? `Search ${title.toLowerCase()}…`, match: (r, q) => `${searchText(r)} ${poOf?.(r).join(" ") ?? ""}`.toLowerCase().includes(q.toLowerCase()) }}
               emptyState={
                   <EmptyState title={filtered ? "Nothing in this view" : (empty ?? `No ${title.toLowerCase()} yet`)} subtitle={filtered || typeof subtitle !== "string" ? undefined : subtitle}>
                     {!filtered && typeof actions !== "function" && actions}
@@ -196,6 +209,17 @@ export function ListPage<T extends { id: string }>({
         )}
       </Loaded>
     </PageContainer>
+  );
+}
+
+/** The customer's PO first, then our own; more than two are counted. */
+export function PoCell({ pos }: { pos: string[] }) {
+  if (pos.length === 0) return <span className="text-ink-faint">—</span>;
+  return (
+    <span className="flex flex-col text-xs" title={pos.join(", ")}>
+      <span className="font-medium">{pos[0]}</span>
+      {pos[1] && <span className="text-ink-faint">{pos[1]}{pos.length > 2 && ` +${pos.length - 2}`}</span>}
+    </span>
   );
 }
 

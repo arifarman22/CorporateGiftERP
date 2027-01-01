@@ -4,6 +4,7 @@ import { Plus, Star, Upload } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useRef, useState } from "react";
+import { CurrencyFields } from "@/components/erp/currency-fields";
 import { ProductPhoto } from "@/components/erp/product-photo";
 import { Activities, Attachments } from "@/components/erp/record-extras";
 import { date, LineTable, Loaded, money, Panel, pct, post, put, qty, Status, Td, useAction, useApi } from "@/components/erp/kit";
@@ -16,7 +17,8 @@ import { FieldGrid } from "@/components/ui/section";
 import { useSaveShortcut } from "@/hooks/use-save-shortcut";
 import { apiRequest } from "@/lib/api/client";
 import { useSession } from "@/lib/auth/session";
-import { formComplete, NUMBER, POSITIVE } from "@/lib/form-check";
+import { formComplete, NUMBER } from "@/lib/form-check";
+import { todayIso } from "@/lib/validation";
 
 interface SupplierPrice {
   id: string;
@@ -271,10 +273,7 @@ function PriceDialog({ productId, onClose }: { productId: string; onClose: (save
       <FieldGrid>
         <SearchSelectField label="Supplier" required value={f.supplierId} options={[{ value: "", label: "Choose a supplier" }, ...options(lookups?.suppliers)]} onChange={(e) => setF({ ...f, supplierId: e.target.value })} className="md:col-span-2" />
         <TextField label="Price" required {...NUMBER} inputMode="decimal" value={f.price} onChange={(e) => setF({ ...f, price: e.target.value })} />
-        <div className="grid grid-cols-2 gap-3">
-          <TextField label="Currency" required maxLength={3} value={f.currency} onChange={(e) => setF({ ...f, currency: e.target.value.toUpperCase() })} />
-          <TextField label="Rate to BDT" required {...POSITIVE} inputMode="decimal" value={f.exchangeRate} onChange={(e) => setF({ ...f, exchangeRate: e.target.value })} />
-        </div>
+        <CurrencyFields currency={f.currency} rate={f.exchangeRate} date={todayIso()} onChange={(p) => setF((x) => ({ ...x, ...p }))} />
         <TextField label="From quantity" inputMode="decimal" value={f.minQty} onChange={(e) => setF({ ...f, minQty: e.target.value })} />
         <TextField label="Lead time (days)" inputMode="numeric" value={f.leadTimeDays} onChange={(e) => setF({ ...f, leadTimeDays: e.target.value })} />
         <TextField label="Valid until" type="date" value={f.validUntil} onChange={(e) => setF({ ...f, validUntil: e.target.value })} />

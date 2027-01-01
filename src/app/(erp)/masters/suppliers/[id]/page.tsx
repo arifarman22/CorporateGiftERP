@@ -6,15 +6,17 @@ import { Activities, Attachments } from "@/components/erp/record-extras";
 import { Loaded, Panel, post, put, useAction, useApi } from "@/components/erp/kit";
 import { PageContainer, PageHead } from "@/components/layout/page";
 import { Button } from "@/components/ui/button";
-import { CheckboxField, RequiredNote, TextAreaField, TextField } from "@/components/ui/form-field";
+import { CheckboxField, RequiredNote, SelectField, TextAreaField, TextField } from "@/components/ui/form-field";
 import { FieldGrid } from "@/components/ui/section";
 import { useSaveShortcut } from "@/hooks/use-save-shortcut";
 import { useSession } from "@/lib/auth/session";
 import { formComplete } from "@/lib/form-check";
+import { SUPPLIER_TYPES, supplierNoFits, type SupplierType } from "@/lib/supplier-type";
 
 interface Supplier {
   id?: string;
   code?: string;
+  type: SupplierType;
   name: string;
   contactPerson: string;
   phone: string;
@@ -26,7 +28,7 @@ interface Supplier {
   isActive: boolean;
 }
 
-const blank: Supplier = { name: "", contactPerson: "", phone: "", email: "", address: "", country: "Bangladesh", paymentTerms: "", notes: "", isActive: true };
+const blank: Supplier = { type: "LOCAL", name: "", contactPerson: "", phone: "", email: "", address: "", country: "Bangladesh", paymentTerms: "", notes: "", isActive: true };
 
 export default function SupplierPage() {
   const { id } = useParams<{ id: string }>();
@@ -40,14 +42,22 @@ function SupplierForm({ initial }: { initial: Supplier }) {
   const { can } = useSession();
   const { pending, act } = useAction();
   const [f, setF] = useState(initial);
+  const [code, setCode] = useState(initial.code);
+  const [newNumber, setNewNumber] = useState(false);
+  const series = SUPPLIER_TYPES.find((t) => t.value === f.type)!;
+  /** The number is not from the series of the type: an old one, or the type was changed. */
+  const otherSeries = !!code && !supplierNoFits({ code, type: f.type });
   const set = (p: Partial<Supplier>) => setF((x) => ({ ...x, ...p }));
   const editable = can(initial.id ? "masters:edit" : "masters:create");
 
   async function save() {
     if (!formComplete("supplier-form")) return;
-    const body = { name: f.name, contactPerson: f.contactPerson, phone: f.phone, email: f.email, address: f.address, country: f.country, paymentTerms: f.paymentTerms, notes: f.notes, isActive: f.isActive };
-    const saved = await act("save", () => (initial.id ? put<{ id: string }>(`/api/masters/suppliers/${initial.id}`, body) : post<{ id: string }>("/api/masters/suppliers", body)), "Supplier saved");
-    if (saved && !initial.id) router.replace(`/masters/suppliers/${saved.id}`);
+    const body = { type: f.type, ...(otherSeries ? { newNumber } : {}), name: f.name, contactPerson: f.contactPerson, phone: f.phone, email: f.email, address: f.address, country: f.country, paymentTerms: f.paymentTerms, notes: f.notes, isActive: f.isActive };
+    const saved = await act("save", () => (initial.id ? put<{ id: string; code: string }>(`/api/masters/suppliers/${initial.id}`, body) : post<{ id: string; code: string }>("/api/masters/suppliers", body)), "Supplier saved");
+    if (!saved) return;
+    setCode(saved.code);
+    setNewNumber(false);
+    if (!initial.id) router.replace(`/masters/suppliers/${saved.id}`);
   }
   useSaveShortcut(() => void save(), editable);
 
@@ -55,7 +65,7 @@ function SupplierForm({ initial }: { initial: Supplier }) {
     <PageContainer>
       <PageHead
         title={initial.id ? f.name || "Supplier" : "New supplier"}
-        subtitle={initial.code}
+        subtitle={code}
         actions={
           editable && (
             <Button variant="primary" loading={pending === "save"} onClick={() => void save()}>
@@ -70,6 +80,8 @@ function SupplierForm({ initial }: { initial: Supplier }) {
           <Panel title="Supplier">
             <FieldGrid className="lg:grid-cols-3">
               <TextField label="Name" required value={f.name} onChange={(e) => set({ name: e.target.value })} />
+              <SelectField label="Type" required value={f.type} options={SUPPLIER_TYPES.map((t) => ({ value: t.value, label: `${t.label} (${t.series} …)` }))} onChange={(e) => set({ type: e.target.value as SupplierType })} hint={f.type === "IMPORTED" ? "Offers also ask for freight, duty, tax and the other import costs" : "Gives the supplier number"} />
+              {otherSeries && <CheckboxField label={`Give a new number from the ${series.label.toLowerCase()} series (${series.series} …)`} hint={`Now ${code}. Papers already printed keep the old number`} checked={newNumber} onChange={(e) => setNewNumber(e.target.checked)} />}
               <TextField label="Contact person" value={f.contactPerson} onChange={(e) => set({ contactPerson: e.target.value })} />
               <TextField label="Phone" type="tel" value={f.phone} onChange={(e) => set({ phone: e.target.value })} />
               <TextField label="Email" type="email" value={f.email} onChange={(e) => set({ email: e.target.value })} />

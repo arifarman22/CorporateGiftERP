@@ -21,7 +21,8 @@
     "2fa:reset": "tsx --tsconfig tsconfig.json scripts/reset-2fa.ts",
     "check:security": "tsx --tsconfig tsconfig.json scripts/security-check.ts",
     "check:flow": "tsx --tsconfig tsconfig.json scripts/flow-check.ts",
-    "check:accounts": "tsx --tsconfig tsconfig.json scripts/accounts-check.ts"
+    "check:accounts": "tsx --tsconfig tsconfig.json scripts/accounts-check.ts",
+    "check:import-bill": "tsx --tsconfig tsconfig.json scripts/import-bill-check.ts"
   },
   "dependencies": {
     "@prisma/adapter-pg": "7.10.0",

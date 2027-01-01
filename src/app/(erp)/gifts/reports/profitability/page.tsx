@@ -5,7 +5,7 @@ import { useState } from "react";
 import { LineTable, money, Panel, pct, Profit, Stat, Status, Td } from "@/components/erp/kit";
 import { ReportPage } from "@/components/erp/report";
 import { options, useLookups } from "@/components/erp/lookups";
-import { SearchSelectField, SelectField } from "@/components/ui/form-field";
+import { SearchSelectField, SelectField, TextField } from "@/components/ui/form-field";
 import { MONEY_FMT } from "@/lib/export";
 import { formatDate } from "@/lib/format";
 import { marginOf } from "@/lib/money";
@@ -27,6 +27,7 @@ interface Row {
   date: string;
   status: string;
   customerPoNo: string | null;
+  supplierPos: string[];
   owner: { id: string; name: string | null } | null;
   customer: { id: string; name: string };
   company: { id: string; name: string };
@@ -75,8 +76,8 @@ function group(rows: Row[], by: GroupBy): Line[] {
 export default function ProfitabilityPage() {
   const lookups = useLookups();
   const [by, setBy] = useState<GroupBy>("order");
-  const [who, setWho] = useState({ customerId: "", ownerId: "", companyId: "" });
-  const shown = (rows: Row[]) => rows.filter((r) => (!who.companyId || r.company.id === who.companyId) && (!who.customerId || r.customer.id === who.customerId) && (!who.ownerId || r.owner?.id === who.ownerId));
+  const [who, setWho] = useState({ customerId: "", ownerId: "", companyId: "", po: "" });
+  const shown = (rows: Row[]) => rows.filter((r) => (!who.companyId || r.company.id === who.companyId) && (!who.customerId || r.customer.id === who.customerId) && (!who.ownerId || r.owner?.id === who.ownerId) && [r.no, r.customerPoNo, ...r.supplierPos].join(" ").toLowerCase().includes(who.po.trim().toLowerCase()));
   return (
     <ReportPage<Row[], Line>
       title="Order profitability"
@@ -87,6 +88,7 @@ export default function ProfitabilityPage() {
           <SelectField label="Our company" value={who.companyId} options={[{ value: "", label: "All companies" }, ...(lookups?.companies ?? []).map((c) => ({ value: c.id, label: c.name }))]} onChange={(e) => setWho({ ...who, companyId: e.target.value })} className="w-48" />
           <SearchSelectField label="Customer" value={who.customerId} options={[{ value: "", label: "All customers" }, ...options(lookups?.customers)]} onChange={(e) => setWho({ ...who, customerId: e.target.value })} className="w-56" />
           <SearchSelectField label="Employee" value={who.ownerId} options={[{ value: "", label: "Everyone" }, ...options(lookups?.users)]} onChange={(e) => setWho({ ...who, ownerId: e.target.value })} className="w-48" />
+          <TextField label="PO or order number" value={who.po} onChange={(e) => setWho({ ...who, po: e.target.value })} placeholder="Customer PO, our PO…" className="w-48" />
         </>
       }
       exportRows={(rows) => ({

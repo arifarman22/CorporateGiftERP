@@ -19,8 +19,11 @@ interface Delivery {
   notes: string | null;
   warehouse: { name: string };
   order: { id: string; no: string; customerPoNo: string | null; deliveryAddress: string | null; company: PrintCompany; customer: { name: string; billingAddress: string | null; deliveryAddress: string | null; phone: string | null } };
-  items: { id: string; qty: number; orderItem: { description: string; lineNo: number; qty: number; product: { unit: string } } }[];
+  items: { id: string; qty: number; freeQty: number; orderItem: { description: string; lineNo: number; qty: number; product: { unit: string } } }[];
 }
+
+/** "1,020 (1,000 + 20 free)" */
+const pieces = (i: { qty: number; freeQty: number }) => (i.freeQty > 0 ? `${qty(i.qty)} (${qty(i.qty - i.freeQty)} + ${qty(i.freeQty)} free)` : qty(i.qty));
 
 export default function DeliveryPage() {
   const { id } = useParams<{ id: string }>();
@@ -65,7 +68,7 @@ export default function DeliveryPage() {
                           <Td className="text-ink-faint">{i.orderItem.lineNo}</Td>
                           <Td>{i.orderItem.description}</Td>
                           <Td>{i.orderItem.product.unit}</Td>
-                          <Td num>{qty(i.qty)}</Td>
+                          <Td num>{pieces(i)}</Td>
                         </tr>
                       ))}
                     </LineTable>
@@ -91,7 +94,7 @@ export default function DeliveryPage() {
               footer={<p>Vehicle: {d.vehicleNo ?? "________"} · Received the above goods in good condition.</p>}
               signatures={["Delivered by", "Received by (name, signature, seal)"]}
             >
-              <PrintTable head={["#", "Description", "Unit", "Quantity"]} numeric={[3]} rows={d.items.map((i) => [i.orderItem.lineNo, i.orderItem.description, i.orderItem.product.unit, qty(i.qty)])} />
+              <PrintTable head={["#", "Description", "Unit", "Quantity"]} numeric={[3]} rows={d.items.map((i) => [i.orderItem.lineNo, i.orderItem.description, i.orderItem.product.unit, pieces(i)])} />
             </PrintDoc>
           </>
         );

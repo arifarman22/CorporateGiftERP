@@ -3,10 +3,12 @@ import {
   acceptSchema,
   decideQuotation,
   decisionSchema,
+  printSchema,
   rejectQuotation,
   rejectSchema,
   reviseQuotation,
   sendQuotation,
+  setQuotationPrint,
   submitQuotation,
 } from "@/features/gifts/server/quotations";
 import { notFound } from "@/lib/api/errors";
@@ -16,9 +18,10 @@ import { requireActor } from "@/lib/auth/actor";
 type Ctx = { params: Promise<{ id: string; action: string }> };
 
 /**
- * POST /api/gifts/quotations/:id/submit | decide | send | revise | reject | accept
+ * POST /api/gifts/quotations/:id/submit | decide | send | revise | reject | accept | print
  * - submit: draft → pending approval in stages, or approved when no stage is needed
  * - decide: { approve, reason } — by whoever the waiting stage is for
+ * - print: { showVat } — prices on the PDF with or without VAT
  * - send, revise (new version), reject { reason } (customer said no), accept { customerPoNo, … } → sales order
  */
 export const POST = apiHandler("gifts:view", async (request, { params }: Ctx, actor) => {
@@ -35,6 +38,8 @@ export const POST = apiHandler("gifts:view", async (request, { params }: Ctx, ac
       return ok(await sendQuotation(id, actor));
     case "revise":
       return ok(await reviseQuotation(id, actor), 201);
+    case "print":
+      return ok(await setQuotationPrint(id, await parseJson(request, printSchema)));
     case "reject":
       return ok(await rejectQuotation(id, await parseJson(request, rejectSchema), actor));
     case "accept":

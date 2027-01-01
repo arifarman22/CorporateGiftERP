@@ -9,6 +9,7 @@ export type ApiErrorCode =
   | "TOO_MANY_ATTEMPTS"
   | "PAYLOAD_TOO_LARGE"
   | "UNSUPPORTED_MEDIA_TYPE"
+  | "RATE_UNAVAILABLE"
   | "INTERNAL_ERROR";
 
 export interface ApiErrorBody {

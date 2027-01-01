@@ -10,6 +10,7 @@ import type { Actor } from "@/lib/auth/actor";
 import { DOC, nextDocNo } from "@/lib/doc-no";
 import { lowMarginCount, marginOf, markupOf, num, priceForMargin, priceForMarkup, round2, round4 } from "@/lib/money";
 import { db, transaction, type Tx } from "@/lib/prisma/client";
+import { PO_NOS } from "@/lib/po-numbers";
 import { amount, dateField, optionalDate, optionalText, uuid } from "@/lib/validation";
 import { unitCostOf } from "./inquiries";
 import { assertNewPo, productFor } from "./orders";
@@ -39,7 +40,7 @@ export async function listQuotations() {
   await expireOverdue();
   const rows = await db().giftQuotation.findMany({
     orderBy: [{ date: "desc" }, { no: "desc" }, { revision: "desc" }],
-    include: { customer: { select: { id: true, name: true } }, company: COMPANY_NAME, inquiry: { select: { id: true, no: true } }, items: { select: { qty: true, unitPrice: true, unitCost: true } } },
+    include: { customer: { select: { id: true, name: true } }, company: COMPANY_NAME, inquiry: { select: { id: true, no: true } }, order: { select: { id: true, no: true, customerPoNo: true, purchaseOrders: PO_NOS } }, items: { select: { qty: true, unitPrice: true, unitCost: true } } },
   });
   return rows.map(({ items, ...q }) => ({ ...q, ...quotationTotals({ ...q, items }) }));
 }
@@ -67,7 +68,7 @@ export async function getQuotation(id: string) {
       company: COMPANY_PRINT,
       inquiry: { select: { id: true, no: true, contactPerson: true, occasion: true } },
       items: { orderBy: { lineNo: "asc" } },
-      order: { select: { id: true, no: true } },
+      order: { select: { id: true, no: true, customerPoNo: true } },
     },
   });
   if (!q) throw notFound("Quotation");
@@ -88,7 +89,8 @@ export async function getQuotation(id: string) {
 }
 
 export const newQuotationSchema = z.object({
-  pricingMethod: z.enum(["MARGIN", "MARKUP"]).default("MARGIN"),
+  /** Left out: as in Settings. */
+  pricingMethod: z.enum(["MARGIN", "MARKUP"]).optional(),
   pct: z.coerce.number().min(0).max(1000).optional(),
 });
 
@@ -106,12 +108,14 @@ export async function createQuotationFromInquiry(inquiryId: string, input: z.inf
   if (!inquiry) throw notFound("Inquiry");
   if (inquiry.status === "WON" || inquiry.status === "LOST") throw badRequest("This inquiry is closed.");
   const pct = input.pct ?? settings.defaultMarginPct;
+  const pricingMethod = input.pricingMethod ?? settings.defaultPricingMethod;
+  if (pricingMethod === "MARGIN" && pct >= 100) throw badRequest("A margin is a part of the selling price and must be under 100%. Use markup for more.");
   const samplePrice = inquiry.samples.reduce((t, s) => t + num(s.cost), 0);
   const goodsCost = inquiry.items.reduce((t, i) => t + num(i.qty) * unitCostOf(i), 0);
   const items = inquiry.items.map((item) => {
     const sampleCost = goodsCost > 0 ? round4((samplePrice * unitCostOf(item)) / goodsCost) : 0;
     const unitCost = round4(unitCostOf(item) + sampleCost);
-    const unitPrice = input.pricingMethod === "MARGIN" ? priceForMargin(unitCost, pct) : priceForMarkup(unitCost, pct);
+    const unitPrice = pricingMethod === "MARGIN" ? priceForMargin(unitCost, pct) : priceForMarkup(unitCost, pct);
     return { lineNo: item.lineNo, inquiryItemId: item.id, productId: item.productId, description: item.description, details: [item.specifications, item.brandingNotes].filter(Boolean).join("\n") || null, qty: item.qty, sampleCost, ...priced(unitCost, unitPrice) };
   });
   const uncosted = inquiry.items.filter((_, i) => items[i].unitCost <= 0).map((i) => i.description);
@@ -126,7 +130,7 @@ export async function createQuotationFromInquiry(inquiryId: string, input: z.inf
         companyId: inquiry.companyId,
         date,
         validUntil: new Date(date.getTime() + settings.quotationValidityDays * 86_400_000),
-        pricingMethod: input.pricingMethod,
+        pricingMethod,
         vatPct: settings.defaultVatPct,
         aitPct: settings.aitPct,
         terms: settings.defaultTerms,
@@ -145,6 +149,7 @@ export const quotationUpdateSchema = z.object({
   discount: amount.default(0),
   vatPct: z.coerce.number().min(0).max(100).default(0),
   aitPct: z.coerce.number().min(0).max(99).optional(),
+  showVat: z.boolean().optional(),
   terms: optionalText,
   paymentTerms: optionalText,
   notes: optionalText,
@@ -168,6 +173,15 @@ export async function updateQuotation(id: string, input: z.infer<typeof quotatio
     const { items: _items, ...header } = input;
     return tx.giftQuotation.update({ where: { id }, data: header });
   });
+}
+
+export const printSchema = z.object({ showVat: z.boolean() });
+
+/** With or without VAT on the PDF. The agreed prices stay the same, so it can change at any time. */
+export async function setQuotationPrint(id: string, input: z.infer<typeof printSchema>) {
+  const { count } = await db().giftQuotation.updateMany({ where: { id }, data: input });
+  if (!count) throw notFound("Quotation");
+  return { id, ...input };
 }
 
 /** Draft → Pending approval in the stages from Settings that apply to its margin, or → Approved when there are none. */

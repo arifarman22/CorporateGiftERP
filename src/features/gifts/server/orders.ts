@@ -5,7 +5,7 @@ import { overheadShares } from "@/features/finance/order-results";
 import { applyOrderAdvances, createReceipt, LIVE_REFUNDS, PAYMENT_METHODS, unusedOf } from "@/features/finance/server";
 import { COMPANY_NAME, COMPANY_PRINT, companyIdFor } from "@/features/masters/companies";
 import { notify } from "@/features/notifications/server";
-import { createPurchaseOrderTx } from "@/features/purchase/server";
+import { createPurchaseOrderTx, poTermsSchema } from "@/features/purchase/server";
 import { ACC, moneyAccount, post, reverse } from "@/lib/accounting";
 import { AppError, badRequest, notFound } from "@/lib/api/errors";
 import { recordApproval } from "@/lib/approvals";
@@ -13,8 +13,11 @@ import { quotationStagesFor } from "@/lib/approval-levels";
 import type { Actor } from "@/lib/auth/actor";
 import { costType, costTypeLabel, isStocked } from "@/lib/cost-types";
 import { DOC, nextDocNo, nextMasterCode } from "@/lib/doc-no";
+import { type ImportCosts, importCostLines, supplierPrice } from "@/lib/import-costs";
 import { discountLeft, invoiceDiscount, lowMarginCount, marginOf, num, round2, round4 } from "@/lib/money";
+import { poTotals } from "@/lib/po-total";
 import { assertReleased } from "@/lib/order-release";
+import { PO_NOS } from "@/lib/po-numbers";
 import { can } from "@/lib/permissions";
 import { db, transaction, type Tx } from "@/lib/prisma/client";
 import { lockStock, releaseOrderReservations, reserve, stockBalance, reservedQty, stockIn, stockOut } from "@/lib/stock";
@@ -29,7 +32,7 @@ const ORDER_INCLUDE = {
     orderBy: { lineNo: "asc" as const },
     include: {
       poItems: { select: { qty: true, unitCost: true, po: { select: { status: true, supplierId: true } }, receiptItems: { select: { qty: true, unitCost: true } } } },
-      deliveryItems: { select: { qty: true, unitCost: true } },
+      deliveryItems: { select: { qty: true, freeQty: true, unitCost: true } },
       invoiceItems: { select: { qty: true, amount: true, invoice: { select: { status: true, subtotal: true, discount: true } } } },
       creditNoteItems: { select: { qty: true, amount: true, returnedQty: true, unitCost: true } },
       reservations: { select: { qty: true, warehouseId: true, warehouse: { select: { name: true } } } },
@@ -37,7 +40,7 @@ const ORDER_INCLUDE = {
   },
   purchaseOrders: { orderBy: { createdAt: "asc" as const }, include: { supplier: { select: { id: true, name: true } }, items: { select: { qty: true, unitCost: true } }, receipts: { select: { items: { select: { qty: true, unitCost: true } } } }, payments: { select: { amount: true } } } },
   expenses: { orderBy: { date: "asc" as const }, include: { supplier: { select: { name: true } }, account: { select: { name: true } }, orderItem: { select: { description: true } }, product: { select: { name: true, unit: true } }, warehouse: { select: { name: true } } } },
-  deliveries: { orderBy: { date: "asc" as const }, include: { warehouse: { select: { name: true } }, items: { select: { qty: true } } } },
+  deliveries: { orderBy: { date: "asc" as const }, include: { warehouse: { select: { name: true } }, items: { select: { qty: true, freeQty: true } } } },
   invoices: { orderBy: { date: "asc" as const }, include: { allocations: { select: { amount: true } }, creditNotes: { select: { total: true } } } },
   creditNotes: { orderBy: { date: "asc" as const }, include: { invoice: { select: { no: true } } } },
   advances: { orderBy: { date: "asc" as const }, select: { id: true, no: true, date: true, amount: true, method: true, reference: true, account: { select: { name: true } }, allocations: { select: { amount: true } }, refunds: LIVE_REFUNDS } },
@@ -50,6 +53,9 @@ function loadOrder(id: string, client: Tx = db()) {
   return client.giftOrder.findUnique({ where: { id }, include: ORDER_INCLUDE });
 }
 
+/** Delivered pieces that count for the order: without the free extra ones. */
+const paidQty = (rows: { qty: unknown; freeQty: unknown }[]) => rows.reduce((t, d) => t + num(d.qty) - num(d.freeQty), 0);
+
 /** Blueprint §05 quantity integrity: every quantity of a line, kept apart. */
 export function progressOf(item: LoadedItem) {
   const live = item.poItems.filter((p) => p.po.status !== "CANCELLED");
@@ -59,7 +65,9 @@ export function progressOf(item: LoadedItem) {
     purchasedQty: round4(sumQty(live)),
     receivedQty: round4(item.poItems.reduce((t, p) => t + sumQty(p.receiptItems), 0)),
     reservedQty: round4(sumQty(item.reservations)),
-    deliveredQty: round4(sumQty(item.deliveryItems)),
+    /** Of what was ordered. Extra pieces given free are apart. */
+    deliveredQty: round4(paidQty(item.deliveryItems)),
+    freeQty: round4(item.deliveryItems.reduce((t, d) => t + num(d.freeQty), 0)),
     invoicedQty: round4(sumQty(item.invoiceItems.filter((i) => i.invoice.status !== "CANCELLED"))),
     returnedQty: round4(item.creditNoteItems.reduce((t, c) => t + num(c.returnedQty), 0)),
   };
@@ -205,7 +213,7 @@ async function lineQuantities(tx: Tx, orderId: string) {
   const rows = await tx.$queryRaw<{ id: string; unitPrice: unknown; ordered: unknown; purchased: unknown; delivered: unknown; invoiced: unknown }[]>`
     SELECT i."id", i."unitPrice", i."qty" AS ordered,
       (SELECT COALESCE(SUM(p."qty"), 0) FROM "PurchaseOrderItem" p JOIN "PurchaseOrder" po ON po."id" = p."poId" WHERE p."giftOrderItemId" = i."id" AND po."status" <> 'CANCELLED') AS purchased,
-      (SELECT COALESCE(SUM(d."qty"), 0) FROM "GiftDeliveryItem" d WHERE d."orderItemId" = i."id") AS delivered,
+      (SELECT COALESCE(SUM(d."qty" - d."freeQty"), 0) FROM "GiftDeliveryItem" d WHERE d."orderItemId" = i."id") AS delivered,
       (SELECT COALESCE(SUM(v."qty"), 0) FROM "GiftInvoiceItem" v JOIN "GiftInvoice" inv ON inv."id" = v."invoiceId" WHERE v."orderItemId" = i."id" AND inv."status" <> 'CANCELLED') AS invoiced
     FROM "GiftOrderItem" i WHERE i."orderId" = ${orderId} ORDER BY i."lineNo"`;
   return rows.map((r) => ({ id: r.id, unitPrice: num(r.unitPrice), orderedQty: num(r.ordered), purchasedQty: round4(num(r.purchased)), deliveredQty: round4(num(r.delivered)), invoicedQty: round4(num(r.invoiced)) }));
@@ -332,6 +340,28 @@ export async function soldItems(filter: { from: Date; to: Date; customerId?: str
   return [...rows.values()].map((r) => ({ ...r, product: byId.get(r.productId)! }));
 }
 
+/**
+ * The import costs the price of the order was made with, and what was recorded of each so far. The
+ * purchase order holds only the supplier's price, so these are paid and recorded as order costs.
+ */
+function importPlanOf(order: LoadedOrder, plan: Map<string, { unitPrice: unknown; exchangeRate: unknown; importCosts: unknown; allocatedQty: unknown }[]>) {
+  const rows = new Map<string, { label: string; type: string; planned: number }>();
+  for (const item of order.items) {
+    const offers = plan.get(item.productId) ?? [];
+    const chosen = offers.reduce((t, o) => t + num(o.allocatedQty), 0);
+    for (const o of offers) {
+      // The customer may have ordered another quantity than was asked for.
+      const qty = chosen > 0 ? (num(item.qty) * num(o.allocatedQty)) / chosen : num(item.qty);
+      for (const line of importCostLines(o.importCosts as ImportCosts | null, supplierPrice(o))) {
+        const row = rows.get(line.id) ?? { label: line.label, type: line.expense, planned: 0 };
+        rows.set(line.id, { ...row, planned: row.planned + qty * line.perUnit });
+      }
+    }
+  }
+  const recorded = (type: string) => round2(order.expenses.filter((e) => !e.cancelledAt && e.type === type).reduce((t, e) => t + num(e.amount), 0));
+  return [...rows].map(([id, r]) => ({ id, ...r, planned: round2(r.planned), recorded: recorded(r.type) }));
+}
+
 export async function getOrder(id: string) {
   const order = await loadOrder(id);
   if (!order) throw notFound("Order");
@@ -346,7 +376,7 @@ export async function getOrder(id: string) {
   const sourced = order.inquiryId
     ? await db().giftInquiryItem.findMany({
         where: { inquiryId: order.inquiryId },
-        select: { productId: true, offers: { where: { isSelected: true }, select: { supplierId: true, unitPrice: true, exchangeRate: true, allocatedQty: true, supplier: { select: { name: true } } } } },
+        select: { productId: true, offers: { where: { isSelected: true }, select: { supplierId: true, unitPrice: true, exchangeRate: true, importCosts: true, allocatedQty: true, supplier: { select: { name: true } } } } },
       })
     : [];
   const plan = new Map(sourced.filter((s) => s.productId).map((s) => [s.productId!, s.offers]));
@@ -354,26 +384,29 @@ export async function getOrder(id: string) {
     ...order,
     creditDays: order.creditDays ?? order.customer.creditDays,
     items: order.items.map((item) => {
-      const { poItems: _p, deliveryItems: _d, invoiceItems: _i, creditNoteItems: _c, ...rest } = item;
+      const { poItems: _p, deliveryItems, invoiceItems: _i, creditNoteItems: _c, ...rest } = item;
       return {
         ...rest,
         ...progressOf(item),
+        /** What the free extra pieces cost us. */
+        freeCost: round2(deliveryItems.reduce((t, d) => t + num(d.freeQty) * num(d.unitCost), 0)),
         sourcing: (plan.get(item.productId) ?? []).map((o) => ({
           supplierId: o.supplierId,
           supplierName: o.supplier.name,
-          unitCost: round4(num(o.unitPrice) * num(o.exchangeRate)),
+          unitCost: supplierPrice(o),
           qty: o.allocatedQty === null ? num(item.qty) : num(o.allocatedQty),
         })),
       };
     }),
+    importPlan: importPlanOf(order, plan),
     purchaseOrders: order.purchaseOrders.map(({ items, receipts, payments, ...po }) => {
       const value = (rows: { qty: unknown; unitCost: unknown }[]) => round2(rows.reduce((t, i) => t + num(i.qty) * num(i.unitCost), 0));
       const received = value(receipts.flatMap((r) => r.items));
       const paid = round2(payments.reduce((t, p) => t + num(p.amount), 0));
       // Below zero: paid ahead of the goods.
-      return { ...po, total: value(items), received, paid, due: round2(received - paid) };
+      return { ...po, total: poTotals({ ...po, items }).grand, received, paid, due: round2(received - paid) };
     }),
-    deliveries: order.deliveries.map(({ items, ...d }) => ({ ...d, qty: items.reduce((t, i) => t + num(i.qty), 0), proofs: proofsOf.get(d.id) ?? 0 })),
+    deliveries: order.deliveries.map(({ items, ...d }) => ({ ...d, qty: items.reduce((t, i) => t + num(i.qty), 0), freeQty: items.reduce((t, i) => t + num(i.freeQty), 0), proofs: proofsOf.get(d.id) ?? 0 })),
     advances: order.advances.map(({ allocations, refunds, ...r }) => {
       const applied = round2(allocations.reduce((t, a) => t + num(a.amount), 0));
       return { ...r, applied, unapplied: unusedOf({ ...r, allocations, refunds }) };
@@ -541,7 +574,7 @@ async function draftPurchases(tx: Tx, orderId: string, actor: Actor) {
       const qty = offer.allocatedQty === null ? toBuy : Math.min(toBuy, num(offer.allocatedQty));
       if (qty <= 0) continue;
       toBuy = round4(toBuy - qty);
-      bySupplier.set(offer.supplierId, [...(bySupplier.get(offer.supplierId) ?? []), { orderItemId: item.id, qty, unitCost: round4(num(offer.unitPrice) * num(offer.exchangeRate)) }]);
+      bySupplier.set(offer.supplierId, [...(bySupplier.get(offer.supplierId) ?? []), { orderItemId: item.id, qty, unitCost: supplierPrice(offer) }]);
     }
   }
   const drafted = [];
@@ -600,7 +633,7 @@ export function setOrderStatus(id: string, input: z.infer<typeof orderStatusSche
       if (!input.reason) throw badRequest("Give the reason for cancelling.");
       const started = order.items.some((i) => {
         const p = progressOf(i);
-        return p.receivedQty > 0 || p.deliveredQty > 0 || p.invoicedQty > 0;
+        return p.receivedQty > 0 || p.deliveredQty > 0 || p.freeQty > 0 || p.invoicedQty > 0;
       });
       if (started) throw badRequest("Goods were received, delivered or billed on this order; it cannot be cancelled. Close it instead.");
       const openPos = order.purchaseOrders.filter((p) => p.status === "ORDERED" || p.status === "PENDING_APPROVAL");
@@ -645,6 +678,8 @@ export const orderPoSchema = z.object({
   expectedDate: optionalDate,
   notes: optionalText,
   items: z.array(z.object({ orderItemId: uuid, qty: z.coerce.number().min(0), unitCost: z.coerce.number().min(0) })).min(1),
+  /** VAT, discount, transport and the conditions on the paper. */
+  terms: poTermsSchema.optional(),
 });
 
 /** One supplier PO for some lines of the order (an order can use many suppliers). */
@@ -662,6 +697,7 @@ async function orderPurchaseTx(tx: Tx, orderId: string, input: z.infer<typeof or
   const po = await createPurchaseOrderTx(
     tx,
     {
+      ...input.terms,
       supplierId: input.supplierId,
       date: input.date,
       expectedDate: input.expectedDate,
@@ -689,14 +725,14 @@ export const reserveSchema = z.object({
 /** Reserve free stock for order lines (or release with a negative quantity). */
 export function reserveForOrder(orderId: string, input: z.infer<typeof reserveSchema>) {
   return transaction(async (tx) => {
-    const order = await tx.giftOrder.findUnique({ where: { id: orderId }, include: { items: { include: { deliveryItems: { select: { qty: true } }, reservations: { select: { qty: true } } } } } });
+    const order = await tx.giftOrder.findUnique({ where: { id: orderId }, include: { items: { include: { deliveryItems: { select: { qty: true, freeQty: true } }, reservations: { select: { qty: true } } } } } });
     if (!order) throw notFound("Order");
     if (!isOpen(order.status)) throw badRequest("This order is closed.");
     assertReleased(order);
     for (const line of input.items.filter((l) => l.qty !== 0)) {
       const item = order.items.find((i) => i.id === line.orderItemId);
       if (!item) throw badRequest("A line does not belong to this order.");
-      const need = num(item.qty) - item.deliveryItems.reduce((t, d) => t + num(d.qty), 0) - item.reservations.reduce((t, r) => t + num(r.qty), 0);
+      const need = num(item.qty) - paidQty(item.deliveryItems) - item.reservations.reduce((t, r) => t + num(r.qty), 0);
       if (line.qty > need + 1e-9) throw badRequest(`"${item.description}": only ${round4(Math.max(0, need))} more is needed.`);
       await reserve(tx, { orderItemId: item.id, productId: item.productId, warehouseId: input.warehouseId, qty: line.qty, label: item.description });
     }
@@ -832,11 +868,13 @@ export const deliverySchema = z.object({
   vehicleNo: optionalText,
   podRef: optionalText,
   notes: optionalText,
-  items: z.array(z.object({ orderItemId: uuid, qty: z.coerce.number().min(0) })).min(1),
+  /** `freeQty`: extra pieces on top, as a gift to the customer. */
+  items: z.array(z.object({ orderItemId: uuid, qty: z.coerce.number().min(0), freeQty: z.coerce.number().min(0).default(0) })).min(1),
 });
 
 /**
- * Partial or full delivery. Uses the line's own reservation first, then free stock. Goods
+ * Partial or full delivery, with extra pieces given free where wanted: they leave the stock and
+ * their cost is on the order, but they are never billed. Uses the line's own reservation first, then free stock. Goods
  * leave at the warehouse's weighted-average cost, as every stock issue does. Dr Cost of goods sold, Cr Inventory.
  * With automatic invoices on (Settings), what is delivered and not billed yet is invoiced at once.
  */
@@ -849,7 +887,7 @@ export function createDelivery(orderId: string, input: z.infer<typeof deliverySc
         customer: { select: { name: true } },
         items: {
           include: {
-            deliveryItems: { select: { qty: true } },
+            deliveryItems: { select: { qty: true, freeQty: true } },
             reservations: { where: { warehouseId: input.warehouseId }, select: { qty: true } },
           },
         },
@@ -858,7 +896,7 @@ export function createDelivery(orderId: string, input: z.infer<typeof deliverySc
     if (!order) throw notFound("Order");
     if (!isOpen(order.status)) throw badRequest("This order is closed.");
     assertReleased(order);
-    const lines = input.items.filter((l) => l.qty > 0);
+    const lines = input.items.filter((l) => l.qty > 0 || l.freeQty > 0);
     if (lines.length === 0) throw badRequest("Enter the quantity to deliver.");
     const no = await nextDocNo(tx, DOC.DELIVERY, input.date);
     const { items: _items, ...header } = input;
@@ -867,13 +905,14 @@ export function createDelivery(orderId: string, input: z.infer<typeof deliverySc
     for (const line of lines) {
       const item = order.items.find((i) => i.id === line.orderItemId);
       if (!item) throw badRequest("A line does not belong to this order.");
-      const open = num(item.qty) - item.deliveryItems.reduce((t, d) => t + num(d.qty), 0);
-      if (line.qty > open + 1e-9) throw badRequest(`"${item.description}": only ${round4(open)} left to deliver.`);
+      const open = num(item.qty) - paidQty(item.deliveryItems);
+      if (line.qty > open + 1e-9) throw badRequest(`"${item.description}": only ${round4(open)} left to deliver. Give more as free extra.`);
+      const qty = round4(line.qty + line.freeQty);
       const unitCost = await stockOut(tx, {
         date: input.date,
         productId: item.productId,
         warehouseId: input.warehouseId,
-        qty: line.qty,
+        qty,
         business: "CORPORATE_GIFTS",
         sourceType: "GIFT_DELIVERY",
         sourceId: delivery.id,
@@ -882,9 +921,9 @@ export function createDelivery(orderId: string, input: z.infer<typeof deliverySc
         forOrderItemId: item.id,
       });
       const held = item.reservations.reduce((t, r) => t + num(r.qty), 0);
-      if (held > 0) await reserve(tx, { orderItemId: item.id, productId: item.productId, warehouseId: input.warehouseId, qty: -Math.min(held, line.qty), label: item.description });
-      await tx.giftDeliveryItem.create({ data: { deliveryId: delivery.id, orderItemId: item.id, qty: line.qty, unitCost } });
-      cogs += line.qty * unitCost;
+      if (held > 0) await reserve(tx, { orderItemId: item.id, productId: item.productId, warehouseId: input.warehouseId, qty: -Math.min(held, qty), label: item.description });
+      await tx.giftDeliveryItem.create({ data: { deliveryId: delivery.id, orderItemId: item.id, qty, freeQty: line.freeQty, unitCost } });
+      cogs += qty * unitCost;
     }
     await post(tx, {
       date: input.date,
@@ -931,7 +970,7 @@ export async function getDelivery(id: string) {
 export function listDeliveries() {
   return db().giftDelivery.findMany({
     orderBy: { createdAt: "desc" },
-    include: { order: { select: { id: true, no: true, company: COMPANY_NAME, customer: { select: { name: true } } } }, warehouse: { select: { name: true } }, items: { select: { qty: true } } },
+    include: { order: { select: { id: true, no: true, customerPoNo: true, purchaseOrders: PO_NOS, company: COMPANY_NAME, customer: { select: { name: true } } } }, warehouse: { select: { name: true } }, items: { select: { qty: true } } },
   });
 }
 

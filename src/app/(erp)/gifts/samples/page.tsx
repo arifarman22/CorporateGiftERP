@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { date, ListPage, money, Num, qty, Status } from "@/components/erp/kit";
+import { date, ListPage, money, Num, PoCell, qty, Status } from "@/components/erp/kit";
+import { type OrderPos, poNumbers } from "@/lib/po-numbers";
 
 interface Row {
   id: string;
@@ -13,7 +14,7 @@ interface Row {
   requestedAt: string;
   customerFeedback: string | null;
   supplier: { name: string } | null;
-  inquiry: { id: string; no: string; customer?: { name: string } };
+  inquiry: { id: string; no: string; orders: OrderPos[]; customer?: { name: string } };
 }
 
 export default function SamplesPage() {
@@ -25,10 +26,12 @@ export default function SamplesPage() {
       rowHref={(r) => `/gifts/inquiries/${r.inquiry.id}`}
       rowLabel={(r) => r.no}
       searchText={(r) => `${r.no} ${r.description} ${r.inquiry.no} ${r.inquiry.customer?.name ?? ""} ${r.supplier?.name ?? ""} ${r.status}`}
+      poOf={(r) => r.inquiry.orders.flatMap(poNumbers)}
       columns={[
         { id: "no", header: "Sample", cell: (r) => <span className="font-mono text-xs font-semibold">{r.no}</span>, sortValue: (r) => r.no },
         { id: "desc", header: "Description", cell: (r) => <span className="flex flex-col"><span>{r.description}</span><span className="text-xs text-ink-faint">{r.inquiry.customer?.name}</span></span>, sortValue: (r) => r.description },
         { id: "inquiry", header: "Inquiry", cell: (r) => <Link href={`/gifts/inquiries/${r.inquiry.id}`} className="font-mono text-xs text-accent-strong hover:underline">{r.inquiry.no}</Link>, hideBelow: "md" },
+        { id: "po", header: "PO number", cell: (r) => <PoCell pos={r.inquiry.orders.flatMap(poNumbers)} />, sortValue: (r) => r.inquiry.orders.flatMap(poNumbers)[0] ?? "", hideBelow: "md" },
         { id: "supplier", header: "Supplier", cell: (r) => r.supplier?.name ?? "—", hideBelow: "lg" },
         { id: "requested", header: "Requested", cell: (r) => date(r.requestedAt), sortValue: (r) => r.requestedAt, hideBelow: "md" },
         { id: "qty", header: "Qty", cell: (r) => <Num>{qty(r.qty)}</Num>, className: "text-right", hideBelow: "lg" },

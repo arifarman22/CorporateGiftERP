@@ -23,6 +23,12 @@ export function useCompany() {
 }
 
 /**
+ * Margins on every page of the paper, with the page number at the bottom. The empty boxes keep the
+ * browser from printing its own address and date there. Other pages print without margins (globals.css).
+ */
+export const PageMargins = () => <style>{`@page { margin: 9mm 9mm 14mm; @top-left { content: "" } @top-center { content: "" } @top-right { content: "" } @bottom-left { content: "" } @bottom-center { content: "" } @bottom-right { content: "Page No: " counter(page) "/" counter(pages); font: 11px Arial, sans-serif; vertical-align: top } }`}</style>;
+
+/**
  * Customer-facing document (quotation, challan, invoice, PO). Hidden on screen and printed
  * instead of the page (Print → Save as PDF gives the PDF).
  */
@@ -50,6 +56,7 @@ export function PrintDoc({
   const company = own ?? main;
   return (
     <div className="hidden bg-white text-[12px] text-black print:block">
+      <PageMargins />
       <header className="flex items-start justify-between border-b-2 border-[#12468a] pb-3">
         <div>
           <p className="flex items-center gap-2 text-xl font-bold text-[#0b2b5c]">

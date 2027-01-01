@@ -19,7 +19,7 @@ interface PrintedQuotation {
   company: PrintCompany;
   customer: { name: string; billingAddress: string | null };
   items: { id: string; lineNo: number; description: string; details: string | null; photo: string | null; qty: number; unitPrice: number }[];
-  totals: { total: number };
+  totals: { net: number; total: number };
 }
 
 const bdt = (v: number) => v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -44,27 +44,29 @@ function LongDate({ value }: { value: string }) {
 }
 
 /**
- * What the customer sees, VAT included in every price. The rounded unit price times the quantity
+ * What the customer sees, with the VAT in every price or without it. The rounded unit price times the quantity
  * is the line total, so the lines add up; what is left to the agreed total is the discount.
  */
-function printedPrices(q: PrintedQuotation) {
+function printedPrices(q: PrintedQuotation, vatPct: number, agreed: number) {
   const lines = q.items.map((i) => {
-    const total = round2(round2(i.unitPrice * i.qty) * (1 + q.vatPct / 100));
+    const total = round2(round2(i.unitPrice * i.qty) * (1 + vatPct / 100));
     return { ...i, total, unit: i.qty ? round2(total / i.qty) : 0 };
   });
   const sum = round2(lines.reduce((t, l) => t + l.total, 0));
-  return { lines, sum, less: round2(sum - q.totals.total) };
+  return { lines, sum, less: round2(sum - agreed) };
 }
 
 /** Quotation on the letterhead of its company: hidden on screen, printed instead of the page. */
-export function QuotationPrint({ q }: { q: PrintedQuotation }) {
+export function QuotationPrint({ q, showVat }: { q: PrintedQuotation; showVat: boolean }) {
   const { company } = q;
   // The drawn letterhead is that of the main company; the others have their logo, or just their name.
   const letterhead = company.logoUrl ?? (company.isDefault ? "/brand/letterhead.svg" : null);
-  const { lines, sum, less } = printedPrices(q);
+  const total = showVat ? q.totals.total : q.totals.net;
+  const { lines, sum, less } = printedPrices(q, showVat ? q.vatPct : 0, total);
   const days = q.validUntil ? Math.round((Date.parse(q.validUntil) - Date.parse(q.date)) / 86_400_000) : null;
   const terms = (q.terms ?? "").replaceAll("{days}", days === null ? "15" : String(days)).replaceAll("{company}", company.name).split("\n").map((l) => l.trim().replace(/^\d+[.)]\s*/, "")).filter(Boolean);
-  const taxes = [q.vatPct > 0 && "VAT", q.aitPct > 0 && "AIT"].filter(Boolean).join(" & ");
+  const taxes = [showVat && q.vatPct > 0 && "VAT", q.aitPct > 0 && "AIT"].filter(Boolean).join(" & ");
+  const note = [taxes && `The Price is Included ${taxes}`, !showVat && "The Price is Excluding VAT"].filter(Boolean).join(". ");
   const address = (company.registeredAddress ?? company.address ?? "").split("\n").filter(Boolean);
   return (
     <div className="quotation-print hidden min-h-[297mm] flex-col bg-white pt-[7mm] pb-[9mm] font-[Calibri,Carlito,Arial,sans-serif] text-[14px] leading-[1.35] text-black [print-color-adjust:exact] print:flex">
@@ -99,7 +101,7 @@ export function QuotationPrint({ q }: { q: PrintedQuotation }) {
               {HEAD.map(([label, width]) => (
                 <th key={label} className={cn(cell, width)}>{label}</th>
               ))}
-              <th className={cn(cell, "w-[21mm]")}>Unit Price{q.vatPct > 0 && " (VAT Included)"}</th>
+              <th className={cn(cell, "w-[21mm]")}>Unit Price{showVat ? q.vatPct > 0 && " (VAT Included)" : " (Excluding VAT)"}</th>
               <th className={cn(cell, "w-[27mm]")}>Total</th>
             </tr>
           </thead>
@@ -124,14 +126,14 @@ export function QuotationPrint({ q }: { q: PrintedQuotation }) {
                 <SumRow label={less > 0 ? "Discount" : "Rounding"} value={-less} />
               </>
             )}
-            <SumRow label="Grand Total" value={q.totals.total} />
+            <SumRow label="Grand Total" value={total} />
             <tr className="break-inside-avoid text-center">
-              <td colSpan={7} className={cell}>Amount (in words): {takaInWords(q.totals.total)}</td>
+              <td colSpan={7} className={cell}>Amount (in words): {takaInWords(total)}</td>
             </tr>
-            {taxes && (
+            {note && (
               <tr className="break-inside-avoid text-center">
                 <td colSpan={7} className={cell}>
-                  <span className="text-[#ff0000]">Note:</span> The Price is Included {taxes}
+                  <span className="text-[#ff0000]">Note:</span> {note}
                 </td>
               </tr>
             )}

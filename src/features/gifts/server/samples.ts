@@ -3,6 +3,7 @@ import { ACC, moneyAccount, post } from "@/lib/accounting";
 import { badRequest, notFound } from "@/lib/api/errors";
 import { DOC, nextDocNo } from "@/lib/doc-no";
 import { num } from "@/lib/money";
+import { ORDER_POS } from "@/lib/po-numbers";
 import { db, transaction } from "@/lib/prisma/client";
 import { amount, dateField, optionalText, optionalUuid, positiveQty, requiredText, uuid } from "@/lib/validation";
 
@@ -26,7 +27,7 @@ export const sampleSchema = z
 export function listSamples() {
   return db().giftSample.findMany({
     orderBy: { createdAt: "desc" },
-    include: { supplier: { select: { id: true, name: true } }, inquiry: { select: { id: true, no: true, customer: { select: { id: true, name: true } } } } },
+    include: { supplier: { select: { id: true, name: true } }, inquiry: { select: { id: true, no: true, orders: ORDER_POS, customer: { select: { id: true, name: true } } } } },
   });
 }
 

@@ -1,3 +1,4 @@
+import { orderChoices, orderReport } from "@/features/gifts/server/order-report";
 import { orderResults } from "@/features/finance/order-results";
 import { accountLedger, balanceSheet, cashFlow, payableAging, profitAndLoss, receivableAging, trialBalance } from "@/features/finance/server";
 import { badRequest, notFound } from "@/lib/api/errors";
@@ -13,8 +14,9 @@ type Ctx = { params: Promise<{ report: string }> };
  * trial-balance, profit-loss, balance-sheet, cash-flow, receivables, payables,
  * ledger (&accountId=&partyId=); all of them also for one of our companies (&companyId=, "none" =
  * what is common to all of them)
+ * orders (the list to choose from) and order (&orderId=): one order from the inquiry to its closing
  */
-export const GET = apiHandler("finance:view", async (request, { params }: Ctx) => {
+export const GET = apiHandler("finance:view", async (request, { params }: Ctx, actor) => {
   const url = new URL(request.url);
   const period = periodOf(url);
   const asked = url.searchParams.get("business");
@@ -39,6 +41,10 @@ export const GET = apiHandler("finance:view", async (request, { params }: Ctx) =
       if (!accountId) throw badRequest("Choose an account.");
       return ok(await accountLedger(parseId(accountId, "Account"), { ...period, business, companyId }, url.searchParams.get("partyId") || undefined));
     }
+    case "orders":
+      return ok(await orderChoices());
+    case "order":
+      return ok(await orderReport(parseId(url.searchParams.get("orderId") ?? "", "Order"), actor));
     default:
       throw notFound("Report");
   }

@@ -23,7 +23,7 @@ interface Move {
 const SOURCE: Record<string, string> = {
   GOODS_RECEIPT: "Goods receipt",
   GIFT_DELIVERY: "Delivery",
-  CREDIT_NOTE: "Customer return",
+  GIFT_CREDIT_NOTE: "Customer return",
   STOCK_ADJUSTMENT: "Adjustment",
   STOCK_TRANSFER: "Transfer",
   GIFT_EXPENSE: "Packaging on an order",
