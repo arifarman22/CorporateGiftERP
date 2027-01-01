@@ -208,8 +208,10 @@ export async function setInquiryStatus(id: string, input: z.infer<typeof inquiry
 // ─── Sourcing: supplier offers per item (blueprint §03) ──────────────────────
 
 const importCostsSchema = z
-  .object({ qty: positiveQty, lines: z.array(z.object({ id: z.enum(IMPORT_COSTS.map((c) => c.id) as [ImportCostId, ...ImportCostId[]]), value: amount, basis: z.enum(IMPORT_BASES) })).max(IMPORT_COSTS.length) })
-  .transform((c) => ({ ...c, lines: c.lines.filter((l) => l.value > 0) }));
+  .object({ qty: positiveQty, lines: z.array(z.object({ id: z.enum(IMPORT_COSTS.map((c) => c.id) as [ImportCostId, ...ImportCostId[]]), value: amount, basis: z.enum(IMPORT_BASES), usdRate: z.coerce.number().positive("Enter the rate of the USD").optional() })).max(IMPORT_COSTS.length) })
+  // Freight is in USD; every other cost is in BDT.
+  .transform((c) => ({ ...c, lines: c.lines.filter((l) => l.value > 0).map((l) => ({ ...l, usdRate: l.id === "freight" ? l.usdRate : undefined })) }))
+  .refine((c) => c.lines.every((l) => l.id !== "freight" || (l.usdRate && l.basis !== "PERCENT")), "Enter the freight in USD, with the rate of the USD.");
 
 export const offerSchema = z.object({
   supplierId: uuid,

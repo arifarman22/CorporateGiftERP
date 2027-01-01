@@ -3,7 +3,7 @@
 import { AlertTriangle, CheckCircle2, Plus, Scale, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { date, del, LineTable, money, Num, Panel, post, qty, Td, useAction } from "@/components/erp/kit";
-import { CurrencyFields } from "@/components/erp/currency-fields";
+import { CurrencyFields, useDayRate } from "@/components/erp/currency-fields";
 import { options, useLookups } from "@/components/erp/lookups";
 import { WithCreate } from "@/components/erp/quick-create";
 import { Button } from "@/components/ui/button";
@@ -13,7 +13,7 @@ import { FieldGrid } from "@/components/ui/section";
 import { cn } from "@/lib/cn";
 import { COST_FIELDS, unitCost } from "./inquiry-form";
 import { NUMBER, plainNumber, POSITIVE } from "@/lib/form-check";
-import { costsFor, IMPORT_COSTS, type ImportBasis, importCostLines, type ImportCostId, type ImportCosts, landedPrice as landed, supplierPrice } from "@/lib/import-costs";
+import { costsFor, IMPORT_COSTS, type ImportBasis, importCostLines, type ImportCostId, type ImportCosts, isLocalCost, landedPrice as landed, supplierPrice } from "@/lib/import-costs";
 import { SUPPLIER_TYPES, type SupplierType } from "@/lib/supplier-type";
 import { todayIso } from "@/lib/validation";
 
@@ -52,6 +52,15 @@ export interface InquiryItem {
 }
 
 const expired = (o: Offer) => !!o.validUntil && o.validUntil.slice(0, 10) < new Date().toISOString().slice(0, 10);
+
+/** The costs of an offer, one a line; freight with the USD it was typed in. */
+const costText = (o: Offer) =>
+  importCostLines(o.importCosts, supplierPrice(o))
+    .map((l) => {
+      const typed = o.importCosts?.lines.find((c) => c.id === l.id);
+      return `${l.label}: ${money(l.perUnit)}${typed?.usdRate ? ` (${typed.value} USD ${typed.basis === "TOTAL" ? "in total" : "per piece"} @ ${typed.usdRate})` : ""}`;
+    })
+    .join("\n");
 
 /** One inquiry item: specification, cost sheet and supplier comparison (blueprint §03–04). */
 export function SourcingItem({ item, editable, onChange }: { item: InquiryItem; editable: boolean; onChange: () => void }) {
@@ -129,7 +138,7 @@ export function SourcingItem({ item, editable, onChange }: { item: InquiryItem; 
               <Td num className={cn(cheapest !== null && landed(o) === cheapest && !expired(o) && (o.moq ?? 0) <= item.qty && "font-semibold text-success")}>
                 {money(landed(o))}
                 {o.importCost > 0 && (
-                  <span className="block text-xs font-normal whitespace-nowrap text-ink-faint" title={importCostLines(o.importCosts, supplierPrice(o)).map((l) => `${l.label}: ${money(l.perUnit)}`).join("\n")}>
+                  <span className="block text-xs font-normal whitespace-nowrap text-ink-faint" title={costText(o)}>
                     {money(supplierPrice(o))} + costs {money(o.importCost)}
                   </span>
                 )}
@@ -162,61 +171,111 @@ const BASES: { value: ImportBasis; label: string }[] = [
   { value: "UNIT", label: "BDT per piece" },
   { value: "PERCENT", label: "% of the value" },
 ];
+const USD_BASES: typeof BASES = [
+  { value: "UNIT", label: "USD per piece" },
+  { value: "TOTAL", label: "USD in total" },
+];
 
 type ImportDraft = Record<ImportCostId, { value: string; basis: ImportBasis }>;
 
-/** Every cost on top of the supplier's price; the price per piece follows while typing. */
-function OfferCostFields({ imported, draft, qty: shipment, costs, price, onChange, onQty }: { imported: boolean; draft: ImportDraft; qty: string; costs: ImportCosts; price: number; onChange: (d: ImportDraft) => void; onQty: (v: string) => void }) {
+interface OfferCostFieldsProps {
+  imported: boolean;
+  draft: ImportDraft;
+  qty: string;
+  costs: ImportCosts;
+  /** BDT for one piece, as paid to the supplier. */
+  price: number;
+  usd: { rate: string; locked: boolean; hint?: string; error?: string; onChange: (rate: string) => void };
+  onChange: (d: ImportDraft) => void;
+  onQty: (v: string) => void;
+}
+
+/**
+ * Every cost on top of the supplier's price; the price per piece follows while typing. Imported goods
+ * first get their own total (price and import costs), then the other costs are added to it.
+ */
+function OfferCostFields({ imported, draft, qty: shipment, costs, price, usd, onChange, onQty }: OfferCostFieldsProps) {
   const lines = importCostLines(costs, price);
-  const total = lines.reduce((t, l) => t + l.perUnit, 0);
-  const title = imported ? "Import and other costs" : "Other costs";
+  const perUnit = (id: ImportCostId) => lines.find((l) => l.id === id)?.perUnit ?? 0;
+  const sum = (local: boolean) => lines.filter((l) => isLocalCost(l.id) === local).reduce((t, l) => t + l.perUnit, 0);
+  const [importTotal, otherTotal] = [sum(false), sum(true)];
   const cell = "h-9 w-full rounded border border-line-strong bg-surface px-2 text-[13px]";
+  const box = "flex flex-col gap-3 rounded border border-line bg-control/40 p-3 md:col-span-2";
+  const head = ["Cost", "Amount", "Given as", "BDT / piece"];
+  const sumRow = (label: string, value: number, className?: string) => (
+    <tr className={className}>
+      <Td colSpan={3}>{label}</Td>
+      <Td num>{money(value)}</Td>
+    </tr>
+  );
+  const rows = (local: boolean) =>
+    costsFor(imported).filter((c) => isLocalCost(c.id) === local).map((c) => (
+      <tr key={c.id}>
+        <Td className="min-w-40">{c.label}</Td>
+        <Td className="w-32">
+          <input aria-label={`${c.label}, amount`} {...NUMBER} inputMode="decimal" placeholder="0" className={cn(cell, "text-right tabular-nums")} value={draft[c.id].value} onChange={(e) => onChange({ ...draft, [c.id]: { ...draft[c.id], value: e.target.value } })} />
+        </Td>
+        <Td className="w-40">
+          <select aria-label={`${c.label}, given as`} className={cell} value={draft[c.id].basis} onChange={(e) => onChange({ ...draft, [c.id]: { ...draft[c.id], basis: e.target.value as ImportBasis } })}>
+            {(c.id === "freight" ? USD_BASES : BASES).map((b) => (
+              <option key={b.value} value={b.value}>{b.label}</option>
+            ))}
+          </select>
+        </Td>
+        <Td num>{money(perUnit(c.id))}</Td>
+      </tr>
+    ));
+  const pieces = <TextField label={imported ? "Pieces in the shipment" : "Pieces"} required {...POSITIVE} inputMode="decimal" value={shipment} onChange={(e) => onQty(e.target.value)} hint="Totals are shared over them" className="w-44" />;
   return (
-    <section aria-label={title} className="flex flex-col gap-3 rounded border border-line bg-control/40 p-3 md:col-span-2">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h3 className="text-[13px] font-semibold text-ink">{title}</h3>
-          <p className="text-xs text-ink-faint">Leave out what does not apply or is already in the supplier&apos;s price.{imported && " Duty and advance tax are on goods, freight and insurance; VAT is on that and the duty."}</p>
+    <>
+      {imported && (
+        <section aria-label="Import costs" className={box}>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="max-w-sm">
+              <h3 className="text-[13px] font-semibold text-ink">Import costs</h3>
+              <p className="text-xs text-ink-faint">Leave out what does not apply or is already in the supplier&apos;s price. Freight is in USD, the rest in BDT. Duty and advance tax are on goods, freight and insurance; VAT is on that and the duty.</p>
+            </div>
+            <div className="flex flex-wrap gap-3">
+              <TextField label="USD rate to BDT, for freight" required={costs.lines.some((l) => l.id === "freight")} {...POSITIVE} inputMode="decimal" disabled={usd.locked} value={usd.rate} onChange={(e) => usd.onChange(e.target.value)} hint={usd.locked ? "The rate of the offer above" : usd.hint} error={usd.rate ? undefined : usd.error} className="w-52" />
+              {pieces}
+            </div>
+          </div>
+          <LineTable
+            head={head}
+            foot={
+              <>
+                {sumRow("Price of the supplier", price)}
+                {sumRow("Import costs", importTotal)}
+                {sumRow("Total imported cost", price + importTotal, "text-base")}
+              </>
+            }
+          >
+            {rows(false)}
+          </LineTable>
+        </section>
+      )}
+      <section aria-label="Other costs" className={box}>
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h3 className="text-[13px] font-semibold text-ink">Other costs</h3>
+            <p className="text-xs text-ink-faint">{imported ? "Added to the total imported cost. A percentage is of the supplier's price." : "Leave out what does not apply or is already in the supplier's price."}</p>
+          </div>
+          {!imported && pieces}
         </div>
-        <TextField label={imported ? "Pieces in the shipment" : "Pieces"} required {...POSITIVE} inputMode="decimal" value={shipment} onChange={(e) => onQty(e.target.value)} hint="Totals are shared over them" className="w-44" />
-      </div>
-      <LineTable
-        head={["Cost", "Amount", "Given as", "BDT / piece"]}
-        foot={
-          <>
-            <tr>
-              <Td colSpan={3}>Price of the supplier</Td>
-              <Td num>{money(price)}</Td>
-            </tr>
-            <tr>
-              <Td colSpan={3}>{title}</Td>
-              <Td num>{money(total)}</Td>
-            </tr>
-            <tr className="text-base">
-              <Td colSpan={3}>Offer price in our warehouse</Td>
-              <Td num>{money(price + total)}</Td>
-            </tr>
-          </>
-        }
-      >
-        {costsFor(imported).map((c) => (
-          <tr key={c.id}>
-            <Td className="min-w-40">{c.label}</Td>
-            <Td className="w-32">
-              <input aria-label={`${c.label}, amount`} {...NUMBER} inputMode="decimal" placeholder="0" className={cn(cell, "text-right tabular-nums")} value={draft[c.id].value} onChange={(e) => onChange({ ...draft, [c.id]: { ...draft[c.id], value: e.target.value } })} />
-            </Td>
-            <Td className="w-40">
-              <select aria-label={`${c.label}, given as`} className={cell} value={draft[c.id].basis} onChange={(e) => onChange({ ...draft, [c.id]: { ...draft[c.id], basis: e.target.value as ImportBasis } })}>
-                {BASES.map((b) => (
-                  <option key={b.value} value={b.value}>{b.label}</option>
-                ))}
-              </select>
-            </Td>
-            <Td num>{money(lines.find((l) => l.id === c.id)?.perUnit ?? 0)}</Td>
-          </tr>
-        ))}
-      </LineTable>
-    </section>
+        <LineTable
+          head={head}
+          foot={
+            <>
+              {sumRow(imported ? "Total imported cost" : "Price of the supplier", price + importTotal)}
+              {sumRow("Other costs", otherTotal)}
+              {sumRow("Offer price in our warehouse", price + importTotal + otherTotal, "text-base")}
+            </>
+          }
+        >
+          {rows(true)}
+        </LineTable>
+      </section>
+    </>
   );
 }
 
@@ -231,7 +290,12 @@ function OfferDialog({ itemId, itemQty, onClose }: { itemId: string; itemQty: nu
   const suppliers = lookups?.suppliers.filter((s) => !type || s.type === type);
   const imported = (lookups?.suppliers.find((s) => s.id === f.supplierId)?.type ?? type) === "IMPORTED";
   const number = (v: string) => Number(plainNumber(v)) || 0;
-  const costs: ImportCosts = { qty: number(shipment), lines: costsFor(imported).map((c) => ({ id: c.id, value: number(draft[c.id].value), basis: draft[c.id].basis })).filter((l) => l.value > 0) };
+  // Freight is in USD: at the rate of the offer's day, or that of the offer itself when it is in USD too.
+  const inUsd = f.currency === "USD";
+  const [freightRate, setFreightRate] = useState("");
+  const dayRate = useDayRate("USD", f.offerDate, setFreightRate, !imported || inUsd);
+  const usdRate = inUsd ? f.exchangeRate : freightRate;
+  const costs: ImportCosts = { qty: number(shipment), lines: costsFor(imported).map((c) => ({ id: c.id, value: number(draft[c.id].value), basis: draft[c.id].basis, ...(c.id === "freight" && { usdRate: number(usdRate) }) })).filter((l) => l.value > 0) };
   return (
     <Dialog
       open
@@ -260,7 +324,7 @@ function OfferDialog({ itemId, itemQty, onClose }: { itemId: string; itemQty: nu
         <TextField label="Date of the offer" type="date" required max={todayIso()} value={f.offerDate} onChange={(e) => set({ offerDate: e.target.value })} hint="The exchange rate is that of this day" />
         <TextField label="Unit price" required {...NUMBER} inputMode="decimal" value={f.unitPrice} onChange={(e) => set({ unitPrice: e.target.value })} />
         <CurrencyFields currency={f.currency} rate={f.exchangeRate} date={f.offerDate} onChange={set} />
-        <OfferCostFields imported={imported} draft={draft} qty={shipment} costs={costs} price={supplierPrice({ unitPrice: number(f.unitPrice), exchangeRate: number(f.exchangeRate) })} onChange={setDraft} onQty={setShipment} />
+        <OfferCostFields imported={imported} draft={draft} qty={shipment} costs={costs} price={supplierPrice({ unitPrice: number(f.unitPrice), exchangeRate: number(f.exchangeRate) })} usd={{ rate: usdRate, locked: inUsd, ...dayRate, onChange: setFreightRate }} onChange={setDraft} onQty={setShipment} />
         <TextField label="Price from quantity (MOQ)" inputMode="decimal" value={f.moq} onChange={(e) => set({ moq: e.target.value })} />
         <TextField label="Lead time (days)" inputMode="numeric" value={f.leadTimeDays} onChange={(e) => set({ leadTimeDays: e.target.value })} />
         <TextField label="Valid until" type="date" value={f.validUntil} onChange={(e) => set({ validUntil: e.target.value })} />

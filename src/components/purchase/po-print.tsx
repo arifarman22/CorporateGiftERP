@@ -37,8 +37,8 @@ const inLines = (v: string | null) => (v ?? "").trim();
 const cell = "border border-black px-1 py-0.5 align-top";
 const num = `${cell} text-right tabular-nums`;
 
-/** Purchase order in the usual form of the pharmaceutical companies: hidden on screen, printed instead of the page. */
-export function PurchaseOrderPrint({ po }: { po: PrintedPo }) {
+/** Purchase order in the usual form of the pharmaceutical companies: hidden on screen, printed instead of the page. Without VAT, its columns and its amount in the total are left out. */
+export function PurchaseOrderPrint({ po, withVat }: { po: PrintedPo; withVat: boolean }) {
   const { company, supplier } = po;
   const t = poTotals(po);
   const logo = company.logoUrl ?? (company.isDefault ? "/brand/letterhead.svg" : null);
@@ -57,6 +57,7 @@ export function PurchaseOrderPrint({ po }: { po: PrintedPo }) {
     ["Note", po.notes],
     ["Other Condition", po.otherCondition],
     ["Currency", "BDT"],
+    ...(withVat ? [] : [["VAT", "The prices are excluding VAT"] as [string, string]]),
     ["CC", po.cc],
   ];
   const numbers: [string, string][] = [
@@ -65,11 +66,11 @@ export function PurchaseOrderPrint({ po }: { po: PrintedPo }) {
     ["PR No", po.prNo ?? po.giftOrder?.no ?? ""],
     ["PR Date", day(po.prDate ?? (po.prNo ? null : (po.giftOrder?.date ?? null)))],
   ];
-  const sums: [string, number][] = [["Less : Discount", po.discount], ["Transport Chrg", po.transportCharge], ["Grand Total", t.grand]];
+  const sums: [string, number][] = [["Less : Discount", po.discount], ["Transport Chrg", po.transportCharge], ["Grand Total", withVat ? t.grand : round2(t.grand - t.vat)]];
   return (
     <div className="po-print hidden min-h-[268mm] flex-col bg-white font-[Arial,Helvetica,sans-serif] text-[10.5px] leading-[1.45] text-black print:flex">
       <PageMargins />
-      <header className="relative border-b border-black pb-3 text-center text-[11.5px]">
+      <header className="relative min-h-[20mm] border-b border-black pb-3 text-center text-[11.5px]">
         {logo && (
           // eslint-disable-next-line @next/next/no-img-element -- printed at once; the optimizer cannot help an SVG or a private upload
           <img src={logo} alt="" className="absolute top-0 left-0 max-h-[17mm] max-w-[36mm] object-contain object-left-top" />
@@ -133,7 +134,7 @@ export function PurchaseOrderPrint({ po }: { po: PrintedPo }) {
       <table className="mt-3 w-full border-collapse text-[11px]">
         <thead>
           <tr className="text-left">
-            {["SL No.", "Material", "Description", "Spec", "Order Unit", "Pack size", "Quantity", "Unit Price (VAT Excluded)", "Total Price (VAT Excluded)", "VAT Amount", "Total Price (VAT Included)", "Delivery Date"].map((h) => (
+            {["SL No.", "Material", "Description", "Spec", "Order Unit", "Pack size", "Quantity", "Unit Price (VAT Excluded)", "Total Price (VAT Excluded)", ...(withVat ? ["VAT Amount", "Total Price (VAT Included)"] : []), "Delivery Date"].map((h) => (
               <th key={h} className={`${cell} font-bold`}>{h}</th>
             ))}
           </tr>
@@ -150,8 +151,8 @@ export function PurchaseOrderPrint({ po }: { po: PrintedPo }) {
               <td className={num}>{i.qty.toLocaleString("en-US")}</td>
               <td className={num}>{bdt(i.unitCost)}</td>
               <td className={num}>{bdt(i.net)}</td>
-              <td className={num}>{bdt(i.vat)}</td>
-              <td className={num}>{bdt(i.net + i.vat)}</td>
+              {withVat && <td className={num}>{bdt(i.vat)}</td>}
+              {withVat && <td className={num}>{bdt(i.net + i.vat)}</td>}
               <td className={`${cell} text-[10px]`}>{day(po.expectedDate)}</td>
             </tr>
           ))}
@@ -159,14 +160,14 @@ export function PurchaseOrderPrint({ po }: { po: PrintedPo }) {
             <td colSpan={7} />
             <td className="px-1 py-1 text-[10px]">Total</td>
             <td className={num}>{bdt(t.net)}</td>
-            <td className={num}>{bdt(t.vat)}</td>
-            <td className={num}>{bdt(t.withVat)}</td>
+            {withVat && <td className={num}>{bdt(t.vat)}</td>}
+            {withVat && <td className={num}>{bdt(t.withVat)}</td>}
             <td />
           </tr>
           {sums.map(([label, value]) => (
             <tr key={label} className="break-inside-avoid">
               <td colSpan={7} />
-              <td colSpan={3} className="px-1 py-1 text-[10px]">{label}</td>
+              <td colSpan={withVat ? 3 : 1} className="px-1 py-1 text-[10px]">{label}</td>
               <td className={num}>{bdt(value)}</td>
               <td />
             </tr>

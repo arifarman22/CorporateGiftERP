@@ -68,20 +68,22 @@ async function main() {
   assert.deepEqual([(await change({})).code, (await change({ type: "IMPORTED", newNumber: true })).code, (await change({ newNumber: true })).code], ["200009", "20003", "20003"]);
   ok("a supplier keeps the old number until a new one of its series is asked for");
 
-  // ── Offer with import costs: 2 USD × 120 = 240; freight 3,000 / 100 = 30; duty 10% of 270 = 27
+  // ── Offer with import costs: 2 USD × 120 = 240; freight 25 USD × 120 / 100 = 30; duty 10% of 270 = 27
   const inquiry = await inq.createInquiry(inq.inquirySchema.parse({ customerId: customer.id, date: day(-20), items: [{ description: "Steel bottle", qty: 100 }] }), actor);
   const item = (await inq.getInquiry(inquiry.id)).items[0];
-  const importCosts = { qty: 100, lines: [{ id: "freight", value: 3000, basis: "TOTAL" }, { id: "duty", value: 10, basis: "PERCENT" }, { id: "other", value: 0, basis: "TOTAL" }] };
+  const importCosts = { qty: 100, lines: [{ id: "freight", value: 25, basis: "TOTAL", usdRate: 120 }, { id: "duty", value: 10, basis: "PERCENT" }, { id: "other", value: 0, basis: "TOTAL" }] };
   const offer = (supplierId: string, more = {}) => inq.addOffer(item.id, inq.offerSchema.parse({ supplierId, offerDate: day(-19), unitPrice: 2, currency: "USD", exchangeRate: 120, importCosts, ...more }));
   const [chosen, fromLocal] = [await offer(abroad.id), await offer(local.id, { unitPrice: 310, currency: "BDT", exchangeRate: 1 })];
   assert.deepEqual([supplierPrice(chosen), Number(chosen.importCost), landedPrice(chosen), Number(fromLocal.importCost), landedPrice(fromLocal)], [240, 57, 297, 0, 310]);
   ok("freight and duty raise the imported offer from 240 to 297 per piece; a local offer has none");
   // Printing 2,000 / 100 = 20, branding 5, packaging 1% of the price, transport 500 / 100 = 5
-  const extras = { qty: 100, lines: [{ id: "printing", value: 2000, basis: "TOTAL" }, { id: "branding", value: 5, basis: "UNIT" }, { id: "packaging", value: 1, basis: "PERCENT" }, { id: "transport", value: 500, basis: "TOTAL" }, { id: "freight", value: 3000, basis: "TOTAL" }] };
+  const extras = { qty: 100, lines: [{ id: "printing", value: 2000, basis: "TOTAL" }, { id: "branding", value: 5, basis: "UNIT" }, { id: "packaging", value: 1, basis: "PERCENT" }, { id: "transport", value: 500, basis: "TOTAL" }, { id: "freight", value: 0.25, basis: "UNIT", usdRate: 120 }] };
   const [localPlus, abroadPlus] = [await offer(local.id, { unitPrice: 300, currency: "BDT", exchangeRate: 1, importCosts: extras }), await offer(abroad.id, { importCosts: extras })];
   assert.deepEqual([landedPrice(localPlus), landedPrice(abroadPlus)], [333, 302.4]);
-  assert.deepEqual([localPlus, abroadPlus].map((o) => importCostLines(o.importCosts as unknown as ImportCosts, supplierPrice(o)).map((l) => l.expense)), [["PRINTING", "BRANDING", "PACKAGING", "TRANSPORT"], ["PRINTING", "BRANDING", "PACKAGING", "TRANSPORT", "FREIGHT"]]);
+  assert.deepEqual([localPlus, abroadPlus].map((o) => importCostLines(o.importCosts as unknown as ImportCosts, supplierPrice(o)).map((l) => l.expense)), [["PRINTING", "BRANDING", "PACKAGING", "TRANSPORT"], ["FREIGHT", "PRINTING", "BRANDING", "PACKAGING", "TRANSPORT"]]);
   ok("printing, branding, packaging and transport raise the offer of every supplier; freight only that of an imported one");
+  for (const freight of [{ basis: "UNIT" }, { basis: "PERCENT", usdRate: 120 }]) assert.throws(() => inq.offerSchema.parse({ supplierId: abroad.id, unitPrice: 2, importCosts: { qty: 100, lines: [{ id: "freight", value: 3, ...freight }] } }), /freight in USD/);
+  ok("freight is typed in USD and needs the rate of the day");
   const all = importCostLines({ qty: 10, lines: [{ id: "freight", value: 10, basis: "UNIT" }, { id: "insurance", value: 1, basis: "PERCENT" }, { id: "duty", value: 25, basis: "PERCENT" }, { id: "vat", value: 15, basis: "PERCENT" }, { id: "tax", value: 5, basis: "PERCENT" }, { id: "clearing", value: 50, basis: "TOTAL" }] }, 100);
   assert.deepEqual(all.map((l) => [l.id, l.perUnit]), [["freight", 10], ["insurance", 1], ["duty", 27.75], ["vat", 20.8125], ["tax", 5.55], ["clearing", 5]]);
   ok("percentages follow customs: duty and advance tax on goods + freight + insurance, VAT also on the duty");

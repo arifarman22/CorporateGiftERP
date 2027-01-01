@@ -4,6 +4,7 @@ import { Ban, Check, PackageOpen, Pencil, Printer, Wallet, X } from "lucide-reac
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState } from "react";
+import { flushSync } from "react-dom";
 import { ApprovalSteps } from "@/components/approvals/approval-steps";
 import type { PrintCompany } from "@/components/erp/print-doc";
 import { ReasonDialog } from "@/components/erp/reason-dialog";
@@ -72,6 +73,15 @@ function PoView({ po, reload }: { po: Po; reload: () => void }) {
   const releasing = po.approval?.steps.find((s) => s.status === "PENDING")?.release;
   const { pending, act } = useAction();
   const [dialog, setDialog] = useState<null | "receive" | "reject" | "cancel" | "pay" | "details">(null);
+  const [withVat, setWithVat] = useState(true);
+  /** The paper has to be drawn before the browser prints it; the title is the name of the PDF. */
+  const print = (vat: boolean) => {
+    flushSync(() => setWithVat(vat));
+    const title = document.title;
+    document.title = `${po.no} ${vat ? "with VAT" : "without VAT"}`;
+    window.addEventListener("afterprint", () => { document.title = title; }, { once: true });
+    window.print();
+  };
   const receivable = po.status === "ORDERED" || po.status === "PARTIALLY_RECEIVED";
   const sums = poTotals(po);
   const nothingReceived = po.items.every((i) => i.receivedQty === 0);
@@ -87,9 +97,13 @@ function PoView({ po, reload }: { po: Po; reload: () => void }) {
             subtitle={`${po.supplier.name}${po.giftOrder ? ` · for ${po.giftOrder.no} (${po.giftOrder.customer.name})` : " · stock purchase"}`}
             actions={
               <>
-                <Button onClick={() => window.print()}>
+                <Button onClick={() => print(true)}>
                   <Printer aria-hidden="true" className="size-3.5" />
-                  Print / PDF
+                  PDF with VAT
+                </Button>
+                <Button onClick={() => print(false)}>
+                  <Printer aria-hidden="true" className="size-3.5" />
+                  PDF without VAT
                 </Button>
                 {po.status !== "CANCELLED" && can("purchase:edit") && (
                   <Button onClick={() => setDialog("details")}>
@@ -153,7 +167,7 @@ function PoView({ po, reload }: { po: Po; reload: () => void }) {
                   ["Expected", po.expectedDate ? date(po.expectedDate) : null],
                   ["Payment terms", po.paymentTerms ?? po.supplier.paymentTerms],
                   ["Goods", sums.net !== sums.grand && money(sums.net)],
-                  ["VAT", po.vatPct > 0 && `${money(sums.vat)} (${po.vatPct}%)`],
+                  ["VAT", po.vatPct > 0 ? `${money(sums.vat)} (${po.vatPct}%)` : "0%. Set it in Edit details"],
                   ["Discount", po.discount > 0 && money(po.discount)],
                   ["Transport charge", po.transportCharge > 0 && money(po.transportCharge)],
                   ["Sales order", po.giftOrder && <Link key="o" href={`/gifts/orders/${po.giftOrder.id}`} className="text-accent-strong hover:underline">{po.giftOrder.no}</Link>],
@@ -231,7 +245,7 @@ function PoView({ po, reload }: { po: Po; reload: () => void }) {
         </PageContainer>
       </div>
 
-      <PurchaseOrderPrint po={po} />
+      <PurchaseOrderPrint po={po} withVat={withVat} />
 
       {dialog === "details" && <PoDetailsDialog po={po} onClose={(saved) => { setDialog(null); if (saved) reload(); }} />}
       {dialog === "receive" && <ReceiveDialog po={po} onClose={(saved) => { setDialog(null); if (saved) reload(); }} />}

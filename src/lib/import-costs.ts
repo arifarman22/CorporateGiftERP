@@ -1,17 +1,14 @@
 import { num, round4 } from "@/lib/money";
 
 /**
- * Costs on top of the supplier's price, on a supplier offer: those with `local` for every supplier,
- * the others for bringing imported goods in. They raise the price per piece that is compared and
- * quoted. They are paid to others than the supplier, so the purchase order keeps the supplier's own
- * price and each cost is recorded on the order (as `expense`) when it is paid.
+ * Costs on top of the supplier's price, on a supplier offer: first those of bringing imported goods in,
+ * then those with `local`, which every supplier's offer can have. Freight is typed in USD, the rest in
+ * BDT. They raise the price per piece that is compared and quoted. They are paid to others than the
+ * supplier, so the purchase order keeps the supplier's own price and each cost is recorded on the
+ * order (as `expense`) when it is paid.
  */
 export const IMPORT_COSTS = [
-  { id: "printing", label: "Printing", basis: "TOTAL", expense: "PRINTING", local: true },
-  { id: "branding", label: "Branding", basis: "TOTAL", expense: "BRANDING", local: true },
-  { id: "packaging", label: "Packaging", basis: "TOTAL", expense: "PACKAGING", local: true },
-  { id: "transport", label: "Transport to our warehouse", basis: "TOTAL", expense: "TRANSPORT", local: true },
-  { id: "freight", label: "Freight (sea / air)", basis: "TOTAL", expense: "FREIGHT" },
+  { id: "freight", label: "Freight (sea / air)", basis: "UNIT", expense: "FREIGHT" },
   { id: "insurance", label: "Insurance", basis: "TOTAL", expense: "Insurance" },
   { id: "duty", label: "Customs duty", basis: "PERCENT", expense: "CUSTOMS" },
   { id: "vat", label: "VAT at import (not recoverable)", basis: "PERCENT", expense: "VAT" },
@@ -19,18 +16,24 @@ export const IMPORT_COSTS = [
   { id: "clearing", label: "C&F agent and port charges", basis: "TOTAL", expense: "C&F and port charges" },
   { id: "bank", label: "LC and bank charges", basis: "TOTAL", expense: "LC and bank charges" },
   { id: "other", label: "Other import cost", basis: "TOTAL", expense: "Other import cost" },
+  { id: "printing", label: "Printing", basis: "TOTAL", expense: "PRINTING", local: true },
+  { id: "branding", label: "Branding", basis: "TOTAL", expense: "BRANDING", local: true },
+  { id: "packaging", label: "Packaging", basis: "TOTAL", expense: "PACKAGING", local: true },
+  { id: "transport", label: "Transport to our warehouse", basis: "TOTAL", expense: "TRANSPORT", local: true },
 ] as const;
 
 export type ImportCostId = (typeof IMPORT_COSTS)[number]["id"];
 /** The costs an offer of this kind of supplier can have. */
 export const costsFor = (imported: boolean) => IMPORT_COSTS.filter((c) => imported || "local" in c);
+export const isLocalCost = (id: ImportCostId) => IMPORT_COSTS.some((c) => c.id === id && "local" in c);
 export const IMPORT_BASES = ["TOTAL", "UNIT", "PERCENT"] as const;
 export type ImportBasis = (typeof IMPORT_BASES)[number];
 
 export interface ImportCosts {
   /** Pieces the "total" amounts are for. */
   qty: number;
-  lines: { id: ImportCostId; value: number; basis: ImportBasis }[];
+  /** `usdRate`: the value is in USD, at this many BDT for one (freight; older offers have it in BDT). */
+  lines: { id: ImportCostId; value: number; basis: ImportBasis; usdRate?: number }[];
 }
 
 export interface ImportCostLine {
@@ -52,7 +55,7 @@ export function importCostLines(costs: ImportCosts | null | undefined, price: nu
   const per = (id: ImportCostId, base: number) => {
     const line = costs.lines.find((l) => l.id === id);
     if (!line) return 0;
-    const value = num(line.value);
+    const value = num(line.value) * (line.usdRate === undefined || line.basis === "PERCENT" ? 1 : num(line.usdRate));
     return line.basis === "UNIT" ? value : line.basis === "PERCENT" ? (base * value) / 100 : qty > 0 ? value / qty : 0;
   };
   const landed = price + per("freight", price) + per("insurance", price);
